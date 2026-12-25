@@ -1,10 +1,10 @@
 # Launch runbook
 
-For a launch on Monday 2026-12-28. **The chain is Base (8453), and the coin is USDC.** Until 2026-12-25 the plan was Robinhood Chain; nothing was deployed there, and the tools refuse a manifest or an RPC of it. Does the setup come on another day than Sunday: read "Sunday" as that day in steps 1 to 7. The feeds write again on Sunday at 20:00 ET, and the first listing waits for them. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
+For a launch on Wednesday 2026-12-30, with the setup on Tuesday 2026-12-29. **The chain is Base (8453), and the coin is USDC.** Until 2026-12-25 the plan was Robinhood Chain; nothing was deployed there, and the tools refuse a manifest or an RPC of it. "The eve" is the day of the setup, the day before the launch day. For a launch on another day move both; a launch on a Monday has one difference, which the table names. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
-**The plan in numbers:** 100 USDC of the team in the pool, deposits of everybody until the pool is worth 10,000 USDC, three stocks, one market a stock ("does it close above the price at the listing?"), 3 USDC a market. A day costs the pool 9 USDC at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
+**The plan in numbers:** 100 USDC of the team in the pool, deposits of everybody until the pool is worth 10,000 USDC, six stocks, one market a stock ("does it close above the price at the listing?"), 2 USDC a market. A day costs the pool 12 USDC at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
 
-**With two stocks (NVDA and TSLA) at first,** everything goes the same way with these numbers: two views and two markets a day, a day costs 6 USDC at most, the pool needs 66 USDC to go on instead of 69, and under 60 no day can be listed either way. The guardian compares two stocks and not three. PLTR joins later as in step 8, point 4.
+**The six stocks** stand in the manifest and in `contracts/config/assets.8453.json`, and the tools print them. One more, PLTR, is prepared in that file and joins in January with one batch of the owner (step 8, point 4).
 
 All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` is empty.
 
@@ -22,26 +22,26 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` i
 
 | When (ET) | When (UTC) | What | Who |
 | --- | --- | --- | --- |
-| By Sat evening | By Sat evening | [Everything that has to wait for somebody](#before-sunday): addresses predicted, CI green on that commit | all |
-| Sun, from 10:00 | Sun, from 15:00 | Deploy, checks, setup (steps 1 to 4) | deployer, guardian, owner |
-| Sun, after the setup | | Money (step 5) | treasury |
-| Sun, after the money | | Services on mainnet, live checks (step 6) | host |
-| Sun, before 20:00 | Mon, before 01:00 | Listing is resumed (step 7) | guardian |
-| Sun 20:00 | Mon 01:00 | The price feeds write again. The keeper lists Monday within minutes | nobody |
-| **Mon 08:30** | **Mon 13:30** | **Last moment to list Monday** | |
-| Mon 09:00 | Mon 14:00 | The late fee starts to rise. The pool takes no deposits from here on | |
-| Mon 09:30 | Mon 14:30 | Trading ends. The session opens | |
-| Mon 16:00 | Mon 21:00 | The bell | |
-| Mon 16:05 | Mon 21:05 | The keeper settles the day, then pays and sweeps | nobody |
-| Mon 18:00 | Mon 23:00 | A day that is still not settled can be voided by anyone | |
-| Mon evening | Tue | Does the pool need money? The budgets stay (step 8) | treasury |
+| By the evening before the eve | the same | [Everything that has to wait for somebody](#before-the-eve): addresses predicted, CI green on that commit | all |
+| Eve, from 10:00 | Eve, from 15:00 | Deploy, checks, setup (steps 1 to 4) | deployer, guardian, owner |
+| Eve, after the setup | | Money (step 5) | treasury |
+| Eve, after the money | | Services on mainnet, live checks (step 6) | host |
+| Eve, before 16:00 | Eve, before 21:00 | Listing is resumed (step 7). It can be later: nothing is lost before the last moment below | guardian |
+| Eve 16:00 | Eve 21:00 | The bell of the eve. The keeper lists the launch day within minutes. **When the launch day is a Monday,** the price feeds stand over the weekend, and it lists at 20:00 ET (01:00 UTC), when they write again | nobody |
+| **08:30** | **13:30** | **Last moment to list the launch day** | |
+| 09:00 | 14:00 | The late fee starts to rise. The pool takes no deposits from here on | |
+| 09:30 | 14:30 | Trading ends. The session opens | |
+| 16:00 | 21:00 | The bell | |
+| 16:05 | 21:05 | The keeper settles the day, then pays and sweeps. Then it lists the next one | nobody |
+| 18:00 | 23:00 | A day that is still not settled can be voided by anyone | |
+| Evening | | Does the pool need money? The budgets stay (step 8) | treasury |
 
-## Before Sunday
+## Before the eve
 
 **The multisigs and their signers**
 
 1. **Three multisigs**, made in Safe's app on Base (8453): owner, guardian, treasury. **A Safe on another chain is not on Base by itself**, also when the app shows the same address: `bun run launch:outside` says whether the three are there, with the manifest's owners and thresholds, no module and no guard. Version 1.5.0 or 1.4.1. Choose "Pay now", so that they are on the chain. No modules, no guards. The owner and the guardian share no signer. Then leave them alone (rule 2).
-2. **Nobody tries their key before Sunday, so everybody signs once on Sunday, before the pool's money goes in.** The guardian and the depositor are fixed for good by the deploy. If too few signers can sign, the deploy is useless, and money that is in the pool already is lost. So the signatures of steps 4 and 5 are spread:
+2. **Nobody tries their key before the eve, so everybody signs once on that day, before the pool's money goes in.** The guardian and the depositor are fixed for good by the deploy. If too few signers can sign, the deploy is useless, and money that is in the pool already is lost. So the signatures of steps 4 and 5 are spread:
 
    | File | Multisig | Who signs |
    | --- | --- | --- |
@@ -77,19 +77,19 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` i
    | Whoever executes for a multisig, one signer of each | 0.0005 |
    | Keeper | 0.003, about 130 trading days at that price |
    | Relayer | 0.001, about 580 trades at that price |
-7. **USDC on 8453:** 105.01 in all: 100 for the pool, 5 for the bounty fund (41 days of three stocks), and a cent for rounding. Only 20 USDC go to the treasury now. The other 85.01 follow after the test on Sunday.
+7. **USDC on 8453:** 105.01 in all: 100 for the pool, 5 for the bounty fund (20 days of six stocks), and a cent for rounding. Only 20 USDC go to the treasury now. The other 85.01 follow after the test on the eve.
 
 **The commit**
 
 8. **The manifest**, outside the repository, with every value and sign-off filled in. `bun run launch:manifest --check <path>` finds nothing but what is needed later. **No spare keeper, or no backup outside the host, on the first day?** Then say so: `service.hotSpare` and `service.keeper.spareFundingWei` are `null`, or `service.backupTarget` is, and somebody accepts it by name and date in `signoffs.reducedOperations`, with `"spareKeeper": "launch without a spare keeper"` or `"backup": "launch without an off-host backup"`. The checks then show a notice.
 9. On the computer that deploys: a clean checkout, `bun install --frozen-lockfile`, `LAUNCH_MANIFEST` set to the manifest's path, and an archive RPC in the variable that the manifest names. The checks read old blocks. **Use a provider with a key of your own for the days of the launch.** The public nodes of Base are limited: on 2026-12-26 `mainnet.base.org` answered half of a batch of 50 questions, and `base-rpc.publicnode.com` had an error for a transaction that was not mined yet, at which the signing tool stops. `launch:deploy` and `launch:views` test for that and refuse such a node before anything is sent. Every command keeps to 18 requests a second by itself, forge and cast included, and asks again for what a node refused for the rate; `RPC_PACE=<requests a second>` changes that for a node that allows more, and makes everything quicker.
-10. **Saturday evening, on the server: the rehearsal with the real manifest.** After the three real multisigs exist, and before the next point: `RPC_8453=<url> bun run launch:dry-run --manifest <path>`, with `--limit 25` when the launch will go through Base's public node. It goes through this whole runbook on a copy of the chain in about three minutes, and sends nothing to the chain itself. It takes the real deployer, multisigs, owners and thresholds, so it is the best check of them that there is. Then read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on Sunday.
+10. **The evening before the eve, on the server: the rehearsal with the real manifest.** After the three real multisigs exist, and before the next point: `RPC_8453=<url> bun run launch:dry-run --manifest <path>`, with `--limit 25` when the launch will go through Base's public node. It goes through this whole runbook on a copy of the chain and sends nothing to the chain itself. It takes the real deployer, multisigs, owners and thresholds, so it is the best check of them that there is. Then read `contracts/launch-rehearsal/rehearsal.log`: it shows every command with what you will see on the eve.
 
     *Good:* its last lines are "the whole launch went through on a copy of the live chain". Anything else is cleared up before the addresses are committed.
 11. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/8453.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
-12. **What the contracts build on:** `bun run launch:outside`. It asks Base for USDC, Permit2, Coinbase's registry, the factory of the stock tokens, the three tokens, the three price feeds and the three multisigs, and compares the tokens with Coinbase's public list. *Good:* "everything outside is as it was reviewed". `launch:deploy` runs it again before it sends anything, and right before the phrase it runs the whole launch with the manifest's values on the real chain, in one request that sends nothing: the deploy, the views, the setup, a listed and a settled day.
+12. **What the contracts build on:** `bun run launch:outside`. It asks Base for USDC, Permit2, Coinbase's registry, the factory of the stock tokens, each token, each price feed and the three multisigs, and compares the tokens with Coinbase's public list. *Good:* "everything outside is as it was reviewed". `launch:deploy` runs it again before it sends anything, and right before the phrase it runs the whole launch with the manifest's values on the real chain, in one request that sends nothing: the deploy, the views, the setup, a listed and a settled day.
 
-    **Compare the three token addresses by eye as well,** each signer on their own: the manifest's against `https://api.coinbase.com/v1/tokenized-stocks` or Coinbase's own pages. Nothing on the chain says whose a token is, and anybody can make one with the same name, symbol and code.
+    **Compare the token addresses by eye as well,** each signer on their own: the manifest's against `https://api.coinbase.com/v1/tokenized-stocks` or Coinbase's own pages. Nothing on the chain says whose a token is, and anybody can make one with the same name, symbol and code.
 13. `bun run launch:check --offline` ends with "nothing speaks against going on": the manifest, the signed replay, the licence, the prediction and CI. `bun run launch:deploy` without `--broadcast` passes as well: it runs every check against the chain and sends nothing.
 14. **The host** is prepared (infra/README.md, "Mainnet on the shared host", steps 1 to 6), webhooks tried, one backup made.
 
@@ -122,7 +122,7 @@ On GitHub under "Releases" make a release from the tag with the text of `CHANGEL
 
 *Good:* "the sources are published". *If it fails:* **nothing waits for it.** Go on with step 4 and run the same command again later. It says which contract is open and why, and leaves out what Sourcify has already.
 
-**Now the views of the stocks**, before the setup. `bun run launch:views` shows that three are missing. Then, from the same deployer:
+**Now the views of the stocks**, before the setup. `bun run launch:views` shows that six are missing. Then, from the same deployer:
 
 `bun run launch:views --broadcast --ledger --hd-path "<path>"`. Type the phrase and confirm one transaction for each stock. Then `bun run launch:code` once more, which now has the views too, and `bun run launch:post-deploy`. **"STOP" or a check that was skipped: nobody signs the setup.** Only staking may be left out, and it says so. The setup batch makes the same check itself and writes no file without it.
 
@@ -159,10 +159,10 @@ All signed by the **treasury** (or by the manifest's depositor). In this order; 
    **Stop here and count:** has every signer of all three multisigs signed once today? Only then go on.
 3. **Only now** the rest of the USDC goes from your wallet to the treasury multisig, with an ordinary "Send". The multisig is not a contract of ours: here "Send" is right.
 4. `bun run launch:batch --fund`: the rest of the opening amount.
-5. `bun run launch:batch --bounties`: 5 USDC for whoever lists and settles. A day of three stocks pays 0.12. This money cannot be taken out again.
+5. `bun run launch:batch --bounties`: 5 USDC for whoever lists and settles. A day of six stocks pays 0.24, so it lasts 20 trading days. `launch:pool` names the day on which it runs out, and says "FILL IT UP" when fewer than five days are left: the same command then fills it up to the manifest's amount again. When it is empty the contracts and the keeper go on, but nobody else has a reason to list or to settle. This money cannot be taken out again, but what our own keeper earns arrives in the keeper's account.
 6. `bun run launch:post-config` again. It says that deposits are closed: nobody but the treasury can deposit yet.
 
-*Good:* the pool is worth 100 USDC, "nothing to do: the pool holds 100 USDC, and 69 USDC are enough". *Undo:* `--withdraw <shares>`, and `bun run launch:pool` afterwards, which says whether the next day can still be listed. Everything: see Emergency.
+*Good:* the pool is worth 100 USDC, "nothing to do: the pool holds 100 USDC, and 72 USDC are enough". *Undo:* `--withdraw <shares>`, and `bun run launch:pool` afterwards, which says whether the next day can still be listed. Everything: see Emergency.
 
 ## 6. Services and pages
 
@@ -202,9 +202,9 @@ The host's steps 7 to 10 in infra/README.md: factory address and start block, `s
 
 `bun run launch:batch --resume`, signed by the **guardian**. It is written only while every value is the manifest's and no proposal is pending, the one that opens deposits included.
 
-On Sunday nothing happens yet: a listing is refused (`ReferenceStale`) until the feeds write at 20:00 ET. Then the keeper lists three markets.
+Until the bell of the eve nothing happens: a listing is refused (`TooEarly`). From 16:00 ET on the keeper lists the six markets. On a Sunday it is refused too (`ReferenceStale`), until the feeds write at 20:00 ET.
 
-*Good, at 20:15 ET (01:15 UTC):* NVDA, TSLA and PLTR have one market each, the pool has reserved 9 USDC, no alert is open. *Undo:* `bun run launch:batch --pause` stops new days. Open markets go on, settle and pay.
+*Good, 15 minutes after that:* every stock has one market, the pool has reserved 12 USDC, no alert is open. *Undo:* `bun run launch:batch --pause` stops new days. Open markets go on, settle and pay.
 
 **The last thing on the evening on which deposits open: keep the closing ready.** With a file made in advance the guardian can close the pool in a minute instead of ten.
 
@@ -220,29 +220,30 @@ It does not help against a transfer that went to the pool by mistake: programs s
 1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
 2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss. What waits in the queue for withdrawals is taken off.
 
-   **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets: they stay at 3 USDC a market (point 3).
+   **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets: they stay at 2 USDC a market (point 3).
 
    | The pool holds | What the tool says |
    | --- | --- |
-   | 69 USDC or more | Nothing to do |
-   | Less than 69 | Top up to 100. One more bad day would close the markets |
-   | Less than 60, and no day is listed | No day can be listed at 3 USDC a market: a market may take 5% of the pool |
+   | 72 USDC or more | Nothing to do |
+   | Less than 72 | Top up to 100. After one more bad day not every stock could be listed |
+   | Less than 60, and no day is listed | Not every stock can be listed: all markets together may take 20% of the pool |
+   | Less than 40, and no day is listed | No day can be listed at 2 USDC a market: one market may take 5% of the pool |
    | Listing is paused | No amount: the team wants its money out, or needs none now |
    | A traded day waits for its sweeps, from 9:00 ET on | Look again after tonight's last sweep. What the day costs is not known before that. If it could close the markets, the tool says so: have the money ready |
 
    **Make, sign and execute a top-up in one go, between the evening's last sweep and the first trade.** A file older than that evening is made anew, also when some have signed it. Trades push the price that a deposit pays, and somebody can do that on purpose. So the file asks for at least 99.9% of the shares of that moment, and `launch:batch` writes none while the prices for a deposit and for a withdrawal are more than 1% apart. In a pool of 100 USDC a trade of about 1 USDC is enough for that. From 9:00 ET until the last sweep the pool takes no deposit at all.
-3. **Larger budgets: not while this pool is open to others.** They stay at 3 USDC a market. The larger the budgets, the more a depositor can lose to somebody who pushes the price just before the deposit, and this contract has no limit against it. Larger budgets together with deposits of everybody need a new contract with a limit on deposits at pushed prices, so a new deployment. The tool says so at `--budgets` too. What follows is only for a pool that is closed to others and stays closed.
+3. **Larger budgets: not while this pool is open to others.** They stay at 2 USDC a market. The larger the budgets, the more a depositor can lose to somebody who pushes the price just before the deposit, and this contract has no limit against it. Larger budgets together with deposits of everybody need a new contract with a limit on deposits at pushed prices, so a new deployment. The tool says so at `--budgets` too. What follows is only for a pool that is closed to others and stays closed.
 
-   Not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 230 USDC for 10 a market with one market a stock, and 7,250 for 250 with three (spec §8.7). Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
-4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus the budgets of all stocks but the last one. Five stocks need 87 USDC at 3 a market and one market a stock. With less, somebody can keep the last stock from being listed with small trades.
+   Not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 360 USDC for 10 a market with one market for each of six stocks. Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
+4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus what the day before can have cost. Seven stocks need 84 USDC at 2 a market, eight need 96. With less, somebody can keep the last stock from being listed with small trades.
 
    **To add one**, such as PLTR in January:
 
-   1. Its token and feed stand in `contracts/config/assets.8453.json` and in core's `LAUNCH_STOCKS`; its dividend and split days are looked up. Put it into the manifest's `assets`, with the same budget as the others. `bun run launch:manifest --check <path>` and `bun run launch:outside`. Top up if `launch:pool` asks for it afterwards.
+   1. Its token and feed stand in `contracts/config/assets.8453.json`; PLTR's do already. Enter it in core's `LAUNCH_STOCKS`, because the site shows what stands there. Look up its dividend and split days (`left-out.ts`, `steps.ts`). It needs a replay of 30 full trading days on Base first: for PLTR that is 2027-01-20 at the earliest. Put it into the manifest's `assets`, with the same budget as the others. `bun run launch:manifest --check <path>` and `bun run launch:outside`. Top up if `launch:pool` asks for it afterwards.
    2. `bun run launch:views --from <address> --broadcast --ledger --hd-path "<path>"`, from any account with a little ETH. It makes only the new view and writes it into `contracts/deployments/8453.json`: commit that, `bun run launch:docs`, commit, and every signer pulls.
    3. `bun run launch:batch --correct canary`, signed by the **owner**. It has to list one setting, the new stock, and the line "stock" with "made by our hub: yes". Then the delay in force, the second step, `launch:post-config`. The keeper lists it with the next day.
 
-   **All stocks of a day are listed together, right after the sweep.** The keeper does that by itself. Whoever lists by hand lists all three in one go. If one is listed and traded and another one follows much later, for example after a weekend, one waiting withdrawal of 10 USDC can block the late one until the next sweep. Nothing is lost then: the stock has no market that day.
+   **All stocks of a day are listed together, right after the sweep.** The keeper does that by itself. Whoever lists by hand lists all of them in one go. If one is listed and traded and another one follows much later, for example after a weekend, one waiting withdrawal of 10 USDC can block the late one until the next sweep. Nothing is lost then: the stock has no market that day.
 5. **The final delay**, if it did not come with the opening of the pool (step 6): when the launch is stable and by the manifest's `finalDelayBy` at the latest. Settle every correction before signing, afterwards it takes 48 hours. `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
 
 **After every transaction of a multisig, and after every second step:** `bun run launch:post-config`, with `--budgets launch` if they were raised. It says which delay is in force; with `--delay final` it takes only the 48 hours. Between a proposal and its second step it names that one proposal as pending and nothing else. After every proposal also commit `contracts/deployments/8453-proposals.json`. A proposal never expires, and anybody can execute one that is ready: this check is what finds one that was forgotten.
@@ -263,12 +264,13 @@ So the guardian leaves such a day out: `bun run launch:batch --skip <ticker|all>
 
 The known days stand in `packages/core/src/calendar/left-out.ts`, each with its source and the day on which somebody read it. The keeper does not list them. That is not enough, because **anybody can list a day**: only the guardian's skip stops it on the chain.
 
-**Every week, on the first trading day, look the dates up.** Ten minutes, for all three stocks:
+**Every week, on the first trading day, look the dates up.** Ten minutes, for every stock:
 
-1. Each company's own investor page, for a **dividend** (the payment date, not the ex-date) and for a **split** (the first day at the new price): investor.nvidia.com, ir.tesla.com, investors.palantir.com. NVIDIA pays every quarter and names the date with its results: **the next payment day is not announced yet**, the results at the end of February will name it. Tesla and Palantir have never paid a dividend; look all the same, and for a split as well.
+1. Each company's own investor page, for a **dividend** (the payment date, not the ex-date) and for a **split** (the first day at the new price). `packages/core/src/calendar/steps.ts` names the page of each. A company that pays every quarter names the next date with its results. One that has never paid may start: look all the same, and for a split as well.
 2. Something new? Enter it in `left-out.ts` with its source and today's date, for a split two entries: the session before and the first session at the new price. Commit it, and deploy the keeper.
 3. `bun run launch:batch --skip-next`, signed by the **guardian**. It takes every known day ahead that is not left out on the chain yet, names each one with its source, and says what is still open. It writes nothing when there is nothing to sign, and it refuses a day that is listed already or has begun.
-4. Nothing new? Write into the team's channel who looked and when. `bun run launch:check` names the next known day of each stock, or says OPEN. **OPEN means that nobody knows, not that there is none.**
+4. `bun run launch:pool`: how long does the bounty fund last?
+5. Nothing new? Write into the team's channel who looked and when. `bun run launch:check` names the next known day of each stock, or says OPEN. **OPEN means that nobody knows, not that there is none.**
 
 Before another stock is added, look up its days first.
 
@@ -318,7 +320,7 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 
 **The chain stood still.** Our contracts go by the chain's time. When Base's sequencer stops and starts again, the chain's time can be behind the real one for a while. Then it is still "before 9:30" on the chain when the session has opened in New York, and whoever has seen the opening can trade with it. So, when blocks stop before the end of trading and come again:
 
-1. **Make and sign the file while the chain still stands.** `bun run launch:batch --void-day 2026-12-28` needs the trading day and nothing else: it looks for the open markets itself and has its reason. Nodes go on answering with the last block, and signing in Safe's app needs no block. It prints the chain's time beside the computer's. All signers on a call, compare, sign, and leave the last signature to whoever executes.
+1. **Make and sign the file while the chain still stands.** `bun run launch:batch --void-day 2026-12-30` needs the trading day and nothing else: it looks for the open markets itself and has its reason. Nodes go on answering with the last block, and signing in Safe's app needs no block. It prints the chain's time beside the computer's. All signers on a call, compare, sign, and leave the last signature to whoever executes.
 2. **Execute with the first new blocks.** The guardian can void only while the chain's time is before 9:30 ET, and that can be a matter of minutes.
 3. Too late? The chain refuses the file. The markets settle as always. Publish what happened.
 
@@ -374,8 +376,8 @@ If the old registry stops answering before that, the markets of the old views st
 | 5 | `launch:batch` writes no deposit file: "more than 1% apart" | Open trades have pushed the price. Wait for the evening's last sweep, then make, sign and execute it before the first trade |
 | 5 | `DepositsFrozen` | A traded day is open and past 9:00 ET. After the evening's last sweep it works again |
 | 6 | The switch stops | It names the way back. The contracts do not mind: listing is still paused |
-| 7 | No markets at 20:15 ET | Read the refusal in the keeper's log. `ReferenceStale`: the feed has not written, wait. `NoMarketsOpened`: the pool is too small, deposit or lower the budgets. `ListingIsPaused`: step 7 |
-| 7 | Still none at 8:15 ET | Monday is lost, nothing else. The guardian pauses, and the launch moves to the next full trading day |
+| 7 | No markets 15 minutes after the bell of the eve (before a Monday: at 20:15 ET) | Read the refusal in the keeper's log. `ReferenceStale`: the feed has not written, wait. `NoMarketsOpened`: the pool is too small, deposit or lower the budgets. `ListingIsPaused`: step 7 |
+| 7 | Still none at 8:15 ET | The launch day is lost, nothing else. The guardian pauses, and the launch moves to the next full trading day |
 | 8 | No result at 16:35 ET | An alert is open. Anyone can settle: start the spare keeper, or without one restart the keeper on the host. After 18:00 ET the day can be voided, and every share is paid at its average price |
 
 ### USDC was sent with "Send"

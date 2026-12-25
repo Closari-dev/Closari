@@ -974,8 +974,11 @@ describe("the code of a contract", () => {
 test("the coin, the tokens and the feeds are the same in core and in the pinned files", () => {
   expect(PINNED.usdg.address).toBe(core.COIN.address);
   const stocks = core.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, token, feed]);
-  const own = Object.entries(pinnedAssets.assets).map(([t, a]) => [t, a.token, a.clFeed]);
-  expect(own).toEqual(stocks);
+  const { tickers, assets } = pinnedAssets;
+  const own = Object.entries(assets).map(([t, a]) => [t, a.token, a.clFeed]);
+  // Core has what the site shows. The pinned file can have more: stocks that are prepared to join.
+  expect(own.filter(([t]) => tickers.includes(t as string))).toEqual(stocks);
+  expect(tickers).toEqual(stocks.map(([t]) => t as string));
 });
 
 test("the steps are the twelve transactions of the design, and the views are none of them", () => {

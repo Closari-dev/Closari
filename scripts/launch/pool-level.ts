@@ -3,7 +3,7 @@
 // What counts is the free cash and the budgets in open markets together. Listing a day moves its budgets from the one to the
 // other, and trades touch neither, so the figure stands still from the last sweep of one evening to the next one. The free cash
 // alone falls with every listing. The pool's own value (`navInstant`) falls with every trade, down to the day's worst case.
-import { housePoolAbi, marketFactoryAbi } from "@closari/core";
+import { calendar, housePoolAbi, marketFactoryAbi } from "@closari/core";
 import type { ChainState } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
 import { type CapProposal, capIn, depositLines } from "./deposit-cap.ts";
@@ -16,16 +16,47 @@ import { usdc } from "./words.ts";
 
 const ONE = 1_000_000n;
 
-/** What the pool has to hold, with the settings of the chain: to go on after a day that costs all it can, and to list any. */
-export type Needs = { needed: bigint; least: bigint };
+/**
+ * What the pool has to hold, with the settings of the chain: to go on after a day that costs all it can, to list every stock, and
+ * to list a market at all.
+ */
+export type Needs = { needed: bigint; least: bigint; forMarket: bigint };
 export function dayNeeds(config: ChainConfig): Needs {
   const stocks = config.assets.filter(({ asset }) => asset.listed).map(({ asset }) => asset);
   const [maxBudgetBps, maxReservedBps, exitFeeBps] = config.limits;
   const template = { strikeBps: [...config.strikeBps], edgeBps: [...config.edgeBps] };
-  const { afterWorstDay, forLastStock, cost } = poolNeeded(template, stocks, {
+  const { afterWorstDay, forLastStock, cost, forMarket } = poolNeeded(template, stocks, {
     ...{ maxBudgetBps, maxReservedBps, exitFeeBps },
   });
-  return { needed: largest([afterWorstDay, forLastStock]), least: afterWorstDay - cost };
+  const needed = largest([afterWorstDay, forLastStock]);
+  return { needed, least: afterWorstDay - cost, forMarket };
+}
+
+/** So many trading days before the bounty fund is empty, somebody should fill it up: a file and its signatures take a while. */
+const FEW_DAYS = 5;
+export type BountyFund = { line: string; warning: string | null };
+/**
+ * How long the bounty fund lasts at the chain's bounties. Every listed stock takes three on a trading day: for the listing, the
+ * close and its markets. Somebody who settles a stock's markets in several parts takes more, so it is never longer than this.
+ */
+export function bountyLevel(fund: bigint, config: ChainConfig, now: number): BountyFund {
+  const stocks = config.assets.filter(({ asset }) => asset.listed).length;
+  const [close, batch] = config.bounties;
+  const aDay = BigInt(stocks) * (config.listingBounty + close + batch);
+  if (aDay === 0n) return { line: usdc(fund), warning: null };
+  const days = Number(fund / aDay);
+  const ahead = calendar
+    .sessionsBetween(calendar.isoOf(Math.floor(now / 86_400)), calendar.COVERED_TO)
+    .filter((s) => s.closeTs > now);
+  const last = ahead[days - 1]?.iso;
+  const takes = `a day of ${stocks} stocks takes ${usdc(aDay)}`;
+  const until = days === 0 ? "less than one day is left" : `it lasts for ${days} trading days`;
+  const line = `${usdc(fund)}: ${takes}, so ${until}${last ? `, to ${last}` : ""}`;
+  return {
+    line: days < FEW_DAYS ? `${line}. FILL IT UP: bun run launch:batch --bounties` : line,
+    warning:
+      days < FEW_DAYS ? `the bounty fund has ${line}. Fill it up: launch:batch --bounties` : null,
+  };
 }
 
 export type Level = {
@@ -41,7 +72,11 @@ export type Level = {
   paused: boolean;
 };
 /** One line: nothing to do, or how much to add. `opening` is the amount to fill up to. */
-export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigint): string {
+export function poolAdvice(
+  level: Level,
+  { needed, least, forMarket }: Needs,
+  opening: bigint,
+): string {
   const { freeCash, reserved, waits, queued, paused } = level;
   // What waits in the queue belongs to those who leave, and the pool cannot count on it.
   const [holds, worst] = [freeCash + reserved - queued, level.worst - queued];
@@ -52,7 +87,7 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
     // What these markets cost shows with their sweeps: an amount would be a guess now.
     const ready =
       worst < least
-        ? ` Be ready to top up: if every open market goes against the pool, it holds ${usdc(worst)}, and no day can be listed below ${usdc(least)}.`
+        ? ` Be ready to top up: if every open market goes against the pool, it holds ${usdc(worst)}, and not every stock can be listed below ${usdc(least)}.`
         : "";
     return `look again after tonight's last sweep: until then the pool takes no deposit.${ready}`;
   }
@@ -62,7 +97,11 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
     return `listing is paused, so nothing is needed now. Before it goes on, the pool has to hold ${usdc(needed)}, and it holds ${usdc(holds)}`;
   const missing = (largest([opening, needed]) - holds + ONE - 1n) / ONE;
   const closed =
-    reserved === 0n && holds < least ? `NO DAY CAN BE LISTED below ${usdc(least)}. ` : "";
+    reserved > 0n || holds >= least
+      ? ""
+      : holds < forMarket
+        ? `NO DAY CAN BE LISTED below ${usdc(forMarket)}. `
+        : `NOT EVERY STOCK CAN BE LISTED below ${usdc(least)}. `;
   return (
     `${closed}Top up ${missing.toLocaleString("en-US")} USDC: the pool holds ${usdc(holds)}${besides}, less than the ` +
     `${usdc(needed)} with which it goes on after a day that costs all it can. bun run launch:batch --top-up ${missing}`
@@ -145,7 +184,7 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
           }`,
         ]
       : []),
-    `bounty fund     ${usdc(bountyFund)}`,
+    `bounty fund     ${bountyLevel(bountyFund, config, Number(timestamp)).line}`,
     `listing         ${paused ? "is PAUSED" : "is open"}`,
     `days left out   ${skipped.join(", ") || "none"}`,
     ...depositLines(pool, dayNeeds(config).needed, await capProposals(open)),

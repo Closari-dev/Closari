@@ -638,7 +638,8 @@ describe("after the deploy", () => {
       await expect(views(node.rpc)).rejects.toThrow("the chain refuses a view for NVDA");
       await node.mockStocks(values);
       expect(await views(node.rpc, false)).toBe(false);
-      expect(said()).toContain("3 missing. Nothing was sent");
+      const stocks = Object.keys(manifest.assets);
+      expect(said()).toContain(`${stocks.length} missing. Nothing was sent`);
       await expect(views(node.rpc, true, agrees, ["--ledger"])).rejects.toThrow("use --unlocked");
       let question = "";
       const refuse = (q: string) => {
@@ -647,21 +648,21 @@ describe("after the deploy", () => {
       };
       await expect(views(node.rpc, true, refuse as never)).rejects.toThrow("not confirmed");
       expect(question).toEndWith(
-        `type: rehearse: make the views of NVDA, TSLA, PLTR on 8453 from ${DEPLOYER}`,
+        `type: rehearse: make the views of ${stocks.join(", ")} on 8453 from ${DEPLOYER}`,
       );
       expect(await nonce()).toBe(sentBefore);
 
       const wire = cutAfter(node.rpc, 1);
-      await expect(views(wire.rpc)).rejects.toThrow("the view of TSLA is not there");
+      await expect(views(wire.rpc)).rejects.toThrow(`the view of ${stocks[1]} is not there`);
       wire.stop();
       expect(await nonce()).toBe(sentBefore + 1);
       expect(await views(node.rpc)).toBe(true);
-      expect(await nonce()).toBe(sentBefore + 3);
+      expect(await nonce()).toBe(sentBefore + stocks.length);
       for (const [ticker, view] of Object.entries(prediction.views ?? {}))
         expect(said()).toContain(`${ticker.padEnd(15)} ${view} answers for the token`);
       // Once more: nothing to send, and nobody is asked.
       expect(await views(node.rpc, true, refuse as never)).toBe(true);
-      expect(await nonce()).toBe(sentBefore + 3);
+      expect(await nonce()).toBe(sentBefore + stocks.length);
       process.env[manifest.chain.rpcEnv] = node.rpc;
     },
     5 * MINUTES,

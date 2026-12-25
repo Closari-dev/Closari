@@ -1,5 +1,6 @@
 // What the probe of the real chain gets from a manifest, and what counts as a fault. The probe itself needs a build and Base.
 import { expect, test } from "bun:test";
+import { expectedEnd, STALE_MAX } from "../base/live-probe.ts";
 import type { CompleteManifest } from "./input.ts";
 import { faultsOf, probeSettings } from "./live.ts";
 import { larger, syntheticManifest } from "./testing.ts";
@@ -31,4 +32,12 @@ test("a step that fails or needs too much gas is a fault, and so is no answer at
     faultsOf([outcome("large", 16_777_217n), outcome("bad", 0n, "reverts 0x0cde7668")]),
   ).toEqual(["large: it needs 16777217 gas", "bad: reverts 0x0cde7668"]);
   expect(faultsOf([])).toEqual(["the node gave no answer"]);
+});
+
+test("a market ends by the price of its listing, and is void when the feed's newest round is too old at the bell", () => {
+  expect([-150, 0, 150].map((strike) => expectedEnd(strike, 50))).toEqual(["YES", "tie", "NO"]);
+  expect(expectedEnd(0, 50, STALE_MAX)).toBe("tie");
+  // The contract takes no price from it, whatever the strike is.
+  for (const strike of [-150, 0, 150])
+    expect(expectedEnd(strike, 50, STALE_MAX + 1n)).toBe("stale");
 });

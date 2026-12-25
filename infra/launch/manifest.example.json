@@ -3,7 +3,7 @@
   "chain": {
     "id": 8453,
     "rpcEnv": "RPC_8453",
-    "rpcSecondaryEnv": "RPC_URL_SECONDARY",
+    "rpcSecondaryEnv": "RPC_8453_SECOND",
     "verification": { "sourcify": true }
   },
   "deployer": "REPLACE",
@@ -12,13 +12,13 @@
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-27", "finalDelayBy": "2027-01-11" },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-29", "finalDelayBy": "2027-01-13" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {
     "baseFeeBps": 50,
     "rampMaxBps": 250,
-    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
+    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-13" }
   },
   "bounties": { "close": "20000", "batch": "10000", "listing": "10000" },
   "pool": {
@@ -35,8 +35,8 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 300,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     },
     "TSLA": {
       "token": "0xb2000000000000000000001e800a7f5189430cD0",
@@ -44,21 +44,48 @@
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 380,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     },
-    "PLTR": {
-      "token": "0xb2000000000000000000007d16372840dF4dAbbe",
-      "clFeed": "0xe4A7ae370fbaed5B05F9bA1af56D2B5E10c8A0a5",
+    "AAPL": {
+      "token": "0xb200000000000000000000C2e324d24d7eEcd1fb",
+      "clFeed": "0x787f13dEa48Db0897CbCDD985de77809D837F988",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
-      "volBps": 410,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "volBps": 160,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "AMZN": {
+      "token": "0xb200000000000000000000d9192b6B456483C2E8",
+      "clFeed": "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 190,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "GOOGL": {
+      "token": "0xb2000000000000000000002D0BA3164cc74f58B7",
+      "clFeed": "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 175,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "META": {
+      "token": "0xb2000000000000000000008bC8786B856E61707C",
+      "clFeed": "0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 220,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     }
   },
   "calendar": { "quarters": ["2026Q4", "2027Q1"] },
-  "canary": { "budgetAbove": "3000000", "budgetRange": "3000000" },
+  "canary": { "budgetAbove": "2000000", "budgetRange": "2000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
@@ -93,5 +120,5 @@
     },
     "keeper": { "fundingWei": "3000000000000000", "spareFundingWei": null }
   },
-  "launchDate": "2026-12-28"
+  "launchDate": "2026-12-30"
 }

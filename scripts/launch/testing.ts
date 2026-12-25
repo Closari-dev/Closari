@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { calendar } from "@closari/core";
+import pinned from "../../contracts/config/assets.8453.json";
 import { type LaunchManifest, parseManifest } from "./manifest.ts";
 
 export const EXAMPLE_PATH = join(import.meta.dir, "../../infra/launch/manifest.example.json");
@@ -66,11 +67,20 @@ export const exampleJson = (): RawManifest => JSON.parse(readFileSync(EXAMPLE_PA
 /** A complete manifest as JSON, with no $CLSR yet (a valid launch order, M8 spec §8.1). */
 export const completeJson = (): RawManifest => merge(exampleJson(), FILLED);
 
+/** A manifest's entry for a pinned stock, with the values of the example. */
+export function stockEntry(ticker: string): RawManifest {
+  const { NVDA } = exampleJson().assets;
+  const { assets, volBps } = pinned as { assets: RawManifest; volBps: Record<string, number> };
+  if (!assets[ticker]) throw new Error(`contracts/config/assets.8453.json has no ${ticker}`);
+  return { ...NVDA, ...assets[ticker], volBps: volBps[ticker] };
+}
+
 /**
- * The larger plan that a growing pool can come to: 5,000 USDC, two strikes and three buckets a stock, 140 USDC a market and
- * 250 later. The tools read the sizes from the manifest and the chain, so everything has to work with both plans.
+ * The larger plan that a growing pool can come to: 5,000 USDC, three stocks, two strikes and three buckets a stock, 140 USDC a
+ * market and 250 later. The tools read the sizes from the manifest and the chain, so everything has to work with both plans.
  */
 export function larger(raw: RawManifest): RawManifest {
+  raw.assets = Object.fromEntries(["NVDA", "TSLA", "PLTR"].map((t) => [t, stockEntry(t)]));
   raw.template = { strikeBps: [-150, 150], edgeBps: [-150, 150] };
   raw.canary = { budgetAbove: "140000000", budgetRange: "140000000" };
   for (const asset of Object.values(raw.assets) as RawManifest[])

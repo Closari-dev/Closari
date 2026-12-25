@@ -109,18 +109,16 @@ function neededFor(most: bigint, stocks: readonly bigint[], limits: Limits) {
   const before = largest(stocks.map((own) => cost - own));
   const forMarket = upTo(most * BigInt(BPS), BigInt(limits.maxBudgetBps));
   const forDay = upTo(cost * BigInt(BPS), BigInt(limits.maxReservedBps));
-  return {
-    afterWorstDay: forMarket + cost,
-    forLastStock: largest([forMarket, forDay]) + before,
-    cost,
-  };
+  const forAll = largest([forMarket, forDay]);
+  return { afterWorstDay: forAll + cost, forLastStock: forAll + before, cost, forMarket };
 }
 /**
  * The pool that a day of markets needs, by HousePool.allocate: a market's budget within maxBudgetBps of the pool's value, and
  * all open budgets together within maxReservedBps.
- * - `afterWorstDay`: the largest market still fits after a day that cost the pool all it can.
+ * - `afterWorstDay`: the whole day still fits after a day that cost the pool all it can.
  * - `forLastStock`: the day still fits when the stocks listed before the last one are as low as trades can push their value,
  *   which is by their budgets. With less, trades of a few USDC keep the last stock from being listed (M9 H12).
+ * - `forMarket`: with less, not even the largest market can be listed by itself.
  * A market never costs more than its budget, so `cost` is the most the day can cost the pool.
  */
 export const poolNeeded = (template: Template, stocks: readonly Budgets[], limits: Limits) => {

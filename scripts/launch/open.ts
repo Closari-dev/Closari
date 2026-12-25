@@ -111,7 +111,8 @@ export async function readState(
     }),
     client.readContract({
       ...{ address: a.router, abi: feeRouterAbi, blockNumber },
-      functionName: "bountyFund",
+      // Without what is owed already and only waits to be fetched.
+      functionName: "bountyBalance",
     }),
     client.readContract({ ...pool, functionName: "totalSupply" }),
     client.readContract({ ...pool, functionName: "navDeposit" }),

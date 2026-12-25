@@ -95,7 +95,7 @@ describe("what the contracts build on", () => {
   test("is in order when every answer is the reviewed one", async () => {
     const { problem, lines } = await says();
     expect(problem).toBeNull();
-    expect(lines).toHaveLength(4 + 2 * 3 + 1);
+    expect(lines).toHaveLength(4 + 2 * chain.LAUNCH_STOCKS.length + 1);
     for (const line of lines) expect(line).toStartWith("ok     ");
   });
 
@@ -204,7 +204,7 @@ describe("Coinbase's public list", () => {
   );
 
   test("is read to its last page", async () => {
-    const { get, asked } = listOf([LISTED[0]], [LISTED[1]], [LISTED[2]]);
+    const { get, asked } = listOf([LISTED[0]], [LISTED[1]], LISTED.slice(2));
     expect(await coinbaseList(get)).toEqual(LISTED);
     expect(asked[0]).toBe("https://api.coinbase.com/v1/tokenized-stocks");
     expect(asked[2]).toEndWith("?page_token=page%202");
@@ -213,7 +213,10 @@ describe("Coinbase's public list", () => {
   test("names each token by address and symbol; anything else is a fault", async () => {
     expect(listProblem(tokens, LISTED)).toBeNull();
     expect(listProblem(tokens, LISTED.slice(1))).toBe("NVDA: the list has no NVDAc");
-    expect(listProblem(tokens, [...LISTED, ...LISTED.slice(2)])).toContain("PLTRc 2 times");
+    const last = LISTED.at(-1);
+    expect(listProblem(tokens, [...LISTED, last as (typeof LISTED)[number]])).toContain(
+      `${last?.symbol} 2 times`,
+    );
     const moved = [{ contract_address: at(0x66), symbol: "NVDAc" }, ...LISTED.slice(1)];
     expect(listProblem(tokens, moved)).toContain(`has NVDAc at ${at(0x66)}, not at`);
     expect((await says(() => {}, moved)).problem).toContain("Coinbase's list: NVDA");

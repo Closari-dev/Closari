@@ -766,7 +766,7 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     const { afterWorstDay, forLastStock, markets } = day;
     if (BigInt(openingAmount) >= largest([afterWorstDay, forLastStock])) return null;
     return (
-      `a day of ${markets} markets needs a pool of ${usdc(afterWorstDay)}, so that the largest one still fits after a day that cost ` +
+      `a day of ${markets} markets needs a pool of ${usdc(afterWorstDay)}, so that it still fits after a day that cost ` +
       `all it can, and of ${usdc(forLastStock)}, so that trades cannot keep the last stock from being listed` +
       `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
       "fewer stocks, fewer strikes and smaller budgets need less"

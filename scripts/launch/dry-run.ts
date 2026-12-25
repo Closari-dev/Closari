@@ -2,12 +2,12 @@
 // evening of the launch day, with the real USDC, price feeds, Safe contracts and Coinbase's registry, and with the same
 // commands that people type on the day.
 //
-// NOT REAL in it: the three stock tokens and the factory behind them. They are a part of Base's software, and a node of this
+// NOT REAL in it: the stock tokens and the factory behind them. They are a part of Base's software, and a node of this
 // computer cannot run them. Mocks stand in their places (contracts/test/mocks/MockB20.sol), with the values that the real
 // tokens gave just before. That the real ones answer is asked on the real chain first, and nothing else proves it.
 //
 //   RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>]
-//     [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests>]
+//     [--day <launch day>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests>]
 //
 // It prints one line for each step. Everything that a person would see goes to contracts/launch-rehearsal/rehearsal.log.
 // Without a manifest it takes the example's values and made-up accounts, with the dates moved to the next launch day that can
@@ -58,6 +58,7 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount, sign as signHash } from "viem/accounts";
 import { intentHash, RECEIVE_WITH_AUTHORIZATION } from "../../apps/api/src/trade/intent.ts";
+import pinnedAssets from "../../contracts/config/assets.8453.json";
 import {
   cutAfter,
   type Local,
@@ -81,7 +82,7 @@ import { CONTRACTS_DIR, predict, predictedPath, STEPS } from "./predict.ts";
 import { findTransaction } from "./progress.ts";
 import { startRelay } from "./relay.ts";
 import { complain, say } from "./terminal.ts";
-import { completeJson, movedTo, synthetic } from "./testing.ts";
+import { completeJson, movedTo, stockEntry, synthetic } from "./testing.ts";
 import { usdc } from "./words.ts";
 
 const ROOT = join(CONTRACTS_DIR, "..");
@@ -92,6 +93,7 @@ const HOUR = 3_600;
 const DEPLOYED_BEFORE_OPEN = 23 * HOUR + 30 * 60;
 /** The feeds write again at 20:00 ET on Sunday. The day is listed ten minutes later. */
 const LISTED_BEFORE_OPEN = 13 * HOUR + 20 * 60;
+const BELL_TO_LISTING = 10 * 60;
 /** Chainlink's aggregator can hold a new round back for some minutes, so the copy's clock is ahead of the round. */
 const WRITTEN_BEFORE_LISTING = 9 * 60;
 /** Tells the commands that the record, and the prediction beside it, are a rehearsal's. */
@@ -111,6 +113,25 @@ export function nextLaunchDay(now: number): calendar.Session {
     .find((s) => !s.early && s.openTs - DEPLOYED_BEFORE_OPEN > now);
   if (!day) throw new Error("core's calendar table has no full trading day left");
   return day;
+}
+
+/** A launch day that somebody has named, while its eve is still ahead at `now`. */
+export function launchDayOf(iso: string, now: number): calendar.Session {
+  const day = calendar.sessionFor(iso);
+  if (!day) throw new Error(`${iso} is no trading day`);
+  if (day.openTs - DEPLOYED_BEFORE_OPEN <= now)
+    throw new Error(`the eve of the launch day ${iso} is over`);
+  return day;
+}
+/**
+ * When the launch day is listed: after a weekend or a holiday once the feeds write again, at 20:00 ET. If the eve is a trading
+ * day itself, right after its bell: the factory refuses the day before that.
+ */
+export function listingOf({ iso, openTs }: calendar.Session): { at: number; afterBell: boolean } {
+  const eve = calendar.sessionFor(calendar.isoOf(calendar.dayIdOf(iso) - 1));
+  return eve
+    ? { at: eve.closeTs + BELL_TO_LISTING, afterBell: true }
+    : { at: openTs - LISTED_BEFORE_OPEN, afterBell: false };
 }
 
 // ------------------------------------------------------------------------------------------------------- the price feeds
@@ -251,6 +272,8 @@ export type DryRun = {
   finalDelay?: "with-opening" | "later";
   /** Every command goes through a limit of so many requests a second, as Base's public node has one. */
   limit?: number;
+  /** Without a manifest: the launch day. Otherwise it is the next one that can still be prepared. */
+  day?: string;
   /** Without a manifest: the example's stocks that are listed at first. The others join at the end, one after the other. */
   stocks?: readonly string[];
   print: (line: string) => void;
@@ -441,7 +464,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     const makes = path === undefined;
     const raw = completeJson();
     if (!path) {
-      const day = nextLaunchDay(began);
+      const day = options.day ? launchDayOf(options.day, began) : nextLaunchDay(began);
       movedTo(raw, day.iso);
       if (options.stocks)
         raw.assets = Object.fromEntries(
@@ -454,9 +477,7 @@ export async function dryRun(options: DryRun): Promise<void> {
       await clock(day.openTs - DEPLOYED_BEFORE_OPEN - 12 * HOUR);
     } else {
       const { manifest } = readManifest(path);
-      const day = calendar.sessionFor(manifest.launchDate);
-      if (!day || day.openTs - DEPLOYED_BEFORE_OPEN <= began)
-        throw new Error(`the eve of the launch day ${manifest.launchDate} is over`);
+      const day = launchDayOf(manifest.launchDate, began);
       Object.assign(raw, manifest);
       await clock(day.openTs - DEPLOYED_BEFORE_OPEN - 12 * HOUR);
     }
@@ -464,7 +485,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     env.LAUNCH_MANIFEST = manifestPath;
     const roles = ["owner", "guardian", "treasury"] as const;
     if (makes)
-      await stage("Before Sunday: Safe's own factories make the three multisigs", async () => {
+      await stage("Before the eve: Safe's own factories make the three multisigs", async () => {
         const versions = { owner: "1.5.0", guardian: "1.4.1", treasury: "1.5.0" } as const;
         for (const role of roles) {
           const version = versions[role];
@@ -496,7 +517,7 @@ export async function dryRun(options: DryRun): Promise<void> {
           aside(`${symbol} at ${token} answers the multiplier ${uiMultiplier}: its mock will too`);
       },
     );
-    await stage("Optional, before Sunday: every signer tries a practice Safe", async () => {
+    await stage("Optional, before the eve: every signer tries a practice Safe", async () => {
       for (const role of roles) {
         const { owners, threshold } = m.multisigs[role];
         const safe = await copy.makeSafe({ owners, threshold }, { version: PRACTICE[role] });
@@ -509,7 +530,7 @@ export async function dryRun(options: DryRun): Promise<void> {
         await execute({ address: safe, owners, threshold }, file, read);
       }
     });
-    await stage("Before Sunday: the manifest and the prediction", async () => {
+    await stage("Before the eve: the manifest and the prediction", async () => {
       await bun("manifest", "--check", manifestPath);
       const text = await bun("predict", "--spare", SPARE);
       expects(text, a.pool, "wrote contracts/deployments/local/8453.predicted.json");
@@ -740,15 +761,17 @@ export async function dryRun(options: DryRun): Promise<void> {
         expects(await bun("pool"), "whose money", "belong to others", "nothing to do");
       });
     }
-    await clock(session.openTs - LISTED_BEFORE_OPEN - 15 * 60);
-    await stage("Step 7: the guardian resumes listing, and the feeds still stand", async () => {
+    const { at: listedAt, afterBell } = listingOf(session);
+    await clock(listedAt - 25 * 60);
+    const waits = afterBell ? "the bell of the eve has not rung" : "the feeds still stand";
+    await stage(`Step 7: the guardian resumes listing, and ${waits}`, async () => {
       const { written } = await sign("--resume");
       expects(written, inForce);
-      await refused("ReferenceStale", a.factory, factoryAbi, "listDay", [anyToken, session.dayId]);
+      const why = afterBell ? "TooEarly" : "ReferenceStale";
+      await refused(why, a.factory, factoryAbi, "listDay", [anyToken, session.dayId]);
     });
 
     // ------------------------------------------------------------------ the launch day
-    const listedAt = session.openTs - LISTED_BEFORE_OPEN;
     await clock(listedAt);
     const write = async (
       at: number,
@@ -763,7 +786,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       }
     };
     const markets: Address[] = [];
-    await stage("Step 7: the feeds write again, and anybody lists the launch day", async () => {
+    const goes = afterBell ? "the bell has rung" : "the feeds write again";
+    await stage(`Step 7: ${goes}, and anybody lists the launch day`, async () => {
       await write(listedAt - WRITTEN_BEFORE_LISTING);
       const wanted = m.template.strikeBps.length + (m.template.edgeBps.length ? 1 : 0);
       for (const [ticker, { token }] of stocks) {
@@ -1073,9 +1097,10 @@ export async function dryRun(options: DryRun): Promise<void> {
       }
       expects(await bun("post-config", "--delay", "final"), "no proposal is pending");
     });
-    const late = Object.entries(completeJson().assets as CompleteManifest["assets"]).filter(
-      ([ticker]) => !(ticker in m.assets),
-    );
+    // Those that are pinned and not in the launch list: they are prepared to join.
+    const late = Object.keys(pinnedAssets.assets)
+      .filter((ticker) => !(ticker in m.assets) && !pinnedAssets.tickers.includes(ticker))
+      .map((ticker) => [ticker, stockEntry(ticker) as CompleteManifest["assets"][string]] as const);
     for (const [ticker, asset] of late)
       await stage(`Later: ${ticker} joins, with its view and one batch of the owner`, async () => {
         const before = readManifest(env.LAUNCH_MANIFEST).manifest;
@@ -1130,10 +1155,10 @@ export async function dryRun(options: DryRun): Promise<void> {
 }
 
 const USAGE =
-  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests a second>]";
+  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests a second>] [--day <YYYY-MM-DD>]";
 type Asked = Pick<
   DryRun,
-  "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay" | "stocks" | "limit"
+  "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay" | "stocks" | "limit" | "day"
 >;
 export function parseDryRun(argv: readonly string[]): Asked | string {
   const o: Asked = {};
@@ -1149,6 +1174,7 @@ export function parseDryRun(argv: readonly string[]): Asked | string {
       o.finalDelay = value;
     else if (option === "--stocks" && /^[A-Z.]+(,[A-Z.]+)*$/.test(value))
       o.stocks = value.split(",");
+    else if (option === "--day" && /^\d{4}-\d\d-\d\d$/.test(value)) o.day = value;
     else if (option === "--limit" && /^[1-9]\d{0,3}$/.test(value)) o.limit = Number(value);
     else return USAGE;
   }

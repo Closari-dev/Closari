@@ -38,7 +38,7 @@ import {
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { coinbaseProblem, outsideFindings } from "./outside.ts";
 import { paced } from "./pace.ts";
-import { dayNeeds } from "./pool-level.ts";
+import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
 import { viewFaults } from "./stock-views.ts";
@@ -77,7 +77,7 @@ const REPLAY_GATES = [
   "pool-loss-above-budget",
 ] as const;
 export type ReplayReport = {
-  /** The reports of the time on Robinhood Chain name none. */
+  /** The reports of the time before Base name none. */
   chain?: { id: number; name: string };
   window: { end: string; days: number };
   source: { contracts: { tree: string } };
@@ -326,6 +326,8 @@ export async function chainFindings(
   const { client, manifest: m, deployment, mode, url } = open;
   const { addresses: a, staking } = deployment;
   let cap: bigint | null = null;
+  // Set by "money", whose finding is made first.
+  let fundNotice: string | null = null;
   return [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
@@ -343,15 +345,20 @@ export async function chainFindings(
         ? null
         : "launch:post-config fails: see above",
     ),
-    await measure("money", "team", async () => {
-      const { pool, bountyFund, config } = await readState(open, true);
-      if (!config) throw new Error("the settings were not read");
-      const holds = pool.freeCash + pool.reserved - pool.queued;
-      const { needed } = dayNeeds(config);
-      if (holds < needed)
-        return `the pool holds ${usdc(holds)} without what waits in the queue, and the launch day needs ${usdc(needed)}`;
-      return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
-    }),
+    withNotice(
+      await measure("money", "team", async () => {
+        const { pool, bountyFund, config } = await readState(open, true);
+        if (!config) throw new Error("the settings were not read");
+        const { timestamp } = await open.client.getBlock({ blockNumber: open.block });
+        fundNotice = bountyLevel(bountyFund, config, Number(timestamp)).warning;
+        const holds = pool.freeCash + pool.reserved - pool.queued;
+        const { needed } = dayNeeds(config);
+        if (holds < needed)
+          return `the pool holds ${usdc(holds)} without what waits in the queue, and the launch day needs ${usdc(needed)}`;
+        return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
+      }),
+      fundNotice,
+    ),
     {
       ...(await measure("deposits", "team", async () => {
         const { pool } = await readState(open, false);

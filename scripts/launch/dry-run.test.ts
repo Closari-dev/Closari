@@ -4,6 +4,8 @@ import { calendar } from "@closari/core";
 import { type Address, type Hex, hexToBigInt } from "viem";
 import {
   dayMove,
+  launchDayOf,
+  listingOf,
   moved,
   nextLaunchDay,
   packedRound,
@@ -33,6 +35,16 @@ describe("the rehearsed launch day", () => {
       expect(manifestProblems(m).filter((p) => !p.later)).toEqual([]);
       expect(completeManifest(m, "canary").launchDate).toBe(iso);
     }
+    // After a trading day the listing waits for the bell of the eve, after a weekend for the feeds.
+    const now = at("2026-12-27T14:59:00Z");
+    expect(listingOf(launchDayOf("2026-12-30", now))).toEqual({
+      ...{ at: at("2026-12-29T21:10:00Z"), afterBell: true },
+    });
+    expect(listingOf(launchDayOf("2026-12-28", now))).toEqual({
+      ...{ at: at("2026-12-28T01:10:00Z"), afterBell: false },
+    });
+    expect(() => launchDayOf("2026-12-28", now + 60)).toThrow("is over");
+    expect(() => launchDayOf("2027-01-02", now)).toThrow("is no trading day");
     const launch = movedTo(completeJson(), "2026-12-28");
     expect(launch.timelock.setupDate).toBe("2026-12-27");
     expect(launch.calendar.quarters).toEqual(["2026Q4", "2027Q1"]);
@@ -173,6 +185,8 @@ test("the rehearsal's command line", () => {
   expect(parseDryRun(["--final-delay", "never"])).toContain("usage");
   expect(parseDryRun(["--stocks", "NVDA,TSLA"])).toEqual({ stocks: ["NVDA", "TSLA"] });
   expect(parseDryRun(["--stocks", "NVDA TSLA"])).toContain("usage");
+  expect(parseDryRun(["--day", "2026-12-30"])).toEqual({ day: "2026-12-30" });
+  expect(parseDryRun(["--day", "Wednesday"])).toContain("usage");
   expect(parseDryRun(["--limit", "25"])).toEqual({ limit: 25 });
   expect(parseDryRun(["--limit", "0"])).toContain("usage");
   for (const wrong of [["--stop-after", "0"], ["--stop-after", "12"], ["--manifest"], ["--x", "1"]])

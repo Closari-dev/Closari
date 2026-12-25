@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
-import { type DryRun, dryRun, moved, nextLaunchDay } from "../../launch/dry-run.ts";
+import { type DryRun, dryRun, listingOf, moved, nextLaunchDay } from "../../launch/dry-run.ts";
 import { buildFolder } from "../../launch/forge.ts";
 import type { CompleteManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR } from "../../launch/predict.ts";
@@ -18,7 +18,17 @@ const PRICE = 18_812_000_000n;
 /** NVDAc's on 2026-12-25. */
 const MULTIPLIER = 1_001_250_567_336_180_055n;
 const manifest = syntheticManifest() as CompleteManifest;
+const LAUNCH = Object.keys(manifest.assets);
 let upstream: Local;
+/** The next launch day whose eve is a trading day, or is none: they are listed at other hours. */
+async function launchDay(eveTrades: boolean): Promise<string> {
+  let from = Number((await upstream.client.getBlock()).timestamp);
+  for (;;) {
+    const day = nextLaunchDay(from);
+    if (listingOf(day).afterBell === eveTrades) return day.iso;
+    from = day.openTs;
+  }
+}
 beforeAll(async () => {
   upstream = await startLocalBase(18_618);
   await upstream.installSafes();
@@ -56,28 +66,34 @@ test(
   "the whole launch goes through, and the log has what a person sees",
   async () => {
     const before = await upstream.client.getBlockNumber({ cacheTime: 0 });
-    const { lines, failed, log } = await rehearse();
+    const { lines, failed, log } = await rehearse({ day: await launchDay(false) });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(31);
+    // PLTR's joining is the last one.
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(32);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
     // It says what was not real, and what the accounts spend.
     const said = lines.join("\n");
     expect(said).toContain(
-      "MOCKED, not real: the stock tokens NVDAc, TSLAc, PLTRc and the factory",
+      `MOCKED, not real: the stock tokens ${[...LAUNCH, "PLTR"].map((t) => `${t}c`).join(", ")} and the factory`,
     );
-    expect(said).toMatch(/ {2}deployer {2}15 transactions, \d+ gas, /);
+    // Twelve of the deploy, and a view for each stock of the launch.
+    expect(said).toMatch(
+      new RegExp(` {2}deployer {2}${12 + LAUNCH.length} transactions, \\d+ gas, `),
+    );
     expect(said).toMatch(/ {2}relayer {3}1 transactions, \d+ gas, /);
     expect(said).toMatch(/ {2}keeper {4}\d+ transactions, \d+ gas, /);
-    // The launch's own plan: three markets of 3 USDC, a pool of 100, and the marks of 69 and 60.
+    // The launch's own plan: six markets of 2 USDC, a pool of 100, and the mark of 72.
     for (const words of [
-      "if all 3 traded markets go against it",
-      "the pool holds 100 USDC, and 69 USDC are enough",
+      "A day has 6 markets and can cost the pool 12 USDC at most",
+      "if all 6 traded markets go against it",
+      "the pool holds 100 USDC, and 72 USDC are enough",
       "with which it goes on after a day that costs all it can",
       "$ bun run launch:deploy --broadcast --unlocked --continue",
       "$ bun run launch:batch --setup",
-      "Sun 10:00 ET, Sun 15:00 UTC",
-      "Mon 16:05 ET, Mon 21:05 UTC",
+      "the feeds still stand",
+      " 10:00 ET, ",
+      " 16:05 ET, ",
       "THIS IS A REHEARSAL'S FILE. NEVER SIGN IT.",
     ])
       expect(log).toContain(words);
@@ -93,19 +109,22 @@ test(
 );
 
 test(
-  "a launch with two stocks goes through as well, and the third joins with one batch of the owner",
+  "a launch with two stocks after a trading day goes through as well, and another one joins later",
   async () => {
-    const { lines, failed, log } = await rehearse({ stocks: ["NVDA", "TSLA"] });
+    const { lines, failed, log } = await rehearse({
+      ...{ stocks: ["NVDA", "TSLA"], day: await launchDay(true) },
+    });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    // One stage more for the third stock, and one less: with two markets the guardian voids none.
+    // One stage less: with two markets the guardian voids none.
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(31);
     expect(lines.join("\n")).toContain(
       "Later: PLTR joins, with its view and one batch of the owner",
     );
     for (const words of [
-      "A day has 2 markets and can cost the pool 6 USDC at most",
-      "the pool holds 100 USDC, and 66 USDC are enough",
+      "the bell of the eve has not rung",
+      "A day has 2 markets and can cost the pool 4 USDC at most",
+      "the pool holds 100 USDC, and 44 USDC are enough",
       "if all 2 traded markets go against it",
       "make the views of NVDA, TSLA on 8453",
     ])

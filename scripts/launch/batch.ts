@@ -95,7 +95,7 @@ export type ChainState = {
   /** The timelock's delay. */
   delay: bigint;
   stakingIsLive: boolean;
-  /** The bounty fund of the router. */
+  /** What the router's bounty fund still has for later bounties. */
   bountyFund: bigint;
   pool: {
     supply: bigint;

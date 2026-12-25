@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { chain } from "@closari/core";
+import { chain } from "@closari/core";
 import { type Address, getAddress } from "viem";
 import {
   addressTable,
@@ -79,16 +79,19 @@ describe("the texts of the deploy", () => {
     expect(agents(file("AGENTS.md"))).not.toContain("undeployed");
   });
 
-  const VIEWS = {
-    NVDA: getAddress(synthetic(0xe1)),
-    TSLA: getAddress(synthetic(0xe2)),
-    PLTR: getAddress(synthetic(0xe3)),
-  };
+  const VIEWS: Record<string, Address> = Object.fromEntries(
+    chain.LAUNCH_STOCKS.map(({ ticker }, i) => [ticker, getAddress(synthetic(0xe1 + i))]),
+  );
+  const [FIRST, SECOND, LAST] = [0, 1, -1].map((i) => chain.LAUNCH_STOCKS.at(i)) as [
+    Stock,
+    Stock,
+    Stock,
+  ];
   test("the table says which of Coinbase's tokens each view answers for", () => {
     const rows = addressTable(addresses, false, VIEWS).split("\n");
-    const row = rows.find((r) => r.startsWith("| `StockView` of NVDA"));
-    expect(row).toContain(VIEWS.NVDA);
-    expect(row).toContain("0xb20000000000000000000078ee7ce2fE4908108C");
+    const row = rows.find((r) => r.startsWith(`| \`StockView\` of ${FIRST.ticker}`));
+    expect(row).toContain(VIEWS[FIRST.ticker] as string);
+    expect(row).toContain(FIRST.token);
   });
 
   test("core's list gets the views, each at its own stock, and a second run changes nothing", async () => {
@@ -105,16 +108,21 @@ describe("the texts of the deploy", () => {
     const without = (s: string) => s.replace(/view: (null|"0x\w{40}"),/g, "");
     expect(without(after)).toBe(without(before));
     expect(coreViewsProblem(VIEWS, LAUNCH_STOCKS)).toBeNull();
-    expect(coreViewsProblem({ ...VIEWS, TSLA: VIEWS.NVDA }, LAUNCH_STOCKS)).toContain("of TSLA:");
-    // Two stocks at first: the third has no view, and the check says that the site must not show it.
-    const { PLTR: _, ...two } = VIEWS;
-    const [nvda, tsla, pltr] = LAUNCH_STOCKS as [Stock, Stock, Stock];
-    expect(coreViews(after, two)).toMatch(/ticker: "PLTR",[^}]*view: null,/);
-    expect(coreViewsProblem(two, [nvda, tsla, { ...pltr, view: null }])).toContain(
-      "the site shows PLTR, which this deploy does not list",
+    const own = VIEWS[FIRST.ticker] as Address;
+    expect(coreViewsProblem({ ...VIEWS, [SECOND.ticker]: own }, LAUNCH_STOCKS)).toContain(
+      `of ${SECOND.ticker}:`,
     );
-    expect(coreViewsProblem(two, [nvda, tsla])).toBeNull();
-    expect(() => coreViews(before, { ...VIEWS, AMD: VIEWS.NVDA })).toThrow("has no AMD");
+    // A stock that is not deployed yet has no view, and the check says that the site must not show it.
+    const { [LAST.ticker]: _, ...fewer } = VIEWS;
+    const shown = LAUNCH_STOCKS.slice(0, -1);
+    expect(coreViews(after, fewer)).toMatch(
+      new RegExp(`ticker: "${LAST.ticker}",[^}]*view: null,`),
+    );
+    expect(coreViewsProblem(fewer, [...shown, { ...LAST, view: null }])).toContain(
+      `the site shows ${LAST.ticker}, which this deploy does not list`,
+    );
+    expect(coreViewsProblem(fewer, shown)).toBeNull();
+    expect(() => coreViews(before, { ...VIEWS, NONE: own })).toThrow("has no NONE");
     expect(() => coreViews("export {};", VIEWS)).toThrow("is not found");
   });
 

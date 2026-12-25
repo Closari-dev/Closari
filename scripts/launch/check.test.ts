@@ -24,16 +24,34 @@ import { apiOf, disclosureProblem } from "./deposit-cap.ts";
 import type { CompleteManifest } from "./input.ts";
 import { type LaunchManifest, loadManifest, manifestProblems } from "./manifest.ts";
 import { type Prediction, predict, type Views } from "./predict.ts";
-import { EXAMPLE_PATH, larger, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
+import {
+  EXAMPLE_PATH,
+  exampleJson,
+  larger,
+  type RawManifest,
+  stockEntry,
+  synthetic,
+  syntheticManifest,
+} from "./testing.ts";
 
 const HASH = "b2".repeat(32); // the report that the synthetic manifest signs
 const TREE = "7e".repeat(20);
 /** Accounts as real ones look: a made-up one is refused in the prediction. */
 const real = (nonce: bigint) => getContractAddress({ from: `0x${"11".repeat(20)}`, nonce });
-/** The larger plan, which has every kind of market. */
+/** The stocks of the launch: the example has them, and no test names them where any stock would do. */
+const LAUNCH = Object.keys(exampleJson().assets);
+const LAST = LAUNCH.at(-1) as string;
+/** The larger plan, which has every kind of market, with the stocks of the launch and a pool that carries them. */
 const manifest = (change: (raw: RawManifest) => void = () => {}) =>
   syntheticManifest((raw) => {
     larger(raw);
+    raw.assets = Object.fromEntries(
+      LAUNCH.map((t) => [
+        t,
+        { ...stockEntry(t), budgetAbove: "250000000", budgetRange: "250000000" },
+      ]),
+    );
+    raw.pool.openingAmount = "8000000000";
     raw.deployer = real(1n);
     raw.clsr.stakingDeployer = real(2n);
     change(raw);
@@ -58,12 +76,13 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
     sections: [
       {
         profile: "launch",
-        stocks: ["PLTR", "NVDA", "TSLA"],
+        // In another order than the manifest: only the set counts.
+        stocks: LAUNCH.toReversed(),
         strikeBps: [...m.template.strikeBps],
         edgeBps: [...m.template.edgeBps],
         budget: m.canary.budgetAbove,
         gates: GATES.map((id) => ({ id, name: `The rule ${id}`, status: "pass" })),
-        byStock: ["NVDA", "TSLA", "PLTR"].map((ticker) => ({ ticker, tokenDays: 30 })),
+        byStock: LAUNCH.map((ticker) => ({ ticker, tokenDays: 30 })),
       },
     ],
     unknownTokenDays: [],
@@ -71,7 +90,7 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
   change(json);
   return { name: "report.json", sha256: HASH, json };
 };
-const VIEWS = { NVDA: synthetic(0xe1), TSLA: synthetic(0xe2), PLTR: synthetic(0xe3) } as Views;
+const VIEWS = Object.fromEntries(LAUNCH.map((t, i) => [t, synthetic(0xe1 + i)])) as Views;
 const world = (change: Partial<Offline> = {}): Offline => ({
   now: Date.UTC(2026, 11, 28) / 1_000,
   ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
@@ -107,7 +126,7 @@ describe("before the deploy", () => {
       replay((json) => {
         Object.assign(json.sections[0] as object, template);
       });
-    const own = { strikeBps: [0], edgeBps: [], budget: "3000000" };
+    const own = { strikeBps: [0], edgeBps: [], budget: "2000000" };
     const { lines, passed } = report(
       await offlineFindings(world({ manifest: small, reports: [report30(own)] })),
     );
@@ -120,7 +139,7 @@ describe("before the deploy", () => {
 
   test("a prediction without the view of a stock is none", async () => {
     const [own] = world().repository.predictions;
-    const { PLTR: _, ...views } = VIEWS;
+    const { [LAST]: _, ...views } = VIEWS;
     for (const change of [{ views }, { views: undefined }]) {
       const predictions = [{ ...own, ...change }] as Prediction[];
       const repository = { ...world().repository, predictions };
@@ -178,17 +197,17 @@ describe("before the deploy", () => {
         "public texts",
         {
           manifest: manifest((raw) => {
-            raw.assets.PLTR.tieBandBps = 60;
+            raw.assets[LAST].tieBandBps = 60;
           }),
         },
-        /0\.5%, and PLTR/,
+        new RegExp(`0\\.5%, and ${LAST}`),
       ],
       ["replay", { reports: [] }, /There: none/],
       ["licence", { licenceText: "Licensor: REPLACE" }, /LICENSE/],
       [
         "ex-days",
         { now: Date.UTC(2027, 0, 30) / 1_000 },
-        /TSLA was checked only until 2027-01-29$/,
+        /TSLA was checked only until 2027-01-29(;|$)/,
       ],
       [
         "external review",
@@ -230,11 +249,11 @@ describe("before the deploy", () => {
 
   test("a stock that nobody has checked for ex-days is named, and the last day of a date still counts", () => {
     const other = structuredClone(m) as LaunchManifest;
-    (other.assets.PLTR as { token: string }).token = `0x${"12".repeat(20)}`;
+    (other.assets[LAST] as { token: string }).token = `0x${"12".repeat(20)}`;
     const now = Date.UTC(2027, 0, 29, 23) / 1_000;
     expect(exDaysProblem(m, now)).toBeNull();
     expect(exDaysProblem(other, now)).toBe(
-      "packages/core/src/calendar/steps.ts: PLTR has no entry in STEP_CHECKS",
+      `packages/core/src/calendar/steps.ts: ${LAST} has no entry in STEP_CHECKS`,
     );
   });
 
@@ -262,7 +281,9 @@ describe("before the deploy", () => {
       says((r) => {
         section(r).stocks.pop();
       }),
-    ).toContain("it has the stocks PLTR, NVDA, and the manifest has NVDA, TSLA, PLTR");
+    ).toContain(
+      `it has the stocks ${LAUNCH.toReversed().slice(0, -1).join(", ")}, and the manifest has ${LAUNCH.join(", ")}`,
+    );
     expect(
       says((r) => {
         section(r).strikeBps = [-300];
@@ -285,13 +306,13 @@ describe("before the deploy", () => {
     ).toContain("days are missing");
     expect(
       says((r) => {
-        section(r).byStock[1] = { ticker: "TSLA", tokenDays: 12 };
+        section(r).byStock[1] = { ticker: LAUNCH[1] as string, tokenDays: 12 };
       }),
-    ).toContain("TSLA has 12 days");
+    ).toContain(`${LAUNCH[1]} has 12 days`);
     // One stock more than the manifest is no better than one less.
     const two = structuredClone(m) as LaunchManifest;
-    delete two.assets.PLTR;
-    expect(says(() => {}, two)).toContain("the manifest has NVDA, TSLA");
+    delete two.assets[LAST];
+    expect(says(() => {}, two)).toContain(`the manifest has ${LAUNCH.slice(0, -1).join(", ")}`);
     // Another chain has other feeds, whatever else is right.
     expect(
       says((r) => {
@@ -362,7 +383,7 @@ describe("before the deploy", () => {
       const signed = syntheticManifest((raw) => {
         raw.signoffs.replay.reportHash = `sha256:${sha256}`;
         const { stocks = [] } = json.sections.find(({ profile }) => profile === "launch") ?? {};
-        raw.assets = Object.fromEntries(stocks.map((ticker) => [ticker, raw.assets[ticker]]));
+        raw.assets = Object.fromEntries(stocks.map((ticker) => [ticker, stockEntry(ticker)]));
       });
       const problem = replayProblem(signed, reports, contractsTrees);
       if (json.chain?.id !== 8453) expect(problem).toContain("and the launch is on Base (8453)");
