@@ -1688,7 +1688,7 @@ describe("proposals in the timelock", () => {
     const lines: string[] = [];
     await operations(node(all, 30_000).client, at, 10n, 100_009n, (line) => lines.push(line));
     expect(lines).toEqual([
-      "the RPC refused a search: now 25000 blocks at once, 4 requests at most",
+      "the RPC refused a search: now 12500 blocks at once, 8 requests at most",
     ]);
     // One that answers nothing is an error, never "nothing pending".
     await expect(operations(node(all, 0).client, at, 10n, 999n)).rejects.toThrow("too long");
