@@ -4,6 +4,8 @@ For a launch on Monday 2026-12-28. **The chain is Base (8453), and the coin is U
 
 **The plan in numbers:** 100 USDC of the team in the pool, deposits of everybody until the pool is worth 10,000 USDC, three stocks, one market a stock ("does it close above the price at the listing?"), 3 USDC a market. A day costs the pool 9 USDC at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
 
+**With two stocks (NVDA and TSLA) at first,** everything goes the same way with these numbers: two views and two markets a day, a day costs 6 USDC at most, the pool needs 66 USDC to go on instead of 69, and under 60 no day can be listed either way. The guardian compares two stocks and not three. PLTR joins later as in step 8, point 4.
+
 All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` is empty.
 
 **A stock has two addresses.** Coinbase's token, such as NVDAc, is what Coinbase's list and the manifest have. Our contracts do not call it directly: each stock has a small contract of ours in front, its *view*, and in our contracts, events and files the view is "the token". Every tool prints both when it matters.
@@ -225,6 +227,12 @@ It does not help against a transfer that went to the pool by mistake: programs s
 
    Not before a clean day: every stock settled from a round, no void other than `TIE_ZONE` or `CORP_ACTION`, no alert above warn. The launch plan has the same budgets for the launch day and for later, so `--budgets launch` says "nothing changes" until the manifest is changed: `budgetAbove` and `budgetRange` of each stock, and `pool.openingAmount`. `bun run launch:manifest --check <path>` then says what pool they need: 230 USDC for 10 a market with one market a stock, and 7,250 for 250 with three (spec §8.7). Top up first. The guardian pauses before the bell, or the keeper lists the next day with the old budgets. Then `bun run launch:batch --budgets launch`, signed by the **owner**. One hour later anybody with a little ETH sends the second step with the `cast send` line that the tool printed, with their own `--hd-path`; `bun run launch:post-config --budgets launch`; the guardian resumes before 8:30 ET. The way back is `--budgets canary`.
 4. **More stocks.** The pool needs the larger of budget / 5% and day / 20% (`pool.limits`), plus the budgets of all stocks but the last one. Five stocks need 87 USDC at 3 a market and one market a stock. With less, somebody can keep the last stock from being listed with small trades.
+
+   **To add one**, such as PLTR in January:
+
+   1. Its token and feed stand in `contracts/config/assets.8453.json` and in core's `LAUNCH_STOCKS`; its dividend and split days are looked up. Put it into the manifest's `assets`, with the same budget as the others. `bun run launch:manifest --check <path>` and `bun run launch:outside`. Top up if `launch:pool` asks for it afterwards.
+   2. `bun run launch:views --from <address> --broadcast --ledger --hd-path "<path>"`, from any account with a little ETH. It makes only the new view and writes it into `contracts/deployments/8453.json`: commit that, `bun run launch:docs`, commit, and every signer pulls.
+   3. `bun run launch:batch --correct canary`, signed by the **owner**. It has to list one setting, the new stock, and the line "stock" with "made by our hub: yes". Then the delay in force, the second step, `launch:post-config`. The keeper lists it with the next day.
 
    **All stocks of a day are listed together, right after the sweep.** The keeper does that by itself. Whoever lists by hand lists all three in one go. If one is listed and traded and another one follows much later, for example after a weekend, one waiting withdrawal of 10 USDC can block the late one until the next sweep. Nothing is lost then: the stock has no market that day.
 5. **The final delay**, if it did not come with the opening of the pool (step 6): when the launch is stable and by the manifest's `finalDelayBy` at the latest. Settle every correction before signing, afterwards it takes 48 hours. `bun run launch:batch --final-delay`, one hour, the second step, `bun run launch:post-config --delay final` (with `--budgets launch` if they were raised). Then the texts say 48 hours.
