@@ -164,6 +164,8 @@ test("the rehearsal's command line", () => {
   for (const finalDelay of ["with-opening", "later"] as const)
     expect(parseDryRun(["--final-delay", finalDelay])).toEqual({ finalDelay });
   expect(parseDryRun(["--final-delay", "never"])).toContain("usage");
+  expect(parseDryRun(["--stocks", "NVDA,TSLA"])).toEqual({ stocks: ["NVDA", "TSLA"] });
+  expect(parseDryRun(["--stocks", "NVDA TSLA"])).toContain("usage");
   for (const wrong of [["--stop-after", "0"], ["--stop-after", "12"], ["--manifest"], ["--x", "1"]])
     expect(parseDryRun(wrong)).toContain("usage");
 });

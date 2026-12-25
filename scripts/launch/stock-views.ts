@@ -6,7 +6,8 @@
 //   bun run launch:views [--manifest <path>] --broadcast <signer>   makes the missing ones, one transaction for each
 //
 // It comes after the deploy and before the setup batch, and only what is missing is sent: after a stop, run the same command
-// again. The deployer sends it, with the signers of launch:deploy. No forge script does it: Base's stock tokens are a part of
+// again. The deployer sends it, with the signers of launch:deploy; for a stock that joins later any account can, with --from.
+// No forge script does it: Base's stock tokens are a part of
 // the chain's software, which forge cannot run, and only the chain itself can say whether a token answers.
 import { setTimeout as sleep } from "node:timers/promises";
 import { marketFactoryAbi, stockTokenAllowListAbi, timelock } from "@closari/core";
@@ -20,6 +21,7 @@ import {
   getAddress,
   getCreate2Address,
   type Hex,
+  isAddress,
   isAddressEqual,
   keccak256,
   type PublicClient,
@@ -231,7 +233,12 @@ const withMargin = (gas: bigint) => (gas * 5n) / 4n + 50_000n;
 const PATIENCE = { tries: 20, waitMs: 1_500 };
 /** Makes the views that are missing. Returns whether all are there and right. */
 export async function makeViews(
-  { manifest: path, broadcast, signer }: Pick<Options, "manifest" | "broadcast" | "signer">,
+  {
+    manifest: path,
+    broadcast,
+    signer,
+    from,
+  }: Pick<Options, "manifest" | "broadcast" | "signer"> & { from?: Address | undefined },
   { print, ask: question }: Io,
   { tries, waitMs } = PATIENCE,
 ): Promise<boolean> {
@@ -263,14 +270,14 @@ export async function makeViews(
   const list = mode === "live" ? await tokensProblem(tokens) : null;
   if (list) throw new Error(`Coinbase's list: ${list}`);
 
-  const sender = manifest.deployer;
+  const sender = from ?? manifest.deployer;
   const [mined, pending] = await Promise.all([
     client.getTransactionCount({ address: sender, blockTag: "latest" }),
     client.getTransactionCount({ address: sender, blockTag: "pending" }),
   ]);
   if (pending > mined)
     throw new Error(
-      "a transaction of the deployer is still waiting: run the same command again when it is through",
+      "a transaction of this account is still waiting: run the same command again when it is through",
     );
   // Each one is tried on the chain itself before anything is sent.
   const hub = { address: stockViews, abi: hubAbi, functionName: "create" } as const;
@@ -337,10 +344,14 @@ export async function makeViews(
 const USAGE = `usage: bun run launch:views [--manifest <path>]                       what is there; sends nothing
        bun run launch:views [--manifest <path>] --broadcast <signer>  makes the views that are missing
        signer: --ledger, --trezor or --account <forge keystore>, and --hd-path <path> for a hardware wallet;
-         --unlocked only on a local anvil node`;
+         --unlocked only on a local anvil node
+       --from <address>: another account than the deployer, for a stock that joins after the launch`;
 
 if (import.meta.main) {
-  const options = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf("--from");
+  const [, from = ""] = at < 0 ? [] : argv.splice(at, 2);
+  const options = at >= 0 && !isAddress(from) ? "--from takes an address" : parseArgs(argv);
   const wrong =
     typeof options === "string"
       ? options
@@ -350,5 +361,8 @@ if (import.meta.main) {
   if (wrong !== null || typeof options === "string") {
     complain(`${wrong}\n${USAGE}`);
     process.exitCode = 2;
-  } else await runCommand(() => makeViews(options, { print: say, ask }));
+  } else {
+    const sender = at < 0 ? {} : { from: getAddress(from) };
+    await runCommand(() => makeViews({ ...options, ...sender }, { print: say, ask }));
+  }
 }

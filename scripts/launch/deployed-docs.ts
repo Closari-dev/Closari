@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chain } from "@closari/core";
-import { getAddress, isAddressEqual } from "viem";
+import { type Address, getAddress, isAddressEqual } from "viem";
 import example from "../../infra/launch/manifest.example.json";
 import { CHAIN_ID, CHAIN_NAME, EXPLORER } from "./chain.ts";
 import { readDeployment } from "./deploy.ts";
@@ -139,17 +139,25 @@ export const agents = (text: string): string =>
       )
     : text;
 
-/** Core's list of stocks with the view of each one. Every stock of the list gets its view, or nothing is written. */
+/**
+ * Core's list of stocks with the view of each one that this deploy has. One without a view keeps none: a build cannot trade it,
+ * and `coreViewsProblem` names it.
+ */
 export function coreViews(text: string, views: Views): string {
   let t = text;
+  for (const ticker of Object.keys(views))
+    if (!chain.LAUNCH_STOCKS.some((s) => s.ticker === ticker))
+      throw new Error(`core's list has no ${ticker}, and the deploy has a view for it`);
   for (const { ticker } of chain.LAUNCH_STOCKS) {
     const view = views[ticker];
-    if (!view) throw new Error(`the record has no view for ${ticker}: bun run launch:views`);
     const place = new RegExp(
       `(\\n    ticker: "${ticker}",\\n(?:    \\w+: [^\\n]*\\n)*?    view: )(?:null|"0x[0-9a-fA-F]{40}")`,
     );
     if (!place.test(t)) throw new Error(`the view of ${ticker} is not found in core's list`);
-    t = t.replace(place, (_, before: string) => `${before}"${getAddress(view)}"`);
+    t = t.replace(
+      place,
+      (_, before: string) => `${before}${view ? `"${getAddress(view)}"` : "null"}`,
+    );
   }
   return t;
 }
@@ -158,13 +166,25 @@ export function coreViewsProblem(
   views: Views,
   stocks: readonly Pick<chain.LaunchStock, "ticker" | "view">[] = chain.LAUNCH_STOCKS,
 ): string | null {
-  const wrong = stocks.filter(({ ticker, view }) => {
-    const own = views[ticker];
-    return !own || !view || !isAddressEqual(own, view);
+  const names = (list: readonly string[]) => list.join(", ");
+  const extra = stocks.filter(({ ticker }) => !views[ticker]).map(({ ticker }) => ticker);
+  const wrong = Object.keys(views).filter((ticker) => {
+    const view = stocks.find((s) => s.ticker === ticker)?.view;
+    return !view || !isAddressEqual(views[ticker] as Address, view);
   });
-  return wrong.length
-    ? `packages/core/src/chain.ts has not the deploy's views of ${wrong.map(({ ticker }) => ticker).join(", ")}: bun run launch:docs, commit it, and build the site and the services again`
-    : null;
+  const problems = [
+    ...(wrong.length
+      ? [
+          `packages/core/src/chain.ts has not the deploy's views of ${names(wrong)}: bun run launch:docs, commit it, and build the site and the services again`,
+        ]
+      : []),
+    ...(extra.length
+      ? [
+          `the site shows ${names(extra)}, which this deploy does not list: take it off LAUNCH_STOCKS in packages/core/src/chain.ts, or make its view`,
+        ]
+      : []),
+  ];
+  return problems.length ? problems.join(". ") : null;
 }
 
 /** The record of the deploy; before it, the first prediction. */

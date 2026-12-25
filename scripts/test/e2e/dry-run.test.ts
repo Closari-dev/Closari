@@ -93,6 +93,28 @@ test(
 );
 
 test(
+  "a launch with two stocks goes through as well, and the third joins with one batch of the owner",
+  async () => {
+    const { lines, failed, log } = await rehearse({ stocks: ["NVDA", "TSLA"] });
+    if (failed) console.log(lines.join("\n"));
+    expect(failed).toBeNull();
+    // One stage more for the third stock, and one less: with two markets the guardian voids none.
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(30);
+    expect(lines.join("\n")).toContain(
+      "Later: PLTR joins, with its view and one batch of the owner",
+    );
+    for (const words of [
+      "A day has 2 markets and can cost the pool 6 USDC at most",
+      "the pool holds 100 USDC, and 66 USDC are enough",
+      "if all 2 traded markets go against it",
+      "make the views of NVDA, TSLA on 8453",
+    ])
+      expect(log).toContain(words);
+  },
+  20 * MINUTES,
+);
+
+test(
   "a request that differs in a source, a setting, a library or an argument is not the deployed code",
   () => {
     // The build that the rehearsal before has left.

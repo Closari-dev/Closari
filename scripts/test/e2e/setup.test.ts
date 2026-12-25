@@ -112,7 +112,8 @@ const advice = () =>
 /** The command that launch:batch prints for the second step, with an account of the node in place of the hardware wallet. */
 function castLine(which = 0): string {
   const line = lines.filter((l) => l.includes("cast send"))[which] ?? "";
-  const [, to, file] = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --rpc-url/.exec(line) ?? [];
+  const [, to, file] =
+    /cast send (0x\w{40}) "\$\(cat (\S+)\)" --chain 8453 --rpc-url/.exec(line) ?? [];
   const from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
   const args = ["send", to ?? "", textOf(file ?? ""), "--rpc-url", node.rpc, "--unlocked"];
   const p = spawnSync("cast", [...args, "--from", from], { encoding: "utf8" });

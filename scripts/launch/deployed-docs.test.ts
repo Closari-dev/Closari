@@ -20,6 +20,7 @@ import { DEPLOYED_PATH } from "./files.ts";
 import { predict } from "./predict.ts";
 import { synthetic } from "./testing.ts";
 
+type Stock = chain.LaunchStock;
 const ROOT = join(import.meta.dir, "../..");
 const file = (f: string) => readFileSync(join(ROOT, f), "utf8");
 const { addresses } = predict(synthetic(0x11) as Address, synthetic(0x12) as Address);
@@ -105,8 +106,15 @@ describe("the texts of the deploy", () => {
     expect(without(after)).toBe(without(before));
     expect(coreViewsProblem(VIEWS, LAUNCH_STOCKS)).toBeNull();
     expect(coreViewsProblem({ ...VIEWS, TSLA: VIEWS.NVDA }, LAUNCH_STOCKS)).toContain("of TSLA:");
+    // Two stocks at first: the third has no view, and the check says that the site must not show it.
     const { PLTR: _, ...two } = VIEWS;
-    expect(() => coreViews(before, two)).toThrow("no view for PLTR");
+    const [nvda, tsla, pltr] = LAUNCH_STOCKS as [Stock, Stock, Stock];
+    expect(coreViews(after, two)).toMatch(/ticker: "PLTR",[^}]*view: null,/);
+    expect(coreViewsProblem(two, [nvda, tsla, { ...pltr, view: null }])).toContain(
+      "the site shows PLTR, which this deploy does not list",
+    );
+    expect(coreViewsProblem(two, [nvda, tsla])).toBeNull();
+    expect(() => coreViews(before, { ...VIEWS, AMD: VIEWS.NVDA })).toThrow("has no AMD");
     expect(() => coreViews("export {};", VIEWS)).toThrow("is not found");
   });
 

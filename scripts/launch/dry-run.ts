@@ -7,7 +7,7 @@
 // tokens gave just before. That the real ones answer is asked on the real chain first, and nothing else proves it.
 //
 //   RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>]
-//     [--port <port>] [--final-delay <with-opening|later>]
+//     [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>]
 //
 // It prints one line for each step. Everything that a person would see goes to contracts/launch-rehearsal/rehearsal.log.
 // Without a manifest it takes the example's values and made-up accounts, with the dates moved to the next launch day that can
@@ -244,6 +244,8 @@ export type DryRun = {
   port?: number;
   /** When the timelock gets its final delay: in the proposal that opens deposits, or in one of its own at the end. */
   finalDelay?: "with-opening" | "later";
+  /** Without a manifest: the example's stocks that are listed at first. The others join at the end, one after the other. */
+  stocks?: readonly string[];
   print: (line: string) => void;
   writeRound?: WriteRound;
   /** What is asked of the real chain before the copy is used. Tests have no such chain and give their own answers. */
@@ -409,7 +411,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     };
     /** The `cast send` line that the command printed, with an account of the node in place of the hardware wallet. */
     const second = async (written: string) => {
-      const found = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --rpc-url/.exec(written);
+      const found = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --chain 8453 --rpc-url/.exec(written);
       if (!found) throw new Error("the command prints no line for the second step");
       const [, to = "", file = ""] = found;
       aside(`anybody: cast send ${to} "$(cat ${file})"`);
@@ -423,6 +425,13 @@ export async function dryRun(options: DryRun): Promise<void> {
     if (!path) {
       const day = nextLaunchDay(began);
       movedTo(raw, day.iso);
+      if (options.stocks)
+        raw.assets = Object.fromEntries(
+          options.stocks.map((ticker) => {
+            if (!raw.assets[ticker]) throw new Error(`the example manifest has no ${ticker}`);
+            return [ticker, raw.assets[ticker]];
+          }),
+        );
       path = join(folder, "manifest.json");
       await clock(day.openTs - DEPLOYED_BEFORE_OPEN - 12 * HOUR);
     } else {
@@ -517,7 +526,10 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage("Step 3: what was deployed is what the manifest says", async () => {
       await bun("post-deploy");
       expects(await bun("code"), "contracts have the code of this build");
-      expects(await bun("verify"), "14 requests are right. Nothing was sent");
+      expects(
+        await bun("verify"),
+        `${STEPS.length - 1 + Object.keys(m.assets).length} requests are right. Nothing was sent`,
+      );
       await type(["bun", "run", "--silent", "launch:verify", "--send"], { code: 1 });
     });
 
@@ -748,8 +760,8 @@ export async function dryRun(options: DryRun): Promise<void> {
 
     const traders = [synthetic(0xa1), synthetic(0xa2)] as [Address, Address];
     const marketAbi = lMSRMarketAbi as Abi;
-    // With a single market nothing is voided, or nothing would be left to settle.
-    const voided = markets.length > 1 ? markets[0] : undefined;
+    // One market has to end from its price, and with more than one stock the last one ends as a tie.
+    const voided = markets.length > (stocks.length > 1 ? 2 : 1) ? markets[0] : undefined;
     const open = markets.filter((market) => market !== voided);
     /** A tenth of the shares that move a price by a lot: a trade is as large as the market allows, whatever its budget. */
     const sizeOf = async (market: Address): Promise<bigint> => {
@@ -1023,6 +1035,37 @@ export async function dryRun(options: DryRun): Promise<void> {
       }
       expects(await bun("post-config", "--delay", "final"), "no proposal is pending");
     });
+    const late = Object.entries(completeJson().assets as CompleteManifest["assets"]).filter(
+      ([ticker]) => !(ticker in m.assets),
+    );
+    for (const [ticker, asset] of late)
+      await stage(`Later: ${ticker} joins, with its view and one batch of the owner`, async () => {
+        const before = readManifest(env.LAUNCH_MANIFEST).manifest;
+        const own = { budgetAbove: m.canary.budgetAbove, budgetRange: m.canary.budgetRange };
+        const more = { ...before, assets: { ...before.assets, [ticker]: { ...asset, ...own } } };
+        const added = join(folder, `with-${ticker}.json`);
+        writeFileSync(added, JSON.stringify(more, null, 2));
+        env.LAUNCH_MANIFEST = added;
+        const joins = await stocksOf(upstreamClient, { ...m, assets: { [ticker]: asset } });
+        await copy.mockStocks(joins);
+        values.push(...joins);
+        const correct = ["bun", "run", "--silent", "launch:batch", "--correct", "canary"];
+        expects(await type(correct, { code: 1 }), `the view of ${ticker} is not made yet`);
+        // Anybody can make a view: the deployer is retired by now.
+        const helper = synthetic(0xa5);
+        await test.setBalance({ address: helper as Address, value: 10n ** 18n });
+        const made = await bun("views", "--from", helper, "--broadcast", "--unlocked");
+        expects(made, "every stock has its view", "the record of the deploy has the new view");
+        const { written } = await sign("--correct", "canary");
+        expects(written, `stock           ${ticker}, Coinbase's token`, "made by our hub: yes");
+        const sets = written.split("\n").filter((l) => /^ {3}- (?!IN ALL)/.test(l));
+        equal("the settings that this changes", sets.length, 1);
+        // The final delay is in force by now, whichever way it came.
+        await clock((await now()) + m.timelock.delaySeconds + 1);
+        await second(written);
+        expects(await bun("post-config"), "no proposal is pending");
+        expects(await bun("code"), `${STEPS.length - 1 + values.length} contracts have the code`);
+      });
     for (const line of await costs.lines(client, gasPrice)) print(line);
     print(
       `MOCKED, not real: the stock tokens ${values.map(({ symbol }) => symbol).join(", ")} and the factory behind them`,
@@ -1047,8 +1090,11 @@ export async function dryRun(options: DryRun): Promise<void> {
 }
 
 const USAGE =
-  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>]";
-type Asked = Pick<DryRun, "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay">;
+  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>]";
+type Asked = Pick<
+  DryRun,
+  "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay" | "stocks"
+>;
 export function parseDryRun(argv: readonly string[]): Asked | string {
   const o: Asked = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -1061,6 +1107,8 @@ export function parseDryRun(argv: readonly string[]): Asked | string {
     else if (option === "--port" && /^[1-9]\d{3,4}$/.test(value)) o.port = Number(value);
     else if (option === "--final-delay" && (value === "with-opening" || value === "later"))
       o.finalDelay = value;
+    else if (option === "--stocks" && /^[A-Z.]+(,[A-Z.]+)*$/.test(value))
+      o.stocks = value.split(",");
     else return USAGE;
   }
   return o;
