@@ -5,6 +5,7 @@ import { formatClsr } from "./format.ts";
 export const WARMUP_SECONDS = 604_800;
 /** ClsrStaking's base-fee discounts for tiers 1, 2 and 3. */
 export const TIER_DISCOUNT_BPS: readonly number[] = [1_000, 2_000, 3_000];
+export const STAKING_CLOSED = "Staking is not open yet.";
 export const TIERS_UNSET = "Tier thresholds are not set yet";
 
 /** True when every threshold is 0: the timelock has not set them (ClsrStaking.discountBps is 0). */

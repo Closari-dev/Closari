@@ -537,3 +537,16 @@ path.
 5. The CSP and security headers are served by the preview and documented in the nginx file.
 6. No secret, real host, IP, domain, personal or account name, or machine path is committed.
 7. The branch is pushed and the parent session merges it after M5a.
+
+## 16. Change log
+
+### 2026-12-25: the site without a staking contract
+
+- **What.** `Contracts.clsr` (`src/live/chain/discover.ts`) is `Address | null`. It is null exactly when the staking address
+  that the factory stores has no code (`eth_getCode` answers empty). `Contracts.staking` stays an address.
+- **Why.** On mainnet the factory stores the address at which the staking contract will be created, and nothing is there until
+  $CLSR exists. `token()` on it answers nothing, so discovery failed, and with it every purchase, sale, claim and pool action.
+- **Rules.** A read that fails is an error and is tried again, as before. It never means that there is no staking. Without
+  staking the staking page says that it is not open yet and offers no action, and the stake and unstake flows refuse before
+  the wallet: a call to an address without code would succeed and do nothing. When staking appears, a reload of the page finds it.
+- **Affected.** The site only. No contract interface and no answer of the API changes.

@@ -255,6 +255,12 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     return contracts;
   };
 
+  /** Asked each time: the staking contract can appear and go. Without it an account looks like one without a stake. */
+  const hasStaking = async () => {
+    const code = await client.getCode({ address: (await core()).staking });
+    return code !== undefined && code !== "0x";
+  };
+
   let listedCache: Promise<Listed[]> | null = null;
   const listed = () => {
     listedCache ??= (async () => {
@@ -434,7 +440,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         throw new HttpError("SIMULATION_REVERTED", "quote reverted", { error: reason });
       }),
       read<readonly bigint[]>(l.address, lMSRMarketAbi, "prices", [], b.number),
-      account
+      account && (await hasStaking())
         ? read<bigint>(staking, clsrStakingAbi, "discountBps", [account], b.number)
         : Promise.resolve(0n),
     ]);
@@ -672,12 +678,15 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
   async function accountOf(a: string): Promise<Account> {
     const p = await positions(a);
     const { pool, staking } = await core();
+    const open = await hasStaking();
     const [mature, pending, discountBps, tiers, lpShares, navInstant, navDeposit, supply, owed] =
       await Promise.all([
-        read<bigint>(staking, clsrStakingAbi, "matureOf", [p.account]),
-        read<readonly [bigint, bigint]>(staking, clsrStakingAbi, "pendingOf", [p.account]),
-        read<bigint>(staking, clsrStakingAbi, "discountBps", [p.account]),
-        read<readonly bigint[]>(staking, clsrStakingAbi, "tiers"),
+        open ? read<bigint>(staking, clsrStakingAbi, "matureOf", [p.account]) : 0n,
+        open
+          ? read<readonly [bigint, bigint]>(staking, clsrStakingAbi, "pendingOf", [p.account])
+          : ([0n, 0n] as const),
+        open ? read<bigint>(staking, clsrStakingAbi, "discountBps", [p.account]) : 0n,
+        open ? read<readonly bigint[]>(staking, clsrStakingAbi, "tiers") : [0n, 0n, 0n],
         read<bigint>(pool, housePoolAbi, "balanceOf", [p.account]),
         read<bigint>(pool, housePoolAbi, "navInstant"),
         read<bigint>(pool, housePoolAbi, "navDeposit"),

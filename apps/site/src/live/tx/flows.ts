@@ -16,6 +16,7 @@ import { compareShown, DIFFERS, type ReadSettings, type Shown, UNREAD } from "..
 import type { LiveConfig } from "../config.ts";
 import { previewInstant } from "../lp.ts";
 import { depositRefusal, entryOf, NOT_ACCEPTED, readPoolState } from "../pool-state.ts";
+import { STAKING_CLOSED } from "../staking.ts";
 import {
   checkBuild,
   checkQuoteBound,
@@ -175,7 +176,7 @@ function deadlineAt(blockTs: number, haltTs: number): bigint {
 function approveLabel(d: FlowDeps, token: Address): string {
   const t = token.toLowerCase();
   if (t === d.contracts.usdg.toLowerCase()) return "Approve USDG";
-  if (t === d.contracts.clsr.toLowerCase()) return "Approve CLSR";
+  if (t === d.contracts.clsr?.toLowerCase()) return "Approve CLSR";
   return "Approve";
 }
 
@@ -726,9 +727,17 @@ export async function claimWithdrawal(d: FlowDeps, onStep: OnStep): Promise<Hex 
   );
 }
 
+/** The staked token. Without a staking contract nothing may be sent: a call to an address without code succeeds and does
+ *  nothing. */
+function requireStaking(d: FlowDeps): Address {
+  if (d.contracts.clsr === null) throw new GuardError("staking.closed", STAKING_CLOSED);
+  return d.contracts.clsr;
+}
+
 /** The amount that the contract credited (its Staked event); null when the receipt does not show the event. */
 export async function stake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<bigint | null> {
-  const { clsr, staking } = d.contracts;
+  const clsr = requireStaking(d);
+  const { staking } = d.contracts;
   await ensureAllowance(d, clsr, staking, amount, onStep);
   const receipt = await sendCall(
     d,
@@ -745,7 +754,8 @@ export async function stake(d: FlowDeps, amount: bigint, onStep: OnStep): Promis
   return staked?.args.amount ?? null;
 }
 
-export function unstake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<Hex> {
+export async function unstake(d: FlowDeps, amount: bigint, onStep: OnStep): Promise<Hex> {
+  requireStaking(d);
   return send(
     d,
     { address: d.contracts.staking, abi: clsrStakingAbi, functionName: "unstake", args: [amount] },

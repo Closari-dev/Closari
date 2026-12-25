@@ -24,6 +24,7 @@ import {
   claimBuilder,
   claimWithdrawal,
   deposit,
+  ensureAllowance,
   type FlowDeps,
   proveRelayFill,
   QUOTE_MS,
@@ -52,7 +53,7 @@ const SIG: Hex = `0x${"cc".repeat(32)}${"0d".repeat(32)}1b`;
 const WITNESS_TYPE_STRING =
   "ClosariTrade witness)ClosariTrade(address market,address owner,uint8 outcome,uint256 shares,uint256 maxTotal,uint64 deadline,address builder,bytes32 salt)TokenPermissions(address token,uint256 amount)";
 
-const contracts: Contracts = {
+const contracts: Contracts & { clsr: Address } = {
   factory: A(1),
   pool: A(2),
   staking: A(3),
@@ -1161,6 +1162,26 @@ describe("pool", () => {
     expect(h.writes.map((w) => [w.address, w.functionName, w.args])).toEqual([
       [contracts.pool, "claimWithdrawal", [ACCOUNT]],
     ]);
+  });
+});
+
+describe("without a staking contract", () => {
+  const without = (o: Opts = {}) => {
+    const h = harness(o);
+    h.d.contracts = { ...h.d.contracts, clsr: null };
+    return h;
+  };
+  test("stake and unstake refuse before anything is read, signed or sent", async () => {
+    for (const run of [stake, unstake]) {
+      const h = without();
+      await expect(run(h.d, 5n, h.onStep)).rejects.toThrow("Staking is not open yet.");
+      expect([h.reads, h.writes, h.signs, h.steps]).toEqual([[], [], [], []]);
+    }
+  });
+  test("an approval of USDG keeps its name", async () => {
+    const h = without({ answers: { limits: [500, 2_000, 25] } });
+    await ensureAllowance(h.d, contracts.usdg, contracts.pool, 5n, h.onStep);
+    expect(h.steps[0]?.label).toBe("Approve USDG");
   });
 });
 

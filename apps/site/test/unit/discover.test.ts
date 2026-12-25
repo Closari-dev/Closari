@@ -25,10 +25,16 @@ const answers: Record<string, unknown> = {
   WITNESS_TYPE_STRING: "Witness(uint256 x)",
 };
 
-function stub() {
+/** `code`: what eth_getCode answers for the staking address, or an error. */
+function stub(code: string | Error = "0x6000") {
   const calls: string[] = [];
   const request = async ({ method, params }: { method: string; params?: unknown }) => {
     if (method === "eth_chainId") return "0x7a69";
+    if (method === "eth_getCode") {
+      calls.push(`code:${(params as [string])[0]}`);
+      if (code instanceof Error) throw code;
+      return code;
+    }
     if (method === "eth_call") {
       const [{ data }] = params as [{ data: `0x${string}` }];
       const { functionName, args } = decodeFunctionData({ abi, data });
@@ -38,7 +44,7 @@ function stub() {
     }
     throw new Error(`unexpected ${method}`);
   };
-  return { calls, transport: custom({ request } as never) };
+  return { calls, transport: custom({ request } as never, { retryCount: 0 }) };
 }
 
 const cfg: LiveConfig = {
@@ -68,6 +74,31 @@ describe("discover", () => {
       permit2: null,
       witnessTypeString: null,
     });
+  });
+  test("no code at the staking address: no token, everything else as ever, and token() is not asked", async () => {
+    const { transport, calls } = stub("0x");
+    const c = await discover(createReader(cfg, transport), FACTORY);
+    expect(c).toMatchObject({ staking: A(3), clsr: null, pool: A(2), usdg: A(6), router: A(4) });
+    expect(calls).toContain(`code:${A(3)}`);
+    expect(calls).not.toContain("token");
+  });
+  test("code that cannot be read is an error, never a missing contract", async () => {
+    const { transport } = stub(new Error("timeout"));
+    await expect(discover(createReader(cfg, transport), FACTORY)).rejects.toBeDefined();
+  });
+  test("a staking contract whose token() fails is an error too", async () => {
+    const { transport } = stub();
+    const broken = custom({
+      request: async (r: { method: string; params?: unknown }) => {
+        const [call] = (r.params ?? []) as [{ data?: `0x${string}` }?];
+        if (r.method === "eth_call" && call?.data) {
+          const { functionName } = decodeFunctionData({ abi, data: call.data });
+          if (functionName === "token") return "0x";
+        }
+        return transport({} as never).request(r as never);
+      },
+    } as never);
+    await expect(discover(createReader(cfg, broken), FACTORY)).rejects.toBeDefined();
   });
   test("withMarketFacts fills permit2 and witness", async () => {
     const { transport } = stub();

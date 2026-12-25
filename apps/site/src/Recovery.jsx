@@ -101,7 +101,7 @@ const exits = [
         fn: "unstake(amount)",
         file: "ClsrStaking.sol",
         who: "The staker. It pays the caller.",
-        when: "Any time, with no lock, except while the CLSR token itself refuses transfers (a pause or a blocklist). Stake still in its 7-day warm-up is taken first, then mature stake.",
+        when: "Once staking is open: before that, `staking()` on the factory gives an address without a contract. Any time, with no lock, except while the CLSR token itself refuses transfers (a pause or a blocklist). Stake still in its 7-day warm-up is taken first, then mature stake.",
       },
     ],
   },

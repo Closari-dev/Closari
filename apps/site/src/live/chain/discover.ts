@@ -8,10 +8,18 @@ export type Contracts = {
   router: Address;
   oracle: Address;
   usdg: Address;
-  clsr: Address;
+  /** The staked token; null while the staking address has no contract, which is so until $CLSR exists. */
+  clsr: Address | null;
   permit2: Address | null;
   witnessTypeString: string | null;
 };
+
+/** A read that fails throws: only the chain's own answer that nothing is there means that there is no staking yet. */
+async function stakedToken(reader: PublicClient, staking: Address): Promise<Address | null> {
+  const code = await reader.getCode({ address: staking });
+  if (code === undefined || code === "0x") return null;
+  return reader.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" });
+}
 
 export async function discover(reader: PublicClient, factory: Address): Promise<Contracts> {
   const read = (functionName: "pool" | "staking" | "router" | "oracle") =>
@@ -24,7 +32,7 @@ export async function discover(reader: PublicClient, factory: Address): Promise<
   ]);
   const [usdg, clsr] = await Promise.all([
     reader.readContract({ address: pool, abi: housePoolAbi, functionName: "USDG" }),
-    reader.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" }),
+    stakedToken(reader, staking),
   ]);
   return {
     factory,

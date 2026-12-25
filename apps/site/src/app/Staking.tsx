@@ -16,6 +16,7 @@ import { geoBlockedText, requireAllowed } from "../live/geo.ts";
 import {
   apiKeyHash,
   restakeWarning,
+  STAKING_CLOSED,
   stakedText,
   TIER_DISCOUNT_BPS,
   TIERS_UNSET,
@@ -52,8 +53,8 @@ function useStakingReads(account: Address | null) {
   const { reader, contracts, reorgEpoch } = useLive();
   return useApi<Reads | null>(
     async () => {
-      if (!contracts) return null;
-      const staking = contracts.staking;
+      if (!contracts?.clsr) return null;
+      const { clsr, staking } = contracts;
       const tiers = await reader.readContract({
         address: staking,
         abi: clsrStakingAbi,
@@ -62,13 +63,13 @@ function useStakingReads(account: Address | null) {
       if (!account) return { tiers, mine: null };
       const [balance, allowance, mature, pending, discountBps] = await Promise.all([
         reader.readContract({
-          address: contracts.clsr,
+          address: clsr,
           abi: erc20Abi,
           functionName: "balanceOf",
           args: [account],
         }),
         reader.readContract({
-          address: contracts.clsr,
+          address: clsr,
           abi: erc20Abi,
           functionName: "allowance",
           args: [account, staking],
@@ -386,7 +387,32 @@ function ApiKeys() {
   );
 }
 
+/** The factory's staking address has no contract: nothing to read and nothing to send. */
+function StakingClosed() {
+  return (
+    <Page title="Staking" intro={STAKING_CLOSED}>
+      <Panel title="Before it opens">
+        <div className="live-prose">
+          <p>
+            The staking contract is not on the chain, so no fee discount and no access tier applies
+            now. You need no $CLSR to buy, sell, claim or use the pool.
+          </p>
+          <p>
+            $CLSR is a utility token for access and fee discounts only. It is never a claim on fees,
+            revenue or pool assets. Once staking is open, reload this page to use it.
+          </p>
+        </div>
+      </Panel>
+    </Page>
+  );
+}
+
 export default function Staking(_props: { route: string }) {
+  const { contracts } = useLive();
+  return contracts?.clsr === null ? <StakingClosed /> : <StakingOpen />;
+}
+
+function StakingOpen() {
   const { wallet, contractsError } = useLive();
   const account = wallet.status === "connected" ? wallet.account : null;
   const reads = useStakingReads(account);

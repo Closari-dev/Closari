@@ -16,7 +16,8 @@ M5a indexer and API (see "Against the real indexer and API" below). Nothing here
   geo blocking, the relay, and a relay refusal.
 - **18707, the test network's gateway** (`apps/testnet`, started by `stack.ts`): the RPC and the faucet the site is
   built with. Every read the site makes goes through its allowlist. `testnet.spec.ts` trades with a fresh key and
-  test money from the faucet.
+  test money from the faucet. `without-staking.spec.ts` runs last: it removes the staking contract's code, as on mainnet
+  before $CLSR exists, and trades, claims and uses the pool (stub stack only).
 - **18703, `vite preview`** of the live build, with the full security headers (started by Playwright).
 
 `stack.ts` fails if the factory `DeployLocal` deploys differs from `VITE_CLOSARI_FACTORY` in
