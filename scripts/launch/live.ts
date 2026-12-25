@@ -1,29 +1,18 @@
-// This build and this manifest against the real chain, in one read-only call, before anything is sent: the deploy, the views, the
-// setup, a deposit, a listing and a trade (scripts/base/live-probe.ts). A wrong address of the stock tokens' factory would
-// otherwise show only after the twelve transactions of the deploy, when launch:views makes the opening view.
-import { faultsOf, type ProbeValues, probe } from "../base/live-probe.ts";
-import type { CompleteManifest } from "./input.ts";
+// This build and this manifest on the real chain's state, before anything is sent: the deploy, the views, the setup, a deposit,
+// a listed and settled day, in one request whose blocks the node throws away (scripts/base/live-probe.ts). A wrong address of
+// the stock tokens' factory would otherwise show only after the twelve transactions of the deploy, when launch:views makes the
+// opening view: forge cannot run the tokens.
+import { type Outcome, probe, settingsOf, TX_GAS_MAX } from "../base/live-probe.ts";
+import { type CompleteManifest, launchInput } from "./input.ts";
 
-export function probeValues(m: CompleteManifest): ProbeValues {
-  const { template, fees, bounties, pool, timelock } = m;
-  return {
-    stocks: Object.fromEntries(
-      Object.entries(m.assets).map(
-        ([ticker, { token, clFeed, tickPrice8, tieBandBps, volBps }]) => [
-          ticker,
-          {
-            ...{ token, clFeed, tickPrice8, tieBandBps, volBps },
-            budget: BigInt(m.canary.budgetAbove),
-          },
-        ],
-      ),
-    ),
-    ...{ strikeBps: template.strikeBps, edgeBps: template.edgeBps },
-    fees: [fees.launchPeriod.baseFeeBps, fees.rampMaxBps],
-    bounties: [BigInt(bounties.close), BigInt(bounties.batch), BigInt(bounties.listing)],
-    limits: [pool.limits.maxBudgetBps, pool.limits.maxReservedBps, pool.limits.exitFeeBps],
-    ...{ delay: BigInt(timelock.launchDelaySeconds), opening: BigInt(pool.openingAmount) },
-  };
+export const probeSettings = (m: CompleteManifest) => settingsOf(launchInput(m, "0x"));
+/** What failed, or needs more gas than one transaction may use. No outcome at all is a fault as well. */
+export function faultsOf(outcomes: readonly Outcome[]): string[] {
+  if (outcomes.length === 0) return ["the node gave no answer"];
+  return outcomes.flatMap(({ step, gas, fault }) => {
+    if (fault) return [`${step.what}: ${fault}`];
+    return gas > TX_GAS_MAX ? [`${step.what}: it needs ${gas} gas`] : [];
+  });
 }
 /** Null when everything went through. `out` is the folder of the build that is sent. */
 export async function liveProblem(
@@ -31,6 +20,6 @@ export async function liveProblem(
   m: CompleteManifest,
   out: string,
 ): Promise<string | null> {
-  const faults = faultsOf(await probe(url, { values: probeValues(m), out }));
+  const faults = faultsOf((await probe(probeSettings(m), url, out)).outcomes);
   return faults.length ? faults.slice(0, 3).join("; ") : null;
 }

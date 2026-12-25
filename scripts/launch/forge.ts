@@ -103,10 +103,7 @@ async function start(
 
 /** Builds the two scripts and what they deploy, without library addresses, to compare with the committed code hashes. */
 export async function buildPlain(mode: Mode, url: string, print: Print): Promise<void> {
-  // The last one is never deployed: it runs the others on the real chain in one read-only call (live.ts).
-  const paths = [
-    ...["script/DeployMainnet.s.sol", "script/DeployStaking.s.sol", "script/LiveProbe.sol"],
-  ];
+  const paths = ["script/DeployMainnet.s.sol", "script/DeployStaking.s.sol"];
   if (!(await forge(["build", ...paths], folders(mode, "plain"), url, print)))
     throw new Error("the contracts do not build");
 }
