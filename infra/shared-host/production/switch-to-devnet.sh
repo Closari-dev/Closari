@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The way back from switch-to-mainnet.sh: stops and disables the units for chain 4663 (their data stays), starts the devnet
+# The way back from switch-to-mainnet.sh: stops and disables the units for Base (their data stays), starts the devnet
 # units that ran before the switch, and points nginx at them again.
 #
 #   sudo infra/shared-host/production/switch-to-devnet.sh --dry-run    what it would do; changes nothing
 #   sudo infra/shared-host/production/switch-to-devnet.sh
 #
-# WARNING: the contracts on chain 4663 go on without this host. No keeper of ours settles, sweeps or lists from then on,
+# WARNING: the contracts on Base go on without this host. No keeper of ours settles, sweeps or lists from then on,
 # unless the hot spare runs elsewhere, and the public site shows the test network instead of people's positions.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -23,10 +23,10 @@ need "the devnet's unit is installed" devnet_unit
 if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
 
 step "The devnet replaces mainnet on this host"
-say "  Open positions on chain 4663 stay there. Our keeper stops: a day that nobody settles within 2 hours of the bell is void."
+say "  Open positions on Base stay there. Our keeper stops: a day that nobody settles within 2 hours of the bell is void."
 confirm "stop mainnet"
 
-step "Stop the units for chain 4663; their data stays"
+step "Stop the units for Base; their data stays"
 for u in "${MAINNET_UNITS[@]}"; do if [ "$DRY" = 1 ] || unit_exists "$u"; then stop_unit "$u"; fi; done
 proved_down closari "${MAINNET_UNITS[@]}"
 stop_container "$PG_MAINNET"

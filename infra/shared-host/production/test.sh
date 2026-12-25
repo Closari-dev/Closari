@@ -18,6 +18,9 @@ SYS=/tmp/units     # one file per unit; its content is "active" or "inactive"
 BIN=/tmp/bin
 SECRET=5ecretValue0123456789
 FACTORY=0x1111111111111111111111111111111111111111
+VIEW1=0xAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+VIEW2=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+VIEW3=0xcccccccccccccccccccccccccccccccccccccccc
 passed=0
 failed=0
 
@@ -90,13 +93,17 @@ E
 echo "curl $*" >>/tmp/calls
 case "$*" in *http_code*) cat >/dev/null; cat /tmp/hook-answers; exit 0 ;; esac
 [ -e /tmp/api-down ] && exit 7
-if [ -e /tmp/api-chain ]; then chain=$(cat /tmp/api-chain); elif [ "$(cat /tmp/units/closari-mainnet-api 2>/dev/null)" = active ]; then chain=4663; else chain=31337; fi
+if [ -e /tmp/api-chain ]; then chain=$(cat /tmp/api-chain); elif [ "$(cat /tmp/units/closari-mainnet-api 2>/dev/null)" = active ]; then chain=8453; else chain=31337; fi
 echo "{\"data\":{\"indexer\":{\"cursor\":12345}},\"meta\":{\"apiVersion\":\"1\",\"chainId\":$chain,\"indexedBlock\":1}}"
 E
   stub systemd-run <<'E'
 #!/usr/bin/env bash
 echo "systemd-run $*" >>/tmp/calls
-case "$*" in *address-of*) exec /opt/closari-mainnet/bin/bun run address-of ;; esac
+case "$*" in
+  *address-of*) exec /opt/closari-mainnet/bin/bun run address-of ;;
+  *try-node*) cat >/tmp/node-asked; [ ! -e /tmp/node-lacks ] || { echo "  MISSING  $(cat /tmp/node-lacks)"; echo "at https://leaked.test/$(cat /tmp/node-asked)" >&2; exit 1; } ;;
+  *bundle-check*) [ ! -e /tmp/site-of-old-chain ] || exit 1; cat /tmp/bundle-says 2>/dev/null; exit 0 ;;
+esac
 ! grep -qsF "$(printf '%s' "$*" | grep -oE 'apps/[a-z]+' | sed -n 1p)" /tmp/check-fails
 E
   stub unshare <<'E'
@@ -130,7 +137,7 @@ E
 
 # The host as it is today: the devnet and its services run, beside another project's.
 fresh_host() {
-  rm -rf /tmp/country-wrong /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
+  rm -rf /tmp/bundle-says /tmp/site-of-old-chain /tmp/country-wrong /tmp/mainnet-clashes /tmp/docker-vague /tmp/db-down /tmp/backup-fails /tmp/nginx-stays /tmp/mirror-behind /tmp/fails /tmp/ends /tmp/git-silent /tmp/systemd-silent /tmp/docker-silent /tmp/api-chain /tmp/listening /tmp/stays-up /opt/closari-mainnet /etc/closari /etc/nginx /var/www /var/lib/closari-* /tmp/containers "$SYS" /tmp/nginx-refuses \
     /tmp/api-down /tmp/check-fails /tmp/git-status /etc/systemd/system/closari-*
   for s in "" -indexer -api -mcp -keeper; do userdel closari$s; done 2>/dev/null
   mkdir -p "$SYS" /tmp/containers /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/systemd/system
@@ -175,8 +182,14 @@ E
   echo '<html>' >"$r/apps/site/dist/index.html"
   echo "const f='$FACTORY'" >"$r/apps/site/dist/assets/a.js"
   echo 'add_header X y always;' >"$r/apps/site/dist/security-headers.conf"
-  printf '{\n "chainId": 4663,\n "addresses": {"factory": "%s"},\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
-    "$FACTORY" 0 >"$r/contracts/deployments/4663.json"
+  mkdir -p "$r/packages/core/src/calendar"
+  echo '// days' >"$r/packages/core/src/calendar/left-out.ts"
+  echo 'import { leftOut } from "@closari/core";' >"$r/apps/keeper/src/keeper.ts"
+  # As launch:docs leaves it: the views of the record are in core's list.
+  sed -E "/ticker: \"NVDA\"/,/view:/s/view: null/view: \"$VIEW1\"/; /ticker: \"TSLA\"/,/view:/s/view: null/view: \"$VIEW2\"/; /ticker: \"PLTR\"/,/view:/s/view: null/view: \"$VIEW3\"/" \
+    "$SRC/../../../packages/core/src/chain.ts" >"$r/packages/core/src/chain.ts"
+  printf '{\n "chainId": 8453,\n "addresses": {"factory": "%s"},\n "views": {\n  "NVDA": "%s",\n  "TSLA": "%s",\n  "PLTR": "%s"\n },\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
+    "$FACTORY" "$VIEW1" "$VIEW2" "$VIEW3" 0 >"$r/contracts/deployments/8453.json"
   HERE=$r/infra/shared-host/production
 }
 fill_env() {
@@ -213,17 +226,17 @@ for s in prepare-mainnet.sh switch-to-mainnet.sh switch-to-devnet.sh; do
   not_called "$s --dry-run calls nothing that changes something" "$CHANGES"
 done
 run_script switch-to-mainnet.sh '' --dry-run
-has "the dry run names a missing deployment" "MISSING  contracts/deployments/4663.json"
+has "the dry run names a missing deployment" "MISSING  contracts/deployments/8453.json"
 has "the dry run shows that the test network stops" "would run: systemctl disable --now closari-testnet"
 # Nothing equals nothing: on a host without any of it, no check may pass for want of something to compare.
 for what in "/opt/closari-mainnet/bin/bun" "the user closari-keeper" "nginx: a country map" "nginx: it knows the country" "the site build" "the checkout has no local" \
-  "this build's keeper has a --check"; do has "missing on an unprepared host: $what" "MISSING  $what"; done
+  "this build's keeper has a --check" "this build's keeper leaves out"; do has "missing on an unprepared host: $what" "MISSING  $what"; done
 run_script switch-to-mainnet.sh '' --now
 [ "$CODE" != 0 ]; ok "an unknown argument is refused" $?
 
 # ---- without what must hold, nothing changes
 was=$(everything)
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "an unprepared host is refused" $?
 has "it says that nothing was changed" "nothing was changed"
 [ "$was" = "$(everything)" ]; ok "a refusal changes no file" $?
@@ -250,6 +263,9 @@ ok "only the API gets the relayer's key" $?
 [ "$(grep -c '^FACTORY_ADDRESS=' $E/keeper.env)" = 1 ] && grep -qx "FACTORY_ADDRESS=$FACTORY" $E/keeper.env
 ok "the factory's address is written once, and is not its transaction" $?
 grep -qx START_BLOCK=777 $E/indexer.env; ok "START_BLOCK is the deploy's block, not staking's" $?
+grep -qx "TOKENS=$VIEW1,$VIEW2,$VIEW3" $E/keeper.env; ok "TOKENS are the views of the record" $?
+has "each view is shown beside Coinbase's token" "NVDA   view $VIEW1   token 0xb20000000000000000000078ee7ce2fE4908108C"
+hasnt "nothing of the old chain is found on a fresh host" "CHANGE in"
 pw=$(cat $E/postgres/api)
 grep -qx "DATABASE_URL=postgres://closari_api:$pw@127.0.0.1:18633/closari" $E/api.env; ok "the API gets its own database role" $?
 ! grep -qF "$pw" "$CALLS" && [[ $OUT != *"$pw"* ]]; ok "no password is in an argument or in the output" $?
@@ -297,6 +313,89 @@ for s in indexer api mcp keeper; do id closari-$s >/dev/null 2>&1; ok "closari-$
 k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
 has "the keeper keeps its address" "0xADDRESS${k: -6}"
 
+# ---- a host that was prepared for Robinhood Chain: what is the operator's stays and is named, what is the record's is written
+fresh_host
+checkout
+run_script prepare-mainnet.sh ''
+fill_env
+sed -i "s|^RPC_URL=.*|RPC_URL=https://rpc.mainnet.chain.robinhood.com|; s|^RPC_URL_SECONDARY=.*|RPC_URL_SECONDARY=https://robinhood-mainnet.g.test/v2/$SECRET|; s|^TOKENS=.*|TOKENS=0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec|" $E/keeper.env
+k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
+run_script prepare-mainnet.sh ''
+ok "prepare ends well on a host of the old chain" "$CODE"
+has "it names the settings to change" "CHANGE in /etc/closari/keeper.env, a node of Robinhood Chain where one of Base belongs: RPC_URL RPC_URL_SECONDARY"
+hasnt "and none of a file that is right" "CHANGE in /etc/closari/api.env"
+hasnt "without a value" "$SECRET"
+grep -qx "TOKENS=$VIEW1,$VIEW2,$VIEW3" $E/keeper.env; ok "the old stocks are replaced by the views" $?
+grep -qx "KEEPER_PRIVATE_KEY=$k" $E/keeper.env; ok "the key stays" $?
+D=/opt/closari-mainnet/repo/contracts/deployments
+CORE=/opt/closari-mainnet/repo/packages/core/src/chain.ts
+prepare_refuses() { # <what> <what it says>, after the change
+  run_script prepare-mainnet.sh ''
+  [ "$CODE" = 1 ]; ok "prepare refuses: $1" $?
+  has "and names it: $1" "MISSING  $2"
+  not_called "and changes nothing: $1" 'docker (run|start|stop|exec -i)|migrate'
+}
+checkout
+sed -i 's/"chainId": 8453/"chainId": 4663/' $D/8453.json
+prepare_refuses "a record that says 4663" "contracts/deployments/8453.json is a deployment on Base"
+checkout
+sed -i 's/"chainId": 8453/"chainId": 84532/' $D/8453.json
+prepare_refuses "a record of Base's test network" "contracts/deployments/8453.json is a deployment on Base"
+checkout
+cp $D/8453.json $D/4663.json
+prepare_refuses "a record of Robinhood Chain beside it" "no deployment of Robinhood Chain"
+rm $D/4663.json
+checkout
+cp "$SRC/../../../packages/core/src/chain.ts" $CORE
+prepare_refuses "core's list without the views" "the record's views are the ones in packages/core/src/chain.ts"
+checkout
+sed -i "s/$VIEW2/0xdddddddddddddddddddddddddddddddddddddddd/" $D/8453.json
+prepare_refuses "another view in the record than in core's list" "the record's views are the ones in packages/core/src/chain.ts"
+checkout
+sed -i "/\"PLTR\"/d; s/\"$VIEW2\",/\"$VIEW2\"/" $D/8453.json
+prepare_refuses "a stock in core's list that the record lacks" "the record's views are the ones in packages/core/src/chain.ts"
+checkout
+touch /tmp/site-of-old-chain
+prepare_refuses "a site build for the old chain" "that build is for Base"
+rm /tmp/site-of-old-chain
+echo "NOT READY FOR THE LAUNCH: no reader contract (view) for NVDA" >/tmp/bundle-says
+prepare_refuses "a site build without the views" "that build is for Base, with a view for every stock"
+rm /tmp/bundle-says
+
+# ---- on-base.sh, which runs before each unit starts: local files only, and no word from anybody else
+before_start() { # <settings...>
+  : >"$CALLS"
+  OUT=$(env -i PATH="$BIN:/usr/bin:/bin" "$@" bash "$HERE/on-base.sh" 2>&1)
+  CODE=$?
+}
+checkout
+good=("FACTORY_ADDRESS=$FACTORY" RPC_URL=https://node-a.test/v2/k4663 RPC_URL_SECONDARY=https://node-b.test)
+before_start "${good[@]}"
+[ "$CODE" = 0 ] && [ -z "$OUT" ]; ok "a unit with Base's settings starts, without a word" $?
+before_start CLOSARI_API_URL=http://127.0.0.1:18620
+ok "the MCP server starts: it has no factory and no node" "$CODE"
+[ ! -s "$CALLS" ]; ok "nobody was asked: no systemd, no Docker, no curl, no Bun" $?
+before_start "${good[@]}" RPC_URL_SECONDARY="https://rpc.mainnet.chain.robinhood.com/$SECRET"
+[ "$CODE" = 1 ]; ok "a unit with a node of the old chain does not start" $?
+has "it names the setting and Base" "Closari runs on Base (8453): RPC_URL_SECONDARY is a node of Robinhood Chain"
+hasnt "and not its value" "$SECRET"
+before_start "${good[@]}" FACTORY_ADDRESS=0x2222222222222222222222222222222222222222
+[ "$CODE" = 1 ]; ok "nor with another factory" $?
+has "which is named" "FACTORY_ADDRESS is not the factory"
+before_start "${good[@]}" FACTORY_ADDRESS=
+[ "$CODE" = 1 ]; ok "nor with an empty one" $?
+mv $D/8453.json $D/4663.json
+before_start "${good[@]}"
+[ "$CODE" = 1 ]; ok "nor with a deployment of the old chain only" $?
+has "it says what is there" "4663.json is Robinhood Chain's"
+rm $D/4663.json
+before_start "${good[@]}"
+[ "$CODE" = 1 ]; ok "nor without any" $?
+for s in indexer api mcp keeper; do
+  grep -qx "ExecStartPre=/bin/bash /opt/closari-mainnet/repo/infra/shared-host/production/on-base.sh" $HERE/closari-mainnet-$s.service
+  ok "the $s has the check before its start" $?
+done
+
 # ---- an update of mainnet: the API stops before the migrations
 ready_host
 echo active >"$SYS/closari-mainnet-api"
@@ -325,7 +424,7 @@ has "the switch says that the copies are on this disk only" "Last fetch: never."
 has "and what is lost with it" "is lost for good: API keys"
 mkdir -p /var/lib/closari-fetch/state
 echo x >/var/lib/closari-fetch/state/last-fetch
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 ok "and goes on with it" "$CODE"
 has "with the time of the last fetch" "Last fetch: 20"
 rm -r /var/lib/closari-fetch /var/backups/closari
@@ -333,14 +432,14 @@ rm -r /var/lib/closari-fetch /var/backups/closari
 # ---- before the contracts exist: everything but the site
 fresh_host
 checkout
-mv $HERE/../../../contracts/deployments/4663.json /tmp/4663.json
+mv $HERE/../../../contracts/deployments/8453.json /tmp/8453.json
 rm -r $HERE/../../../apps/site/dist
 run_script prepare-mainnet.sh ''
 ok "prepare ends well before the contracts are deployed" "$CODE"
 has "and says that the site comes later" "no contracts yet"
 [ -s /etc/nginx/closari/mainnet/locations.conf ] && [ ! -e /var/www/closari-mainnet ]; ok "nginx's locations are there, the site is not" $?
 run_script switch-to-mainnet.sh '' --dry-run
-has "the switch names what the deploy brings" "MISSING  contracts/deployments/4663.json"
+has "the switch names what the deploy brings" "MISSING  contracts/deployments/8453.json"
 
 # ---- enter-secrets.sh
 AGE=age1$(printf 'q%.0s' $(seq 58))
@@ -372,7 +471,7 @@ for beat in https://hc-ping.com/0a1b-T0k3n https://HC-PING.com/x/keeper https://
   hasnt "without showing it" "T0k3n"
 done
 run_script enter-secrets.sh $'\n'
-for n in 1 2 3 4; do has "question $n says which of the four it is" "== $n of 4"; done
+for n in 1 2 3 4 5; do has "question $n says which of the five it is" "== $n of 5"; done
 run_script enter-secrets.sh $'\nAGE-SECRET-KEY-1ABCDEF'
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "the private key is not taken" $?
 has "and the person is told" "PRIVATE key"
@@ -407,6 +506,38 @@ run_script enter-secrets.sh "$BEAT/k33per"
 run_script enter-secrets.sh $'\n\n'"$HOOK"
 [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "and the webhook is no heartbeat address" $?
 has "with the way out" "answer question 1 anew"
+# The registered node: tried before it is saved, for both services, and shown to nobody.
+NODE="https://base-mainnet.g.test/v2/$SECRET"
+for f in indexer keeper; do sed -i 's|^RPC_URL=.*|RPC_URL=https://base-rpc.publicnode.com|' $E/$f.env; done
+apis=$(md5sum <$E/api.env)
+run_script enter-secrets.sh "  $NODE " node
+ok "the node's address is taken" "$CODE"
+for f in indexer keeper; do [ "$(grep -c "^RPC_URL_SECONDARY=$NODE\$" $E/$f.env)" = 1 ]; ok "$f.env has it as the second node" $?; done
+[ "$apis" = "$(md5sum <$E/api.env)" ]; ok "the API does not get it: visitors could use it up" $?
+[ "$(cat /tmp/node-asked)" = "$NODE" ]; ok "the node was tried, with its address on stdin" $?
+hasnt "the address is not shown" "$SECRET"
+! grep -q "$SECRET" "$CALLS"; ok "nor in an argument" $?
+hasnt "the word node asks for nothing else" "1 of 5"
+[ "$(stat -c '%U:%G:%a' $E/indexer.env $E/keeper.env | sort -u)" = root:root:600 ]; ok "the files stay root's alone after it" $?
+sum=$(cat $E/*.env | md5sum)
+echo "it gives the event logs of 10000 blocks" >/tmp/node-lacks
+run_script enter-secrets.sh "https://other.g.test/v2/$SECRET" node
+[ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "a node that lacks something is not saved" $?
+has "it says what is missing" "MISSING  it gives the event logs"
+hasnt "and not the address, whatever the failing program says" "$SECRET"
+rm /tmp/node-lacks /tmp/node-asked
+for bad in "http://a.test/v2/$SECRET" "https://a.test/v2/x y\"$SECRET" "https://u:$SECRET@a.test/" "https://robinhood-mainnet.g.test/v2/$SECRET" "https://BASE-RPC.publicnode.com/$SECRET" hello; do
+  run_script enter-secrets.sh "$bad" node
+  [ "$CODE" = 1 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ] && [ ! -e /tmp/node-asked ]; ok "refused, and nobody is asked: ${bad%%"$SECRET"*}" $?
+  hasnt "without showing it" "$SECRET"
+done
+run_script enter-secrets.sh $'\n' node
+[ "$CODE" = 0 ] && [ "$sum" = "$(cat $E/*.env | md5sum)" ]; ok "Enter alone keeps the node" $?
+run_script enter-secrets.sh $'\n\n\n\n'"$NODE"
+ok "among all questions it is the fifth" "$CODE"
+[ -e /tmp/node-asked ]; ok "and is tried there too" $?
+run_script enter-secrets.sh '' node "$NODE"
+[ "$CODE" = 1 ] && ! [[ $OUT == *"$SECRET"* ]]; ok "an address behind the word node is refused" $?
 run_script enter-secrets.sh '' "$HOOK"
 [ "$CODE" = 1 ]; ok "an argument is refused: others could read it" $?
 
@@ -416,7 +547,7 @@ checkout
 run_script prepare-mainnet.sh ''
 pw=$(cat $E/postgres/api)
 backed_up
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "empty keys are refused" $?
 has "the empty keys are named" "LAUNCH_DATE"
 hasnt "a password is not shown" "$pw"
@@ -427,14 +558,24 @@ refuses() {
   shift 2
   ready_host
   "$@"
-  run_script switch-to-mainnet.sh 4663
+  run_script switch-to-mainnet.sh 8453
   [ "$CODE" = 1 ]; ok "refused: $what" $?
   has "named: $what" "$says"
   not_called "unchanged: $what" '^(systemctl (enable|disable|reload)|docker (run|start|stop))'
   hasnt "no secret shown: $what" "$SECRET"
 }
 R=/opt/closari-mainnet/repo
-refuses "no deployment" "4663.json" rm $R/contracts/deployments/4663.json
+refuses "no deployment" "8453.json" rm $R/contracts/deployments/8453.json
+refuses "a deployment of Robinhood Chain" "no deployment of Robinhood Chain" cp $R/contracts/deployments/8453.json $R/contracts/deployments/4663.json
+refuses "a record that says 4663" "a deployment on Base, with a factory" sed -i 's/"chainId": 8453/"chainId": 4663/' $R/contracts/deployments/8453.json
+refuses "a node of Robinhood Chain" "keeper.env names nodes of Base, none of Robinhood Chain (change: RPC_URL_SECONDARY )" sed -i 's|^RPC_URL_SECONDARY=.*|RPC_URL_SECONDARY=https://rpc.mainnet.chain.robinhood.com|' $E/keeper.env
+refuses "the API's node of Robinhood Chain" "api.env names nodes of Base" sed -i 's|^RPC_URL=.*|RPC_URL=https://robinhood-mainnet.g.test/v2/k|' $E/api.env
+refuses "Coinbase's tokens as TOKENS" "keeper.env has the views of the record as TOKENS" sed -i 's/^TOKENS=.*/TOKENS=0xb20000000000000000000078ee7ce2fE4908108C/' $E/keeper.env
+refuses "core's list without a view" "packages/core/src/chain.ts" sed -i "s/\"$VIEW3\"/null/" $R/packages/core/src/chain.ts
+refuses "a keeper without the rule for left-out days" "keeper leaves out dividend payment days" rm $R/apps/keeper/src/keeper.ts
+refuses "a site build of the old chain" "that build is for Base" touch /tmp/site-of-old-chain
+refuses "a site that is not the checkout's" "the site and its headers are the checkout's build" sh -c 'echo more >>/var/www/closari-mainnet/index.html'
+refuses "headers of another build" "the site and its headers are the checkout's build" sh -c 'echo more >>/etc/nginx/closari/mainnet/headers.conf'
 refuses "local changes" "no local changes ( M apps/x.ts)" sh -c 'echo " M apps/x.ts" >/tmp/git-status'
 refuses "a git that does not answer" "git does not answer" touch /tmp/git-silent
 refuses "another Bun" ".bun-version" sh -c "echo 9.9.9 >$R/.bun-version"
@@ -450,8 +591,8 @@ refuses "a map that gives a wrong country" "it knows the country" touch /tmp/cou
 refuses "a country map that nginx does not use" "closari-country.conf is this version's" rm /etc/nginx/conf.d/closari-country.conf
 refuses "a country map that nobody renews" "the timer of the country map" sh -c "echo inactive >$SYS/closari-country.timer"
 refuses "a geofence that lets an unknown country pass" "GEOFENCE_MODE=strict" sed -i 's/^GEOFENCE_MODE=.*/GEOFENCE_MODE=header/' $E/api.env
-refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
-refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/4663.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
+refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/8453.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
+refuses "a deployment without a block" "keeper.env starts at" sh -c "echo '{}' >$R/contracts/deployments/8453.json; sed -i 's/^START_BLOCK=.*/START_BLOCK=/' $E/keeper.env"
 refuses "a site built for another factory" "site build" sh -c 'echo x >/var/www/closari-mainnet/assets/a.js'
 V=/etc/nginx/sites-available/closari
 refuses "a vhost with locations of its own only" "active/locations.conf" sed -i '/locations.conf/d' $V
@@ -474,13 +615,13 @@ stopped_db() { ready_host; echo false >/tmp/containers/closari-mainnet-postgres;
 stopped_db
 run_script switch-to-mainnet.sh 31337
 [ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "a database that was stopped is stopped again when nobody confirms" $?
-before "it answers before the checks run" "docker start closari-mainnet-postgres" "systemd-run"
-before "and is stopped after them" "systemd-run" "docker stop closari-mainnet-postgres"
+before "it answers before the checks run" "docker start closari-mainnet-postgres" "--check 8453"
+before "and is stopped after them" "--check 8453" "docker stop closari-mainnet-postgres"
 echo apps/api >/tmp/check-fails
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "the same when a check fails" $?
 rm /tmp/check-fails
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 0 ] && [ "$(db)" = true ]; ok "forward with a stopped database: it runs afterwards" $?
 ready_host
 run_script switch-to-mainnet.sh 31337
@@ -488,29 +629,29 @@ run_script switch-to-mainnet.sh 31337
 stopped_db
 mkdir /tmp/db-down
 touch /tmp/db-down/closari-mainnet-postgres
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "one that does not answer ends the switch, and is stopped again" $?
-not_called "without a check or a change" '^(systemd-run|systemctl (enable|disable))'
+not_called "without a check or a change" '--check 8453|^systemctl (enable|disable)'
 stopped_db
 touch /tmp/docker-vague
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "no word from Docker about it ends the switch" $?
 not_called "before anything starts" '^docker (start|stop)'
 
 # ---- the backup's age: after days on the devnet the last one is old, and only the switch can make a new one
 stopped_db
 touch -d '3 days ago' /var/lib/closari-backup/last-success
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 0 ]; ok "an old backup is made anew, and the switch goes through" $?
 before "with the database up" "docker start closari-mainnet-postgres" "systemctl start closari-backup@nightly"
 before "and before the devnet stops" "systemctl start closari-backup@nightly" "disable --now closari-devnet"
 ready_host
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 not_called "a fresh one is not made again" 'closari-backup@nightly'
 stopped_db
 touch -d '27 hours ago' /var/lib/closari-backup/last-success
 touch /tmp/backup-fails
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ] && [ "$(db)" = false ]; ok "a backup that fails ends the switch" $?
 has "and it says where to look" "journalctl -u closari-backup@nightly"
 not_called "nothing else has changed" '^systemctl (enable|disable|reload)'
@@ -521,12 +662,12 @@ run_script switch-to-mainnet.sh 31337
 [ "$CODE" = 1 ]; ok "another chain id stops the switch" $?
 called "the check runs with the unit's user" "-p User=closari"
 called "the check runs with the unit's env file" "-p EnvironmentFile=/etc/closari/keeper.env"
-called "the check is told which chain" "apps/keeper/src/main.ts --check 4663"
+called "the check is told which chain" "apps/keeper/src/main.ts --check 8453"
 called "the check runs with the unit's system call filter" "-p SystemCallFilter=~@privileged"
 not_called "without the chain id nothing changes" '^(systemctl (enable|disable|reload)|docker (run|start|stop))'
 
 # ---- the switch
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 ok "the switch ends well" "$CODE"
 before "the price mirror stops too" "disable --now closari-price-mirror" "disable --now closari-devnet"
 before "the gateway stops before the devnet" "disable --now closari-testnet" "disable --now closari-devnet"
@@ -540,7 +681,7 @@ not_called "nothing of another project is touched" 'otherproject'
 grep -q 'server { }' /etc/nginx/sites-enabled/otherproject; ok "another project's vhost is as it was" $?
 ! grep -q closari-keeper /var/lib/closari-switch/devnet-units; ok "a unit that did not run is not remembered" $?
 echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening # mainnet's own API, by now
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 ok "a second run ends well" "$CODE"
 rm /tmp/listening
 grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows what ran before the switch" $?
@@ -549,20 +690,20 @@ grep -q closari-devnet /var/lib/closari-switch/devnet-units; ok "it still knows 
 ready_host
 mkdir -p /tmp/stays-up
 touch /tmp/stays-up/closari-api
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "a devnet service that does not stop ends the switch" $?
 has "and it is named" "closari-api is still"
 not_called "then mainnet does not start" 'enable --now closari-mainnet'
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "and nginx stays with the devnet" $?
 ready_host
 echo "LISTEN 0 512 127.0.0.1:18620 0.0.0.0:*" >/tmp/listening
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "a port that somebody still holds ends the switch" $?
 has "and it is named" "still listens on port 18620"
 not_called "then mainnet does not start either" 'enable --now closari-mainnet'
 ready_host
 echo 31337 >/tmp/api-chain
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "the devnet's API does not pass for mainnet's" $?
 not_called "then no keeper starts and nginx is not switched" 'enable --now closari-mainnet-keeper|systemctl reload'
 
@@ -578,7 +719,7 @@ run_script prepare-mainnet.sh ''
 
 # ---- the devnet's deploy script keeps off
 ready_host
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 OUT=$(PATH="$BIN:$PATH" bash "$SRC/../deploy.sh" example.invalid 2>&1)
 CODE=$?
 [ "$CODE" = 1 ]; ok "deploy.sh refuses while mainnet is set up" $?
@@ -591,7 +732,7 @@ has "and says so" "systemd does not say"
 rm /tmp/systemd-silent
 
 # ---- the way back
-run_script switch-to-devnet.sh 4663
+run_script switch-to-devnet.sh 8453
 [ "$CODE" = 1 ]; ok "the way back wants its own words" $?
 run_script switch-to-devnet.sh "stop mainnet"
 ok "the way back ends well" "$CODE"
@@ -601,7 +742,7 @@ before "the gateway comes back too" "enable --now closari-devnet" "enable --now 
 not_called "what did not run before stays off" 'enable --now closari-keeper'
 [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "nginx serves the devnet again" $?
 ready_host
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 rm /var/lib/closari-switch/devnet-units
 run_script switch-to-devnet.sh "stop mainnet"
 [ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "without the list of what ran, nginx serves the devnet and the script says that this is not all" $?
@@ -613,7 +754,7 @@ not_called "and no service that nobody can vouch for" 'enable --now closari-(kee
 all_back() { # makes the host, with the keeper, switches to mainnet, applies what is given, and goes back
   ready_host
   echo active >"$SYS/closari-keeper"
-  run_script switch-to-mainnet.sh 4663
+  run_script switch-to-mainnet.sh 8453
   "$@"
   run_script switch-to-devnet.sh "stop mainnet"
 }
@@ -643,24 +784,24 @@ all_back sh -c 'mkdir /tmp/ends; touch /tmp/ends/closari-api'
 has "one that ends at once is named too" "closari-api, which does not run"
 all_back sh -c 'mkdir /tmp/db-down; touch /tmp/db-down/closari-postgres'
 has "a devnet database that does not answer is named" "closari-postgres, which does not answer"
-all_back sh -c 'echo 4663 >/tmp/api-chain'
+all_back sh -c 'echo 8453 >/tmp/api-chain'
 has "an API of the wrong chain is named" "does not answer for chain 31337"
 
 # ---- failures on the way
 ready_host
 touch /tmp/nginx-stays
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "an nginx that keeps its old configuration is no success, and the link goes back" $?
 has "and it is said" "did not change over"
 ready_host
 echo mainnet >/tmp/nginx-refuses
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ] && [ "$(readlink /etc/nginx/closari/active)" = devnet ]; ok "when nginx refuses, the link goes back" $?
 has "and the way back is named" "switch-to-devnet.sh"
 not_called "nginx is not reloaded with a bad configuration" 'systemctl reload'
 ready_host
 touch /tmp/api-down
-run_script switch-to-mainnet.sh 4663
+run_script switch-to-mainnet.sh 8453
 [ "$CODE" = 1 ]; ok "an API that does not answer stops the switch" $?
 not_called "then the keeper is not started and nginx not switched" 'enable --now closari-mainnet-keeper|systemctl reload'
 has "the way back is named then too" "switch-to-devnet.sh"
