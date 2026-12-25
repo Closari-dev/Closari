@@ -11,6 +11,7 @@ import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH } from "./files.ts";
 import type { Mode } from "./forge.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
+import { paced } from "./pace.ts";
 import { CONTRACTS_DIR, predict, sameAddresses, type Views } from "./predict.ts";
 import { complain, errorText } from "./terminal.ts";
 
@@ -51,8 +52,9 @@ export async function openDeployment(
   print: (line: string) => void = () => {},
 ): Promise<Open> {
   const { manifest: raw, hash } = readManifest(path);
-  const url = process.env[raw.chain.rpcEnv];
-  if (!url) throw new Error(`${raw.chain.rpcEnv} is not set`);
+  const asked = process.env[raw.chain.rpcEnv];
+  if (!asked) throw new Error(`${raw.chain.rpcEnv} is not set`);
+  const url = paced(asked);
   const client = createPublicClient({
     transport: http(url, { batch: { batchSize: 50 } }),
   }) as PublicClient;

@@ -40,8 +40,18 @@ const manifest = (change: (raw: RawManifest) => void = () => {}) =>
   });
 const m = manifest() as CompleteManifest;
 
+/** The six rules of a report, by the ids that apps/replay gives them. */
+const GATES = [
+  "closed-from-a-round",
+  "day-voids",
+  "above-ties",
+  "logic-mismatches",
+  "fork-mismatches",
+  "pool-loss-above-budget",
+];
 const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
   const json: Report["json"] = {
+    chain: { id: 8453, name: "Base" },
     window: { end: m.signoffs.replay.windowEnd, days: 30 },
     source: { contracts: { tree: TREE } },
     passed: { launch: true },
@@ -52,7 +62,7 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
         strikeBps: [...m.template.strikeBps],
         edgeBps: [...m.template.edgeBps],
         budget: m.canary.budgetAbove,
-        gates: [{ name: "Token-days closed from a round", status: "pass" }],
+        gates: GATES.map((id) => ({ id, name: `The rule ${id}`, status: "pass" })),
         byStock: ["NVDA", "TSLA", "PLTR"].map((ticker) => ({ ticker, tokenDays: 30 })),
       },
     ],
@@ -252,7 +262,7 @@ describe("before the deploy", () => {
       says((r) => {
         section(r).stocks.pop();
       }),
-    ).toContain("other stocks");
+    ).toContain("it has the stocks PLTR, NVDA, and the manifest has NVDA, TSLA, PLTR");
     expect(
       says((r) => {
         section(r).strikeBps = [-300];
@@ -278,13 +288,37 @@ describe("before the deploy", () => {
         section(r).byStock[1] = { ticker: "TSLA", tokenDays: 12 };
       }),
     ).toContain("TSLA has 12 days");
-    const failed = { name: "Budget gate", status: "fail" };
+    // One stock more than the manifest is no better than one less.
+    const two = structuredClone(m) as LaunchManifest;
+    delete two.assets.PLTR;
+    expect(says(() => {}, two)).toContain("the manifest has NVDA, TSLA");
+    // Another chain has other feeds, whatever else is right.
+    expect(
+      says((r) => {
+        delete r.chain;
+      }),
+    ).toBe(
+      "report.json is a replay of the old chain: it names none, and the launch is on Base (8453)",
+    );
+    expect(
+      says((r) => {
+        r.chain = { id: 4663, name: "Robinhood Chain" };
+      }),
+    ).toContain("a replay of Robinhood Chain (4663)");
+    // Each of the six rules has to be there.
+    for (const id of GATES)
+      expect(
+        says((r) => {
+          section(r).gates = section(r).gates.filter((g) => g.id !== id);
+        }),
+      ).toContain(`the gate ${id} was not measured`);
+    const failed = { id: "x", name: "Budget gate", status: "fail" };
     expect(
       says((r) => {
         section(r).gates.push(failed);
       }),
     ).toContain('gate "Budget gate" is not');
-    const unmeasured = { name: "Budget gate", status: "not measured" };
+    const unmeasured = { id: "x", name: "Budget gate", status: "not measured" };
     expect(
       says((r) => {
         section(r).gates.push(unmeasured);
@@ -302,21 +336,42 @@ describe("before the deploy", () => {
     ).toContain("no section");
   });
 
+  test("what a longer window gave is told beside a good report, and holds nothing back", async () => {
+    const longer = {
+      window: { from: "2026-08-10", end: "2026-12-23", days: 95 },
+      aboveTies: { name: "ABOVE markets void", status: "fail", value: 0.1756, limit: 0.17 },
+    };
+    const reports = [replay((r) => Object.assign(r, { longer }))];
+    const findings = await offlineFindings(world({ reports }));
+    const found = findings.find((f) => f.item === "replay");
+    expect(found?.problem).toBeNull();
+    expect(found?.notice).toContain(
+      '95 trading days, from 2026-08-10 to 2026-12-23, "ABOVE markets void" was 17.6%, above the limit of 17.0%',
+    );
+    expect(open(findings)).toEqual([]);
+  });
+
   test("reads this repository", () => {
     const { reports, contractsTrees, headers } = readOffline(m);
     // This commit's tree, and the reviewed one, which differs in the licence only.
     expect(contractsTrees).toHaveLength(2);
     expect(headers.size).toBeGreaterThan(20);
-    const newest = reports.at(-1);
-    expect(newest?.sha256).toMatch(/^[0-9a-f]{64}$/);
-    // The committed report is of the contracts of this commit, and has every field that is asked for.
-    // The replay is of the launch template, one market a stock, not of the larger plan that `manifest` gives.
-    const signed = syntheticManifest((raw) => {
-      raw.signoffs.replay.reportHash = `sha256:${newest?.sha256}`;
-    });
-    expect(replayProblem(signed, reports, contractsTrees)).toBe(
-      `${newest?.name}: it ends on ${newest?.json.window.end}, and the manifest says ${m.signoffs.replay.windowEnd}`,
-    );
+    for (const { name, sha256, json } of reports) {
+      expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+      // The replay is of the launch template, one market a stock, not of the larger plan that `manifest` gives.
+      const signed = syntheticManifest((raw) => {
+        raw.signoffs.replay.reportHash = `sha256:${sha256}`;
+        const { stocks = [] } = json.sections.find(({ profile }) => profile === "launch") ?? {};
+        raw.assets = Object.fromEntries(stocks.map((ticker) => [ticker, raw.assets[ticker]]));
+      });
+      const problem = replayProblem(signed, reports, contractsTrees);
+      if (json.chain?.id !== 8453) expect(problem).toContain("and the launch is on Base (8453)");
+      // The committed report of Base is of the contracts of this commit, and has every field that is asked for.
+      else
+        expect(problem).toBe(
+          `${name}: it ends on ${json.window.end}, and the manifest says ${m.signoffs.replay.windowEnd}`,
+        );
+    }
   }, 60_000);
 });
 

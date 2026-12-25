@@ -27,6 +27,7 @@ import {
   zeroAddress,
 } from "viem";
 import { CHAIN_ID, checkChain } from "./chain.ts";
+import { paced } from "./pace.ts";
 import type { Transaction } from "./words.ts";
 
 /** MultiSendCallOnly by the Safe's version, from safe-deployments. The way of the app comes first. */
@@ -171,7 +172,7 @@ export async function readSafe(
 }
 /** The same through an RPC. */
 export async function askSafe(url: string, safe: Address): ReturnType<typeof readSafe> {
-  const client = createPublicClient({ transport: http(url) });
+  const client = createPublicClient({ transport: http(paced(url)) });
   await checkChain(client);
   return readSafe(client, safe);
 }

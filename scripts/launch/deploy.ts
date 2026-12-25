@@ -44,6 +44,7 @@ import { type CompleteManifest, readManifest, writeInput } from "./input.ts";
 import { liveProblem as runOnChain } from "./live.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
+import { paced } from "./pace.ts";
 import { usdc } from "./pool.ts";
 import {
   CONTRACTS_DIR,
@@ -375,8 +376,10 @@ export async function deploy(
       `delete ${misplaced.join(", ")} from contracts/${FILES.live}: they come from a rehearsal or not from launch:batch, and somebody could sign them`,
     );
   const { manifest, hash } = readManifest(options.manifest);
-  const url = process.env[manifest.chain.rpcEnv];
-  if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  const asked = process.env[manifest.chain.rpcEnv];
+  if (!asked) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  // Forge gets the same address: one pace for the whole command.
+  const url = paced(asked);
   const { deployer } = manifest;
   const { stakingDeployer, token } = manifest.clsr;
   if (staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");

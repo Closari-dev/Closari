@@ -27,6 +27,7 @@ import { checkChain } from "./chain.ts";
 import { TRY_TITLE } from "./files.ts";
 import { PINNED } from "./input.ts";
 import { isPlaceholder, type LaunchManifest, loadManifest } from "./manifest.ts";
+import { paced } from "./pace.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { checkCreation } from "./safe.ts";
 import { hashLines, readSafe, type SafeVersion } from "./safe-tx.ts";
@@ -116,7 +117,7 @@ export async function makeTry(
   const transactions = tryCalls(safe);
   let known: { nonce: bigint; version: SafeVersion | null } = { nonce: 0n, version: null };
   if (env.RPC_8453) {
-    const client = createPublicClient({ transport: http(env.RPC_8453) }) as PublicClient;
+    const client = createPublicClient({ transport: http(paced(env.RPC_8453)) }) as PublicClient;
     await checkChain(client);
     const fault = await checkCreation(client, safe);
     if (fault) throw new Error(`${safe}: ${fault}. The deploy would refuse such a multisig`);

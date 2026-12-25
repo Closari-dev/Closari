@@ -24,6 +24,7 @@ import { buildFolder, buildPlain } from "./forge.ts";
 import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
+import { paced } from "./pace.ts";
 import { type Addresses, CONTRACTS_DIR, type Views } from "./predict.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
@@ -307,8 +308,9 @@ async function main(argv: string[]): Promise<number> {
     views?: Views;
     staking: { token: Address } | null;
   };
-  const url = process.env[manifest.chain.rpcEnv];
-  if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  const asked = process.env[manifest.chain.rpcEnv];
+  if (!asked) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  const url = paced(asked);
   // The build of the deploy: a clean checkout has no other one.
   const mode = record.includes("/local/") ? "local" : "live";
   await buildPlain(mode, url, () => {});

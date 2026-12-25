@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
-import { CHAIN_ID, SECOND_RPC } from "./chain.ts";
+import { CHAIN_ID, CHAIN_NAME, SECOND_RPC } from "./chain.ts";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
 import { coreViewsProblem } from "./deployed-docs.ts";
@@ -37,6 +37,7 @@ import {
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { coinbaseProblem, outsideFindings } from "./outside.ts";
+import { paced } from "./pace.ts";
 import { dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
@@ -55,6 +56,8 @@ export type Finding = {
   /** The launch goes without it, and somebody has accepted that. */
   notice?: string;
 };
+const withNotice = (finding: Finding, notice: string | null): Finding =>
+  notice && finding.problem === null ? { ...finding, notice } : finding;
 const item = (name: string, owner: Finding["owner"], problem: string | null): Finding => ({
   // Part of it can be what a service has answered.
   ...{ item: name, owner, problem: problem === null ? null : oneLine(problem) },
@@ -68,7 +71,14 @@ const PUBLIC_TIE_BAND_BPS = 50;
 const REPLAY_DAYS = 30;
 
 export type Report = { name: string; sha256: string; json: ReplayReport };
+/** Every rule that the report has to have measured and met. A report without one of them says nothing about it. */
+const REPLAY_GATES = [
+  ...["closed-from-a-round", "day-voids", "above-ties", "logic-mismatches", "fork-mismatches"],
+  "pool-loss-above-budget",
+] as const;
 export type ReplayReport = {
+  /** The reports of the time on Robinhood Chain name none. */
+  chain?: { id: number; name: string };
   window: { end: string; days: number };
   source: { contracts: { tree: string } };
   passed: { launch: boolean };
@@ -78,10 +88,15 @@ export type ReplayReport = {
     strikeBps: number[];
     edgeBps: number[];
     budget: string | number;
-    gates: { name: string; status: string }[];
+    gates: { id: string; name: string; status: string; basis?: string }[];
     byStock: { ticker: string; tokenDays: number }[];
   }[];
   unknownTokenDays: unknown[];
+  /** What a longer window gave, for information: the launch window is the one that is signed. */
+  longer?: {
+    window: { from: string; end: string; days: number };
+    aboveTies?: { name: string; status: string; value: number; limit: number };
+  };
 };
 const list = (x: readonly unknown[]) => [...x].map(String).sort().join();
 
@@ -97,6 +112,9 @@ export function replayProblem(
   if (!found)
     return `the signed report is not in replay/reports. There: ${reports.map((r) => `${r.name} sha256:${r.sha256}`).join(", ") || "none"}`;
   const { json } = found;
+  // Another chain has other feeds and other tokens, so nothing else in it counts.
+  if (json.chain?.id !== CHAIN_ID)
+    return `${found.name} is a replay of ${json.chain ? `${oneLine(json.chain.name)} (${json.chain.id})` : "the old chain: it names none"}, and the launch is on ${CHAIN_NAME} (${CHAIN_ID})`;
   const section = json.sections.find(({ profile }) => profile === "launch");
   if (!section) return `${found.name} has no section for the launch profile`;
   const wrong = [
@@ -105,7 +123,8 @@ export function replayProblem(
     json.window.days !== REPLAY_DAYS && `it covers ${json.window.days} days, not ${REPLAY_DAYS}`,
     !contractsTrees.includes(json.source.contracts.tree) &&
       "it ran on other contracts than this commit's",
-    list(section.stocks) !== list(Object.keys(m.assets)) && "it has other stocks",
+    list(section.stocks) !== list(Object.keys(m.assets)) &&
+      `it has the stocks ${section.stocks.join(", ")}, and the manifest has ${Object.keys(m.assets).join(", ")}`,
     list(section.strikeBps) !== list([m.template.strikeBps].flat()) && "it has other strikes",
     list(section.edgeBps) !== list([m.template.edgeBps].flat()) && "it has other range edges",
     String(section.budget) !== String(m.canary.budgetAbove) && "it has other budgets",
@@ -113,10 +132,26 @@ export function replayProblem(
     ...section.byStock
       .filter(({ ticker }) => ticker in m.assets)
       .map((s) => s.tokenDays !== REPLAY_DAYS && `${s.ticker} has ${s.tokenDays} days`),
+    ...REPLAY_GATES.map(
+      (id) => !section.gates.some((g) => g.id === id) && `the gate ${id} was not measured`,
+    ),
     ...section.gates.map((g) => g.status !== "pass" && `the gate "${g.name}" is not met`),
     !json.passed.launch && "it did not pass",
   ].filter((x) => typeof x === "string");
   return wrong.length ? `${found.name}: ${[...new Set(wrong)].join("; ")}` : null;
+}
+
+/** What the signed report says about a longer window that missed a limit: no fault of the signed one, and not to be hidden. */
+export function replayNotice(m: LaunchManifest, reports: readonly Report[]): string | null {
+  const { reportHash } = m.signoffs.replay;
+  const signed = reports.find(
+    ({ sha256 }) => !isPlaceholder(reportHash) && `sha256:${sha256}` === reportHash.toLowerCase(),
+  );
+  const longer = signed?.json.longer;
+  const ties = longer?.aboveTies;
+  if (!longer || !ties || ties.status === "pass") return null;
+  const share = (x: number) => `${(100 * x).toFixed(1)}%`;
+  return `over ${longer.window.days} trading days, from ${longer.window.from} to ${longer.window.end}, "${ties.name}" was ${share(ties.value)}, above the limit of ${share(ties.limit)}. The signed window of ${REPLAY_DAYS} days meets it`;
 }
 
 /** What is missing in the list of known ex-days (packages/core/src/calendar/steps.ts) for these stocks; null when nothing is.
@@ -202,7 +237,10 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
     ...manifestNotices(m).map(
       ({ item: name, notice }): Finding => ({ ...item(name, "team", null), notice }),
     ),
-    item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
+    withNotice(
+      item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
+      replayNotice(m, world.reports),
+    ),
     item("licence", "team", licenceOf(m, world)),
     item("ex-days", "tooling", exDaysProblem(m, world.now)),
     ...leftOutFindings(Object.keys(m.assets), world.now),
@@ -564,7 +602,7 @@ if (import.meta.main) {
           ),
           await measure("second RPC", "team", async () =>
             second
-              ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))
+              ? secondRpcProblem(client, createPublicClient({ transport: http(paced(second)) }))
               : `set ${SECOND_RPC} to the second provider's URL`,
           ),
           ...(await serviceFindings(manifest, {

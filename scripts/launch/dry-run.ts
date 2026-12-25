@@ -7,7 +7,7 @@
 // tokens gave just before. That the real ones answer is asked on the real chain first, and nothing else proves it.
 //
 //   RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>]
-//     [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>]
+//     [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests>]
 //
 // It prints one line for each step. Everything that a person would see goes to contracts/launch-rehearsal/rehearsal.log.
 // Without a manifest it takes the example's values and made-up accounts, with the dates moved to the next launch day that can
@@ -61,6 +61,7 @@ import { intentHash, RECEIVE_WITH_AUTHORIZATION } from "../../apps/api/src/trade
 import {
   cutAfter,
   type Local,
+  limited,
   type Multisig,
   type StockValues,
   startLocalBase,
@@ -247,6 +248,8 @@ export type DryRun = {
   port?: number;
   /** When the timelock gets its final delay: in the proposal that opens deposits, or in one of its own at the end. */
   finalDelay?: "with-opening" | "later";
+  /** Every command goes through a limit of so many requests a second, as Base's public node has one. */
+  limit?: number;
   /** Without a manifest: the example's stocks that are listed at first. The others join at the end, one after the other. */
   stocks?: readonly string[];
   print: (line: string) => void;
@@ -302,6 +305,7 @@ export async function dryRun(options: DryRun): Promise<void> {
 
   const relay = startRelay({ upstream, spare, archive, limit: archiveLimit });
   let node: Local | undefined;
+  const toStop: (() => unknown)[] = [];
   let step = "the copy of the chain";
   try {
     node = await startLocalBase(port, { url: relay.url, print: log });
@@ -330,9 +334,15 @@ export async function dryRun(options: DryRun): Promise<void> {
     };
 
     // ------------------------------------------------------------------ the commands
+    const gate = options.limit ? limited(copy.rpc, options.limit) : undefined;
+    toStop.push(() => gate?.stop());
+    const door = gate?.rpc ?? copy.rpc;
+    if (gate) print(`every command goes through a limit of ${options.limit} requests a second`);
     const env: Record<string, string | undefined> = {
       ...process.env,
-      ...{ [RPC]: copy.rpc, [`${RPC}_ARCHIVE`]: undefined, NO_COLOR: "1" },
+      // A node of this computer is asked without a pace; behind the limit the commands keep the one of the live chain.
+      ...(gate ? { RPC_PACE: "18" } : {}),
+      ...{ [RPC]: door, [`${RPC}_ARCHIVE`]: undefined, [SECOND_RPC]: undefined, NO_COLOR: "1" },
       ...REHEARSED,
     };
     /**
@@ -512,7 +522,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     await stage(
       `Step 2: the deploy, whose connection breaks after transaction ${stopAfter} of ${STEPS.length}`,
       async () => {
-        const wire = cutAfter(copy.rpc, stopAfter);
+        const wire = cutAfter(door, stopAfter);
         try {
           const text = await type(SEND, { code: 1, rpc: wire.rpc });
           expects(text, `${stopAfter} of ${STEPS.length}`, "--continue");
@@ -546,7 +556,7 @@ export async function dryRun(options: DryRun): Promise<void> {
       await copy.mockStocks(values);
       aside("from here on the stock tokens and their factory on the copy are mocks");
       const send = ["bun", "run", "--silent", "launch:views", "--broadcast", "--unlocked"];
-      const wire = cutAfter(copy.rpc, 1);
+      const wire = cutAfter(door, 1);
       try {
         await type(send, { code: 1, rpc: wire.rpc });
       } finally {
@@ -1090,6 +1100,7 @@ export async function dryRun(options: DryRun): Promise<void> {
         expects(await bun("code"), `${STEPS.length - 1 + values.length} contracts have the code`);
       });
     for (const line of await costs.lines(client, gasPrice)) print(line);
+    if (gate) print(`the limit refused ${gate.refused()} requests, and every command went through`);
     print(
       `MOCKED, not real: the stock tokens ${values.map(({ symbol }) => symbol).join(", ")} and the factory behind them`,
     );
@@ -1099,6 +1110,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     log(`\nFAIL ${step}\n${(e as Error).message}`);
     throw e;
   } finally {
+    for (const stop of toStop) await stop();
     await node?.stop();
     relay.stop();
     print(
@@ -1113,10 +1125,10 @@ export async function dryRun(options: DryRun): Promise<void> {
 }
 
 const USAGE =
-  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>]";
+  "usage: RPC_8453=<url> bun run launch:dry-run [--manifest <path>] [--stop-after <1..11>] [--archive-limit <calls>] [--port <port>] [--final-delay <with-opening|later>] [--stocks <NVDA,TSLA>] [--limit <requests a second>]";
 type Asked = Pick<
   DryRun,
-  "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay" | "stocks"
+  "manifest" | "stopAfter" | "archiveLimit" | "port" | "finalDelay" | "stocks" | "limit"
 >;
 export function parseDryRun(argv: readonly string[]): Asked | string {
   const o: Asked = {};
@@ -1132,6 +1144,7 @@ export function parseDryRun(argv: readonly string[]): Asked | string {
       o.finalDelay = value;
     else if (option === "--stocks" && /^[A-Z.]+(,[A-Z.]+)*$/.test(value))
       o.stocks = value.split(",");
+    else if (option === "--limit" && /^[1-9]\d{0,3}$/.test(value)) o.limit = Number(value);
     else return USAGE;
   }
   return o;

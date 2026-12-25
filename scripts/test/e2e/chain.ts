@@ -197,6 +197,49 @@ export function cutAfter(rpc: string, count: number) {
   return { rpc: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
+/**
+ * The node behind a limit like that of Base's public node: so many requests in a second, and each one above that is refused, in
+ * the middle of a list too, with the answers that were seen there on 2026-12-26.
+ */
+export function limited(rpc: string, perSecond: number) {
+  type Call = { id: unknown };
+  const error = { code: -32_007, message: `${perSecond}/second request limit reached` };
+  let recent: number[] = [];
+  let refused = 0;
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 255,
+    fetch: async (request) => {
+      const parsed = (await request.json()) as Call | Call[];
+      const now = Date.now();
+      recent = recent.filter((at) => at > now - 1_000);
+      const headers = { "content-type": "application/json" };
+      const passes = [parsed].flat().map(() => {
+        const has = recent.length < perSecond;
+        if (has) recent.push(now);
+        else refused++;
+        return has;
+      });
+      const pass = async (body: unknown) =>
+        (await fetch(rpc, { method: "POST", body: JSON.stringify(body), headers })).json();
+      if (!Array.isArray(parsed))
+        return passes[0]
+          ? Response.json(await pass(parsed))
+          : Response.json(error, { status: 429 });
+      const good = parsed.filter((_, i) => passes[i]);
+      const bad = parsed.filter((_, i) => !passes[i]);
+      const answers = good.length ? ((await pass(good)) as unknown[]) : [];
+      return Response.json([...answers, ...bad.map(({ id }) => ({ jsonrpc: "2.0", id, error }))]);
+    },
+  });
+  return {
+    rpc: `http://127.0.0.1:${server.port}`,
+    refused: () => refused,
+    stop: () => server.stop(true),
+  };
+}
+
 /** A copy of a live chain reads state from far away while it mines, which takes seconds and not minutes. */
 const RECEIPT_LIMIT_MS = 60_000;
 const notYet = (e: unknown): null => {
