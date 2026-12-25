@@ -1,4 +1,4 @@
-// The opening weeks: one market a stock of 3 USDG each, a pool of 100 USDG, a bounty fund of 5 USDG and a keeper with 0.003 ETH, at the
+// The opening weeks: one market a stock of 3 USDC each, a pool of 100 USDC, a bounty fund of 5 USDC and a keeper with 0.003 ETH, at the
 // price of gas on chain 4663 in December 2026. What a day costs, and what one transaction asks to have in the wallet.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
@@ -22,7 +22,7 @@ import { acct, type Chain, deployLocal, keyOf, startAnvil, tickerTokens } from "
 const PORT = Number(process.env.KEEPER_TEST_RPC_PORT ?? 18_599) + 7;
 const T0 = 1_795_608_000; // Wed 2026-11-25 07:00 ET
 const [WED, MON, TUE, WED2] = [20_782, 20_787, 20_788, 20_789];
-/** As many as strangers can make in a pool of 10,000 USDG at 10 USDG each. */
+/** As many as strangers can make in a pool of 10,000 USDC at 10 USDC each. */
 const REQUESTS = 980;
 const STOCKS = ["NVDA", "TSLA", "PLTR"];
 const BASE_FEE = 20_000_000n; // 0.02 gwei
@@ -209,7 +209,7 @@ afterAll(async () => {
 test("the day before: the stocks that are not listed yet get one market each, and everything settles", async () => {
   await idle();
   expect((await markets(tokens[1] as Address, WED)).length).toBe(1);
-  // A larger profile's pool goes down to 100 USDG through the withdrawal queue.
+  // A larger profile's pool goes down to 100 USDC through the withdrawal queue.
   const shares = await read<bigint>(c.pool, housePoolAbi, "balanceOf", [acct(0).address]);
   if (shares > 100_000_000n)
     await write(acct(0), c.pool, housePoolAbi, "requestWithdraw", [
@@ -260,7 +260,7 @@ test("a day of three markets, from the listing to the next one, for well under 0
     claimBounty: 1,
   });
   for (const t of tokens) expect((await markets(t, TUE)).length).toBe(1);
-  // The bounties of the days so far, out of a fund of 5 USDG.
+  // The bounties of the days so far, out of a fund of 5 USDC.
   expect(await read<bigint>(usdg, usdgAbi, "balanceOf", [keeper.address])).toBeGreaterThan(paid);
 
   // What each transaction asked to have in the wallet: its gas limit at the most it offers.
@@ -283,7 +283,7 @@ test("a day of three markets, from the listing to the next one, for well under 0
   expect(alerts()).toEqual([]);
 }, 300_000);
 
-test("the worst evening: 980 requests worth 10 USDG each are paid before the next day is listed, and the wallet carries it", async () => {
+test("the worst evening: 980 requests worth 10 USDC each are paid before the next day is listed, and the wallet carries it", async () => {
   // A stranger takes all the room that the cap leaves.
   const room =
     (await read<bigint>(c.pool, housePoolAbi, "depositCap")) -
@@ -305,7 +305,7 @@ test("the worst evening: 980 requests worth 10 USDG each are paid before the nex
   ]);
   const got = (await read<bigint>(usdg, usdgAbi, "balanceOf", [STRANGER.address])) - had;
   expect(got).toBeGreaterThan(((await price(20_000_000n)) * 99n) / 100n);
-  // Each to an address that has never held USDG: the dearest kind for the keeper.
+  // Each to an address that has never held USDC: the dearest kind for the keeper.
   const shares =
     (10_020_000n * (await read<bigint>(c.pool, housePoolAbi, "totalSupply"))) /
     (await read<bigint>(c.pool, housePoolAbi, "navInstant"));

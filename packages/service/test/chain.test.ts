@@ -5,7 +5,7 @@ import { connect, discoverAll, readPermit2 } from "../src/chain.ts";
 const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 
 describe("discoverAll", () => {
-  test("reads the factory's contracts, then staking, USDG and CLSR", async () => {
+  test("reads the factory's contracts, then staking, USDC and CLSR", async () => {
     const answers: Record<string, Address> = {
       calendar: a(1),
       allowList: a(2),
@@ -13,7 +13,7 @@ describe("discoverAll", () => {
       oracle: a(4),
       router: a(5),
       staking: a(7),
-      USDG: a(8),
+      USDC: a(8),
       token: a(9),
       PERMIT2: a(10),
     };

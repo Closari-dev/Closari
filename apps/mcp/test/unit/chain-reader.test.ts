@@ -89,7 +89,7 @@ describe("ChainReader: discovery (D33)", () => {
     const { port, reader } = setup();
     expect(await reader.contracts()).toEqual({ ...CONTRACTS });
     const n = port.readCalls.length;
-    expect(n).toBe(8); // six factory reads, USDG and CLSR (the oracle has no pyth() since M8s)
+    expect(n).toBe(8); // six factory reads, USDC and CLSR (the oracle has no pyth() since M8s)
     await reader.contracts();
     expect(port.readCalls.length).toBe(n);
   });
@@ -519,7 +519,7 @@ describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
     ...o,
   });
   test("instantWithdrawQuote mirrors HousePool.withdrawInstant: floor gross, fee rounded up, free cash after the queue", () => {
-    // 10 shares of 1,000 at a NAV of 1,000 USDG: gross 10 USDG, fee 0.5% rounded up = 0.05, assets 9.95.
+    // 10 shares of 1,000 at a NAV of 1,000 USDC: gross 10 USDC, fee 0.5% rounded up = 0.05, assets 9.95.
     expect(instantWithdrawQuote(view(), 10n * 10n ** 6n)).toEqual({
       gross: 10_000_000n,
       fee: 50_000n,

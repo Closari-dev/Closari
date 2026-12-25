@@ -45,7 +45,7 @@ export const ts = (c: any): number => CLOSE + c.now;
 const sessionOf = (dayId: number): any => calendar.sessionFor(calendar.isoOf(dayId));
 export const HOUR = 3_600;
 
-/** What the template and the budgets give: `perStock` markets of `budget` USDG. */
+/** What the template and the budgets give: `perStock` markets of `budget` USDC. */
 /** `reservedBps`: the most the pool may reserve, its maxReservedBps. */
 export type Size = { perStock: number; budget: number; wallet: bigint; reservedBps: number };
 const NINE: Size = { perStock: 3, budget: 140, wallet: 10n ** 17n, reservedBps: 5_000 };
@@ -273,7 +273,7 @@ export type Run = {
   history?: number;
   /** Before the keeper starts. */
   before?: (c: any) => void;
-  /** What the pool loses on a traded market when it is swept, in USDG. */
+  /** What the pool loses on a traded market when it is swept, in USDC. */
   loss?: number;
   /** When the feed last wrote, at time t. */
   feed?: (t: number) => number;

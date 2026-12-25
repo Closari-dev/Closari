@@ -41,7 +41,7 @@ test("the launch: the switch on Sunday, before the feeds write again, and the op
   expect(r.calls.listDay).toBe(9);
 }, 900_000);
 
-test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, for two weeks", async () => {
+test("the small launch: one market of 3 USDC a stock, 100 USDC and 0.003 ETH, for two weeks", async () => {
   const small = {
     from: at("2026-12-27T10:00:00-05:00"),
     to: at("2027-01-08T20:30:00-05:00"),
@@ -63,7 +63,7 @@ test("the small launch: one market of 3 USDG a stock, 100 USDG and 0.003 ETH, fo
   expect(r.calls.sweep).toBe(27);
   expect(r.ethSpent / days).toBeLessThan(0.0003);
 
-  // At 3 USDG a market the pool needs 60 USDG. One that falls below is named in the evening, critical, before the next day.
+  // At 3 USDC a market the pool needs 60 USDC. One that falls below is named in the evening, critical, before the next day.
   const poor = await runWeek({ ...small, to: at("2026-12-30T20:30:00-05:00"), loss: 7 });
   expect(poor.nav).toBeLessThan(60);
   expect(poor.alerts.some((a) => a.startsWith("critical") && a.includes("poolTooSmall"))).toBe(

@@ -117,7 +117,7 @@ export class StubChain {
   costOfBatch = 0n;
   /** A processQueue takes its whole gas limit at the most it offers out of the wallet: the worst case. */
   batchTakesItsLimit = false;
-  /** What a trade leaves its trader to claim: 5 USDG. */
+  /** What a trade leaves its trader to claim: 5 USDC. */
   claim = 5_000_000n;
   /** What each claimMany takes out of the wallet. */
   costOfClaims = 0n;
@@ -222,7 +222,7 @@ export class StubChain {
     d.traded = true;
   }
 
-  /** A payout that USDG refused: the pool owes `receiver` nothing any more, as after a later claim. */
+  /** A payout that USDC refused: the pool owes `receiver` nothing any more, as after a later claim. */
   deferWithdrawal(receiver: Address): void {
     this.log(this.block(), C.pool, housePoolAbi, "WithdrawDeferred", { receiver });
   }

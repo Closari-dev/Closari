@@ -625,7 +625,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(await relay.settleReceipt(pid, await reverted(await blockNow()))).toBe("reverted");
     expect(await reverts()).toBe(1);
     // EIP-3009: the owner spends the intent's nonce on an authorisation paid to themself (what
-    // cancelAuthorization does on FiatToken-style USDG; MockUSDG has no cancelAuthorization).
+    // cancelAuthorization does on FiatToken-style USDC; MockUSDG has no cancelAuthorization).
     const owner = acct(9);
     const e = await signedBuy(owner);
     const td = e.build.typedData as { domain: Record<string, unknown> };
@@ -1163,7 +1163,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     }
   });
 
-  test("the USDG domain match and its override (D35)", async () => {
+  test("the USDC domain match and its override (D35)", async () => {
     const d = await deriveDomain(s.chain.client, s.usdg, 31337, {}, () => {});
     expect([d?.name, d?.version]).toEqual(["Mock USDG", "1"]);
     const o = await deriveDomain(

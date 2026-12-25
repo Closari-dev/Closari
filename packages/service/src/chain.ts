@@ -166,7 +166,7 @@ export async function hasCode(
   return code !== undefined && code !== "0x";
 }
 
-/** `discoverContracts` plus staking (from the factory), USDG (from the pool) and CLSR (from staking, once it is deployed).
+/** `discoverContracts` plus staking (from the factory), USDC (from the pool) and CLSR (from staking, once it is deployed).
  *  Only an empty address makes CLSR null: a staking contract that does not answer is an error. */
 export async function discoverAll(
   client: PublicClient,

@@ -98,7 +98,7 @@ describe("monitor rules (spec §7)", () => {
       "poolSolvency:usdg",
       "poolSolvency:lp",
     ]);
-    // It is an info from 1 USDG on: anybody can send dust.
+    // It is an info from 1 USDC on: anybody can send dust.
     expect(poolUnbooked(p)).toBeNull();
     expect(poolUnbooked({ ...p, usdgBalance: 99n })).toBeNull();
     expect(poolUnbooked({ ...p, usdgBalance: 100n + UNBOOKED_MIN - 1n })).toBeNull();

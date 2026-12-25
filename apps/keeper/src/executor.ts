@@ -29,7 +29,7 @@ export type ExecResult = {
   gasUsed?: bigint;
   error?: string;
   errorName?: string;
-  /** Deferral events in the receipt (a payout USDG refused again). */
+  /** Deferral events in the receipt (a payout USDC refused again). */
   deferred?: number;
   /** claimMany only: the accounts of the market's ClaimDeferred events (backed off per account). */
   deferredAccounts?: Address[];

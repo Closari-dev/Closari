@@ -50,7 +50,7 @@ export type MonitorInput = {
 /** A traded market is normally swept minutes after its close, and at the latest once its settle window has closed and
  *  the day has expired. This many seconds after the bell, it is stuck. */
 const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
-/** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDG's own checks on top. */
+/** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDC's own checks on top. */
 const QUEUED_GAS = 60_000n;
 /** And the rest of an evening with three markets: settling, sweeping and listing. */
 const EVENING_GAS = 5_000_000n;

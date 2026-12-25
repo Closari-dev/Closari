@@ -144,9 +144,9 @@ export async function checkChain(
   return contracts && { ...first, contracts };
 }
 
-/** Staking, USDG and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
+/** Staking, USDC and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
 export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Address) =>
-  check.part("staking, USDG and CLSR", async (note) => {
+  check.part("staking, USDC and CLSR", async (note) => {
     const c = await discoverAll(client, factory);
     if (c.clsr === null) note("staking is not deployed yet, so there is no CLSR");
     return c;

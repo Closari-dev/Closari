@@ -186,7 +186,7 @@ describe("closari_build_lp_claim (D29)", () => {
     expect(r.isError).toBeFalsy();
     const post = s.calls.find((c) => c.method === "POST");
     expect(post?.body).toEqual({ kind: "claimWithdrawal", receiver: OWNER });
-    expect(textOf(r).startsWith(`25.00 USDG LP payout owed; send claimWithdrawal(${OWNER}).`)).toBe(
+    expect(textOf(r).startsWith(`25.00 USDC LP payout owed; send claimWithdrawal(${OWNER}).`)).toBe(
       true,
     );
     const sc = structured<{

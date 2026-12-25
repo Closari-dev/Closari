@@ -575,7 +575,7 @@ export const alerts = pgTable("alerts", alertColumns(), (t) => [
 ]);
 export const serviceState = pgTable("service_state", stateColumns());
 
-/** The API's own: its alerts, the relay's pause and the USDG probe's result. */
+/** The API's own: its alerts, the relay's pause and the USDC probe's result. */
 export const apiAlerts = pgTable("api_alerts", alertColumns(), (t) => [
   index("api_alerts_open").on(t.resolvedAt, t.severity),
 ]);

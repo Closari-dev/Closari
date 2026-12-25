@@ -1,4 +1,4 @@
-// A day as the pool of 100 USDG lists it: one ABOVE market a stock, 3 USDG each, so b is about 4 shares.
+// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 3 USDC each, so b is about 4 shares.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
@@ -39,7 +39,7 @@ const err = async (r: Response | Promise<Response>) => {
   return { status: res.status, ...error };
 };
 
-describe.skipIf(noPg())("one market of 3 USDG a stock", () => {
+describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
   let s: Stack;
   let m: Address;
   beforeAll(async () => {
@@ -152,7 +152,7 @@ describe.skipIf(noPg())("one market of 3 USDG a stock", () => {
     expect(await data(build(most, { mode: "direct" }))).toMatchObject({ mode: "direct" });
   });
 
-  test("a relayed order of a quarter of a USDG goes through, one below names the least from the setting", async () => {
+  test("a relayed order of a quarter of a USDC goes through, one below names the least from the setting", async () => {
     const small = await err(post(s, "/v1/trades/relay", await signed(400_000n)));
     expect(small).toMatchObject({
       status: 422,

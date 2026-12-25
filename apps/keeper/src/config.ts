@@ -28,7 +28,7 @@ export type KeeperConfig = {
   listEarlyClose: boolean;
   maxQueueItems: number;
   claimTraders: boolean;
-  /** Base units of USDG. The keeper pays no smaller claim: its trader can still claim it. */
+  /** Base units of USDC. The keeper pays no smaller claim: its trader can still claim it. */
   claimMin: bigint;
   claimChunk: number;
   claimMaxAgeDays: number;

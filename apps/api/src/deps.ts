@@ -56,9 +56,9 @@ export type ApiDeps = {
   meta(): Promise<Meta>;
   now(): number;
   build: string;
-  /** Services added by later tasks (USDG state, relay, keys, stream), keyed by name. */
+  /** Services added by later tasks (USDC state, relay, keys, stream), keyed by name. */
   services: Record<string, unknown>;
-  /** Stops the background timers (USDG probe, intent purge). The database pool is closed separately. */
+  /** Stops the background timers (USDC probe, intent purge). The database pool is closed separately. */
   stop(): void;
 };
 

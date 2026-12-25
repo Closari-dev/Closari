@@ -56,7 +56,7 @@ import { connect, env, type Route, structured, textOf } from "../support.ts";
 
 const OWNER = addr(0xa1);
 const RECV = addr(0xa3);
-const M1 = addr(0x101); // resolved: 25 USDG claimable
+const M1 = addr(0x101); // resolved: 25 USDC claimable
 const M2 = addr(0x102); // trading: 7 shares of outcome 1
 const M3 = addr(0x103); // listed, never traded by OWNER
 const HALT = 1_800_000_600;
@@ -289,7 +289,7 @@ describe("closari_get_positions from the chain (D34)", () => {
     });
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 1 holding in settled markets; 25.00 USDG claimable now in 1 market.",
+        "[recovery mode] 1 open position, 1 holding in settled markets; 25.00 USDC claimable now in 1 market.",
       ),
     ).toBe(true);
     const blocks = new Set(
@@ -326,7 +326,7 @@ describe("closari_build_claim from the chain (D34)", () => {
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.claim]);
     expect(
-      textOf(r).startsWith("[recovery mode] 1 claim transaction for 25.00 USDG in total."),
+      textOf(r).startsWith("[recovery mode] 1 claim transaction for 25.00 USDC in total."),
     ).toBe(true);
     expect(s.calls.length).toBe(0);
     await s.close();
@@ -432,7 +432,7 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(x.display).toMatchObject({
       total: "1.287 USDG",
       limit: "1.2805 USDG",
-      limitMeaning: "least USDG received, after the fee",
+      limitMeaning: "least USDC received, after the fee",
       deadline: isoTime(HEAD_TS + 120),
       gasLimit: data.direct.gas,
     });
@@ -653,7 +653,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
       data: (sc(m).data.call as { data: Hex }).data,
     });
     expect(dm.args?.[2]).toBe(500_000n);
-    // 1 share pays 0.995 USDG now: a higher minimum would revert Slippage, so it is refused here.
+    // 1 share pays 0.995 USDC now: a higher minimum would revert Slippage, so it is refused here.
     const high = await run(s, "closari_build_lp_withdraw", {
       owner: OWNER,
       shares: "1",
@@ -682,7 +682,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
       minAssets: "1",
     });
     expect(sc(qm).error?.details?.field).toBe("minAssets");
-    // 10 shares → 9.95 USDG; free cash after the queue is 5 USDG.
+    // 10 shares → 9.95 USDC; free cash after the queue is 5 USDC.
     const short = await run(s, "closari_build_lp_withdraw", {
       owner: OWNER,
       shares: "10",
@@ -1004,7 +1004,7 @@ describe("closari_recovery_info (D34, §8b)", () => {
       stakePending: "4 CLSR",
     });
     expect(textOf(r)).toContain(
-      `${OWNER} can claim 25.00 USDG in 1 market, is owed 1.00 USDG by the pool, holds 50 LP shares and has 13 CLSR staked.`,
+      `${OWNER} can claim 25.00 USDC in 1 market, is owed 1.00 USDC by the pool, holds 50 LP shares and has 13 CLSR staked.`,
     );
     await s.close();
   });
@@ -1271,7 +1271,7 @@ describe("Task 11 fix round 1", () => {
     const r = await run(s, "closari_get_positions", { account: OWNER });
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDG claimable now in 1 market.",
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDC claimable now in 1 market.",
       ),
     ).toBe(true);
     await s.close();
@@ -1295,7 +1295,7 @@ describe("final review fixes", () => {
     expect(RECOVERY_TEXT.settledNothing).toBe("nothing to claim (claimed or lost)");
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 0 holdings in settled markets; 0.00 USDG claimable now in 0 markets.",
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 0.00 USDC claimable now in 0 markets.",
       ),
     ).toBe(true);
     await s.close();

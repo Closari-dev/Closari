@@ -154,7 +154,7 @@ export class RelayService {
       mode = input.mode;
     }
     const { t, id } = parsed;
-    // On anvil's chain everyone can sign for its ten public accounts: their USDG is not a stranger's to trade with.
+    // On anvil's chain everyone can sign for its ten public accounts: their USDC is not a stranger's to trade with.
     if (deps.chainId === ANVIL_CHAIN_ID && !deps.cfg.relayPublicTestAccounts && isKnown(t.owner))
       throw new ApiError("BAD_REQUEST", {
         field: "owner",
@@ -451,7 +451,7 @@ export class RelayService {
    *  relay row (less SUPERSEDE_CLOCK_SKEW_SECONDS), must:
    *  - be a direct call of the market's buyWithAuthorization or buyWithPermit2 whose intent hashes to this row's id
    *    (not a sibling intent with another salt, not a direct buy; a call through another contract does not count);
-   *  - have succeeded, with the market's Trade for the intent and USDG's pull of exactly maxTotal to the market. */
+   *  - have succeeded, with the market's Trade for the intent and USDC's pull of exactly maxTotal to the market. */
   async executions(row: SentRow, atBlock: bigint): Promise<Hex[]> {
     const client = this.deps.client;
     const sql = this.deps.sql;

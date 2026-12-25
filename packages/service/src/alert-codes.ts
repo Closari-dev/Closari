@@ -27,9 +27,9 @@ export const ALERT_CODES = {
   i2: {
     severity: "critical",
     raisedBy: ["monitor"],
-    meaning: "A market's USDG balance does not cover its cash and fees (I2).",
+    meaning: "A market's USDC balance does not cover its cash and fees (I2).",
     action:
-      "Have the guardian pause listing, then compare the market's USDG balance with cash() and feeEscrow() on chain.",
+      "Have the guardian pause listing, then compare the market's USDC balance with cash() and feeEscrow() on chain.",
   },
   lateTrade: {
     severity: "critical",
@@ -42,7 +42,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["monitor"],
     meaning:
-      "The pool holds less USDG than its free cash plus the payouts it owes, or fewer LP shares than are queued.",
+      "The pool holds less USDC than its free cash plus the payouts it owes, or fewer LP shares than are queued.",
     action:
       "Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain.",
   },
@@ -51,7 +51,7 @@ export const ALERT_CODES = {
     severity: "info",
     raisedBy: ["monitor"],
     meaning:
-      "The pool holds more USDG than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
+      "The pool holds more USDC than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
     action:
       "If the team sent it, call bookTransfer() from the pool's depositor address; anything else can stay where it is.",
   },
@@ -349,7 +349,7 @@ export const ALERT_CODES = {
     meaning:
       "A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal.",
     action:
-      "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
+      "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDC from the pool's depositor address, or lower the budgets.",
   },
   stepListEnds: {
     severity: "warn",
@@ -649,15 +649,15 @@ export const ALERT_CODES = {
   usdgProbeFailed: {
     severity: "warn",
     raisedBy: ["api"],
-    meaning: "The API could not tell whether USDG supports EIP-3009 and keeps the previous mode.",
+    meaning: "The API could not tell whether USDC supports EIP-3009 and keeps the previous mode.",
     action: "Check the API's RPC if the alert stays open.",
   },
   usdgModeChanged: {
     severity: "warn",
     raisedBy: ["api"],
-    meaning: "The way to sign USDG payments changed between EIP-3009 and Permit2.",
+    meaning: "The way to sign USDC payments changed between EIP-3009 and Permit2.",
     action:
-      "Check the USDG contract for an upgrade that explains the change and confirm the new mode fits it.",
+      "Check the USDC contract for an upgrade that explains the change and confirm the new mode fits it.",
   },
   streamListen: {
     severity: "warn",

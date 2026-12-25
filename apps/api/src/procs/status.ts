@@ -17,7 +17,7 @@ export const statusGet = proc({
   path: "/status",
   cls: "read",
   description:
-    'Health in one word ("ok", or what is wrong), indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level, and whether it is final: a day is not final from the bell until it is settled, which opens 5 minutes later), USDG mode, relay state, geofence mode and build ids',
+    'Health in one word ("ok", or what is wrong), indexer progress, open and recent alerts, settlement of the last 5 trading days (close round age at the bell, verification level, and whether it is final: a day is not final from the bell until it is settled, which opens 5 minutes later), USDC mode, relay state, geofence mode and build ids',
   input: z.object({}),
   async run(ctx) {
     const sql = ctx.deps.sql;
@@ -160,7 +160,7 @@ export const statusGet = proc({
           gasWei: enc.big(cfg.relayDailyGasWei),
           maxGasPerTrade: enc.big(cfg.relayMaxGas),
         },
-        /** The least cost of a relayed buy before its fee, in USDG base units. */
+        /** The least cost of a relayed buy before its fee, in USDC base units. */
         minGross: enc.big(cfg.relayMinGross),
       },
       geofence: { mode: cfg.geofenceMode },
