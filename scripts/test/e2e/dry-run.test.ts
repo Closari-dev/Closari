@@ -59,7 +59,7 @@ test(
     const { lines, failed, log } = await rehearse();
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(29);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(30);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
     // It says what was not real, and what the accounts spend.
     const said = lines.join("\n");
@@ -67,6 +67,7 @@ test(
       "MOCKED, not real: the stock tokens NVDAc, TSLAc, PLTRc and the factory",
     );
     expect(said).toMatch(/ {2}deployer {2}15 transactions, \d+ gas, /);
+    expect(said).toMatch(/ {2}relayer {3}1 transactions, \d+ gas, /);
     expect(said).toMatch(/ {2}keeper {4}\d+ transactions, \d+ gas, /);
     // The launch's own plan: three markets of 3 USDC, a pool of 100, and the marks of 69 and 60.
     for (const words of [
@@ -176,7 +177,7 @@ test(
     });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(28);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(29);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
     expect(log).toContain("if all 9 traded markets go against it");
     expect(log).toContain("$ bun run launch:batch --budgets launch");

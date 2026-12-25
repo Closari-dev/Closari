@@ -342,9 +342,9 @@ describe("before listing starts", () => {
     const says = (text: string, code = 0) => liveProbeProblem("x", async () => ({ code, text }));
     expect(await says("ok  create PriorMath\nok  NVDA: view\n")).toBeNull();
     expect(await says("ok  create\nBAD NVDA: view gas 1 FAILED 0x\n", 1)).toContain("NVDA: view");
+    expect(await says("ok  create\n", 1)).toContain("more gas than one transaction may use");
     for (const [text, code] of [
       ["", 0],
-      ["ok  create\n", 1],
       ["error at https://rpc.example.org/key", 1],
     ] as const) {
       const problem = await says(text, code);

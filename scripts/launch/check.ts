@@ -355,6 +355,8 @@ export async function liveProbeProblem(
   const bad = lines.filter((l) => l.startsWith("BAD "));
   if (bad.length) return bad.slice(0, 3).join("; ");
   const good = lines.filter((l) => l.startsWith("ok ")).length;
+  if (code !== 0 && good > 0)
+    return "a step needs more gas than one transaction may use, or the probe stopped: bun run scripts/base/live-probe.ts says which";
   return code === 0 && good > 0
     ? null
     : "the probe did not run: it needs `forge build`, and an RPC that takes state overrides in eth_call";

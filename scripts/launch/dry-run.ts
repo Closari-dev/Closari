@@ -37,6 +37,7 @@ import {
 import {
   type Abi,
   type Address,
+  concat,
   createPublicClient,
   encodeAbiParameters,
   encodeFunctionData,
@@ -44,6 +45,7 @@ import {
   formatGwei,
   formatUnits,
   type Hex,
+  hashStruct,
   http,
   isAddressEqual,
   keccak256,
@@ -51,7 +53,10 @@ import {
   type PublicClient,
   parseAbi,
   toHex,
+  zeroAddress,
 } from "viem";
+import { generatePrivateKey, privateKeyToAccount, sign as signHash } from "viem/accounts";
+import { intentHash, RECEIVE_WITH_AUTHORIZATION } from "../../apps/api/src/trade/intent.ts";
 import {
   cutAfter,
   type Local,
@@ -557,6 +562,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       const receipt = await copy.send(address, abi, functionName, args, from);
       if (KEEPER_CALLS.has(functionName))
         costs.add("keeper", receipt.gasUsed, encodeFunctionData({ abi, functionName, args }));
+      if (functionName === "buyWithAuthorization")
+        costs.add("relayer", receipt.gasUsed, encodeFunctionData({ abi, functionName, args }));
       if (functionName === "buy")
         costs.add("trade", receipt.gasUsed, encodeFunctionData({ abi, functionName, args }));
       return receipt;
@@ -773,6 +780,39 @@ export async function dryRun(options: DryRun): Promise<void> {
         aside(`${trader} has ${usdc(await copy.usdgOf(trader))} left and holds shares`);
       expects(await bun("pool"), tradedMarkets(BigInt(markets.length)), "nothing to do");
     });
+    /** Has a key of its own, made for this run: it signs, and pays nothing for gas. */
+    const signerKey = generatePrivateKey();
+    const signer = privateKeyToAccount(signerKey).address;
+    await stage("A signed trade that somebody else sends, as the relayer does", async () => {
+      const [market] = open as [Address];
+      const shares = await sizeOf(market);
+      await deal(signer, shares, "the signer");
+      const deadline = BigInt(session.openTs);
+      const intent = {
+        ...{ market, owner: signer, outcome: 0, shares, maxTotal: shares, deadline },
+        ...{ builder: zeroAddress, salt: toHex(1, { size: 32 }) },
+      };
+      const domain = await client.readContract({
+        ...{ address: usdgAt.address, functionName: "DOMAIN_SEPARATOR" },
+        abi: parseAbi(["function DOMAIN_SEPARATOR() view returns (bytes32)"]),
+      });
+      const payment = hashStruct({
+        types: { ReceiveWithAuthorization: RECEIVE_WITH_AUTHORIZATION },
+        primaryType: "ReceiveWithAuthorization",
+        data: {
+          ...{ from: signer, to: market, value: shares },
+          ...{ validAfter: 0n, validBefore: deadline, nonce: intentHash(intent) },
+        },
+      });
+      const hash = keccak256(concat(["0x1901", domain, payment]));
+      const { r, s, v } = await signHash({ hash, privateKey: signerKey });
+      await act(market, marketAbi, "buyWithAuthorization", [
+        ...[intent, 0n, deadline, Number(v), r, s],
+      ]);
+      aside(
+        `${signer} signed, another account paid the gas: ${usdc(await copy.usdgOf(signer))} came back`,
+      );
+    });
     if (voided)
       await stage(
         "The guardian voids one market, and its reason is published afterwards",
@@ -879,7 +919,9 @@ export async function dryRun(options: DryRun): Promise<void> {
               );
           }
         }
-        await act(market, marketAbi, "claimMany", [traders]);
+        await act(market, marketAbi, "claimMany", [
+          market === open[0] ? [...traders, signer] : traders,
+        ]);
         const cash = () =>
           client.readContract({ address: a.pool, abi: housePoolAbi, functionName: "freeCash" });
         const before = await cash();

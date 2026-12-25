@@ -83,11 +83,15 @@ export const safeAbi = parseAbi([
   "function isModuleEnabled(address module) view returns (bool)",
   "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
 ]);
+/** Nobody's account. */
+const SENTINEL_ADMIN = `0x${"ad".repeat(20)}` as Address;
 /** Where the app sends a payment of 0: its mark. */
 const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 
 /** Where USDC's proxy, which is older than ERC-1967, keeps the address of its implementation. */
 const IMPLEMENTATION_SLOT = "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3";
+/** And its admin, who gets no answer to a call: with none set, that would be everybody who asks without an account. */
+const ADMIN_SLOT = "0x10d6a54a4754c8869d6886b5f5d7fbfa5b4522237ea5c60d11bc4e7a1ff9390b";
 
 /** What a stock token answers, as it was read on the chain. */
 export type StockValues = {
@@ -502,6 +506,7 @@ export async function startLocalBase(
     await test.setCode({ address: PINNED.permit2.address, bytecode: REAL_CODE.permit2 });
     await test.setCode({ address: PINNED.usdg.address, bytecode: REAL_CODE.usdg });
     await slot(PINNED.usdg.address, IMPLEMENTATION_SLOT, await create("MockUSDG"));
+    await slot(PINNED.usdg.address, ADMIN_SLOT, SENTINEL_ADMIN);
     await test.setCode({
       address: PINNED.oracleRegistry.address,
       bytecode: REAL_CODE.oracleRegistry,
