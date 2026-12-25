@@ -10,7 +10,15 @@
 // its nonce this works out the hashes that the app and the hardware wallet must show for this file's calls (safe-tx.ts).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Address, decodeFunctionData, isAddress, isAddressEqual } from "viem";
+import { chain as core } from "@closari/core";
+import {
+  type Address,
+  createPublicClient,
+  decodeFunctionData,
+  http,
+  isAddress,
+  isAddressEqual,
+} from "viem";
 import {
   type BuilderFile,
   builderFile,
@@ -21,14 +29,15 @@ import {
   fileText,
   send,
 } from "./batch.ts";
-import { CHAIN_ID } from "./chain.ts";
+import { CHAIN_ID, checkChain, RPC } from "./chain.ts";
 import { type Deployment, type Role, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { CONTRACTS_DIR, type Views } from "./predict.ts";
 import { askSafe, hashLines, type SafeVersion } from "./safe-tx.ts";
-import { complain, errorText, say } from "./terminal.ts";
+import { madeByHub } from "./stock-views.ts";
+import { complain, errorText, oneLine, say } from "./terminal.ts";
 import { tryCalls } from "./try-safe.ts";
 import { abiOf, inWords, type Known, type Transaction } from "./words.ts";
 
@@ -40,7 +49,7 @@ export const pinnedStocks = (views: Views = {}): Known["stocks"] => {
   return Object.fromEntries(
     Object.entries(assets).map(([ticker, asset]) => {
       const view = views[ticker];
-      return [ticker, view ? { ...asset, token: view, b20: asset.token } : asset];
+      return [ticker, view ? { ...asset, token: view } : asset];
     }),
   );
 };
@@ -189,6 +198,26 @@ export function linesOf(read: Read, { nonce, version, chain, knowsMultisigs }: S
   return lines;
 }
 
+/** The stocks of a file as our hub on the chain has them. */
+async function readHub(
+  rpc: string | undefined,
+  record: Deployment | null,
+  calls: readonly Transaction[],
+): ReturnType<typeof madeByHub> {
+  if (!record) return { lines: [], faults: [], isChecked: true };
+  const tokens = Object.fromEntries(
+    Object.entries(pinnedStocks()).map(([ticker, { token }]) => [ticker, token]),
+  );
+  const ask = async (url: string) => {
+    const client = createPublicClient({ transport: http(url) });
+    await checkChain(client);
+    return madeByHub(client, record, tokens, calls);
+  };
+  const without = () => madeByHub(null, record, tokens, calls);
+  return rpc ? ask(rpc).catch(without) : without();
+}
+const EXAMPLE_RPC = `${RPC}=${core.BASE.publicRpcUrl}`;
+
 /** Before the deploy only the manifest names the multisigs, on a computer that has it. */
 function checkTrial(safe: Address, path: string): void {
   const found = Object.entries(loadManifest(path).multisigs).find(
@@ -247,7 +276,20 @@ if (import.meta.main) {
       const version =
         chain?.version ?? (read.role && record ? record.safeVersions[read.role] : null);
       const knowsMultisigs = record !== null || manifest !== undefined;
-      for (const line of linesOf(read, { nonce, version, chain, knowsMultisigs })) say(line);
-      return !isRehearsal && nonce !== null && (knowsMultisigs || noManifest);
+      const hub = await readHub(rpc, record, read.calls);
+      if (hub.faults.length)
+        throw new Error(
+          `a stock in this file is none of ours: ${DONT}\n${hub.lines.map(oneLine).join("\n")}`,
+        );
+      for (const line of [
+        ...hub.lines,
+        ...linesOf(read, { nonce, version, chain, knowsMultisigs }),
+      ])
+        say(line);
+      if (!hub.isChecked)
+        say(
+          `NOT CHECKED: whether our hub has made the views in this file. Set ${RPC}, ${EXAMPLE_RPC} is enough, and read it again before you sign`,
+        );
+      return hub.isChecked && !isRehearsal && nonce !== null && (knowsMultisigs || noManifest);
     });
 }

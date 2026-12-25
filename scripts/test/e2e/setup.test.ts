@@ -17,7 +17,14 @@ import {
   parseAbi,
   toHex,
 } from "viem";
-import { type BuilderFile, callOf, type Kind, MODE, proposal } from "../../launch/batch.ts";
+import {
+  type BuilderFile,
+  callOf,
+  HALT_REASON,
+  type Kind,
+  MODE,
+  proposal,
+} from "../../launch/batch.ts";
 import { TRANSACTION_GAS } from "../../launch/chain.ts";
 import { chainFindings } from "../../launch/check.ts";
 import { deploy, readDeployment, readRepository } from "../../launch/deploy.ts";
@@ -299,7 +306,7 @@ describe("the setup", () => {
       // The signers read which of Coinbase's tokens stands behind each stock.
       for (const [ticker, { token }] of Object.entries(m.assets))
         expect(said()).toContain(
-          `   - ${ticker} is ${token} here, our view of Coinbase's token ${coinbase[ticker]?.token}.`,
+          `stock           ${ticker}, Coinbase's token ${coinbase[ticker]?.token}, view ${token}, made by our hub: yes`,
         );
       const state = { address: a.timelock, abi: timelock.timelockAbi } as const;
       const args = [batch.ids[0] as Hex] as const;
@@ -691,6 +698,13 @@ describe("the launch day", () => {
       const market = listed[0] as Address;
       const kind = (markets: Address[]) => ({ name: "void", markets, reason }) as const;
       await expect(make(kind([market, a.pool]))).rejects.toThrow("not a market of our factory");
+      // By the day alone: every open market of it, with the reason that is there for a chain that stood still.
+      const byDay = { name: "void", markets: [], reason: HALT_REASON, day: DAY } as const;
+      const { batch } = await make({ ...byDay, markets: [] });
+      expect(batch.transactions).toHaveLength(listed.length);
+      expect(said()).toContain("the chain's time 20");
+      const other = make({ ...byDay, markets: [], day: "2027-03-10" });
+      await expect(other).rejects.toThrow("no market of 2027-03-10 is open");
       const { receipt } = await sign(kind([market]));
       expect(said()).toContain(
         `NVDA, trading day ${DAY}, market \`${market}\`. Reason: "${reason}"`,

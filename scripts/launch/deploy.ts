@@ -41,6 +41,7 @@ import {
   readArtifact,
 } from "./hashes.ts";
 import { type CompleteManifest, readManifest, writeInput } from "./input.ts";
+import { liveProblem as runOnChain } from "./live.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
 import { usdc } from "./pool.ts";
@@ -179,6 +180,8 @@ export type Repository = {
   recordPath: string;
   /** What the contracts build on, as the chain has it now. */
   outside: (client: PublicClient, m: CompleteManifest) => Promise<Outside[]>;
+  /** The whole launch on the real chain's state, without a transaction: null when it goes through. */
+  probe: typeof runOnChain;
 };
 export function git(...args: string[]): string {
   const p = Bun.spawnSync(["git", ...args], { cwd: join(CONTRACTS_DIR, "..") });
@@ -195,6 +198,7 @@ export function readRepository(): Repository {
     codeHashes: committedHashes(),
     recordPath: DEPLOYED_PATH,
     outside: outsideFindings,
+    probe: runOnChain,
   };
 }
 
@@ -471,6 +475,14 @@ export async function deploy(
         ? (liveProblem(signer, prediction, repository) ?? (await repository.ci()))
         : null;
     if (problem) throw new Error(problem);
+    if (mode === "live" && !staking) {
+      const fault = await repository.probe(url, manifest, plain);
+      if (fault)
+        throw new Error(`the launch does not go through on the chain as it is now: ${fault}`);
+      io.print(
+        "the whole launch went through on the real chain's state, in a call that sends nothing",
+      );
+    }
     const cost = simulatedCost(mode, run.script);
     if (cost.most > TRANSACTION_GAS)
       throw new Error(

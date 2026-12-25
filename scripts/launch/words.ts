@@ -25,13 +25,10 @@ import { amount, usdc } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 
 export type Transaction = { to: Address; data: Hex };
-/**
- * `addresses` is null before the deploy. `stocks` names each stock and its feed: `token` is the stock's view, as our contracts
- * have it, and `b20` the token of Coinbase that the view answers for.
- */
+/** `addresses` is null before the deploy. `stocks` names each stock and its feed; `token` is its view, as our contracts have it. */
 export type Known = {
   addresses: Addresses | null;
-  stocks: Readonly<Record<string, { token: Address; clFeed: Address; b20?: Address }>>;
+  stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
 };
 
 export { amount, usdc };
@@ -173,24 +170,9 @@ function callsIn(
 ): string[] {
   const calls = timelock.callsOf(executionData);
   const words = calls
-    ? [...calls.map(inWords), ...budgetLine(calls, known), ...tokenLines(calls, known)]
+    ? [...calls.map(inWords), ...budgetLine(calls, known)]
     : ["CALLS THAT CANNOT BE READ"];
   return words.map((line) => `   - ${line}`);
-}
-/** Whose token stands behind each stock that a proposal puts on the list: the signers compare it with Coinbase's own list. */
-function tokenLines(
-  calls: readonly timelock.TimelockCall[],
-  { addresses: a, stocks }: Known,
-): string[] {
-  return Object.entries(stocks).flatMap(([ticker, { token, b20 }]) => {
-    const word = token.slice(2).toLowerCase();
-    const isSet = calls.some(
-      ({ to, data }) => a && isAddressEqual(to, a.allowList) && data.toLowerCase().includes(word),
-    );
-    return isSet && b20
-      ? [`${ticker} is ${getAddress(token)} here, our view of Coinbase's token ${getAddress(b20)}.`]
-      : [];
-  });
 }
 /**
  * What the budgets in a proposal add up to: a budget with two zeros too many or too few is a valid one, and has to show (review

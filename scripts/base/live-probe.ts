@@ -33,12 +33,46 @@ import {
 import assets from "../../contracts/config/assets.8453.json";
 import chain from "../../contracts/config/chain.8453.json";
 
-const OUT = join(import.meta.dir, "../../contracts/out");
+/** The folder of the build. launch:deploy and launch:check name their own. */
+let OUT = join(import.meta.dir, "../../contracts/out");
 /** The largest gas limit that Base takes for one transaction (EIP-7825). */
 export const TX_GAS_MAX = 16_777_216n;
 /** Where the runner's code stands during the call: an address that nobody uses. It plays every role. */
 const RUNNER = getAddress("0x000000000000000000000000000000C105A21000");
-const STOCKS = ["NVDA", "TSLA", "PLTR"] as const;
+export type ProbeStock = {
+  token: string;
+  clFeed: string;
+  tickPrice8: number;
+  tieBandBps: number;
+  volBps: number;
+  budget: bigint;
+};
+/** What the setup sets. launch:deploy takes it from the launch manifest. */
+export type ProbeValues = {
+  stocks: Readonly<Record<string, ProbeStock>>;
+  strikeBps: readonly number[];
+  edgeBps: readonly number[];
+  fees: readonly [base: number, ramp: number];
+  bounties: readonly [close: bigint, batch: bigint, listing: bigint];
+  limits: readonly [budget: number, reserved: number, exitFee: number];
+  delay: bigint;
+  opening: bigint;
+};
+/** The plan of the launch, for a run without a manifest. */
+const PLAN: ProbeValues = {
+  stocks: Object.fromEntries(
+    Object.entries(assets.assets).map(([ticker, asset]) => [
+      ticker,
+      {
+        ...asset,
+        ...{ tickPrice8: assets.tickPrice8, tieBandBps: assets.tieBandBps, budget: 3_000_000n },
+        volBps: assets.volBps[ticker as keyof typeof assets.volBps],
+      },
+    ]),
+  ),
+  ...{ strikeBps: [0], edgeBps: [], fees: [25, 250], bounties: [20_000n, 10_000n, 10_000n] },
+  ...{ limits: [500, 2_000, 25], delay: 3_600n, opening: 100_000_000n },
+};
 
 type Links = Record<string, Record<string, { start: number; length: number }[]>>;
 type Artifact = { abi: Abi; bytecode: { object: string; linkReferences: Links } };
@@ -110,7 +144,13 @@ const batchOf = (calls: readonly { to: Address; data: Hex }[]): Hex =>
     ],
   );
 
-export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.org") {
+export async function probe(
+  rpc = process.env.BASE_RPC ?? "https://mainnet.base.org",
+  { values = PLAN, out = OUT }: { values?: ProbeValues; out?: string } = {},
+) {
+  OUT = out;
+  const stocks = Object.keys(values.stocks);
+  const cash = values.opening + 1_000_000_000n;
   const client = createPublicClient({ transport: http(rpc, { timeout: 60_000 }) });
   const steps: Step[] = [];
   // A contract's nonce starts at 1; its n-th creation follows from it.
@@ -158,10 +198,10 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
   // be listed whenever this runs.
   const feedAbi = artifact("AggregatorV3Interface").abi;
   const rounds = await Promise.all(
-    STOCKS.map(
+    stocks.map(
       (s) =>
         client.readContract({
-          address: getAddress(assets.assets[s].clFeed),
+          address: getAddress((values.stocks[s] as ProbeStock).clFeed),
           abi: feedAbi,
           functionName: "latestRoundData",
         }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint]>,
@@ -228,7 +268,7 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
   // for an address that only has the prefix of a B20 token.
   const factoryAbi = artifact("IB20Factory").abi;
   const asks = [
-    ...STOCKS.map((s) => [s, getAddress(assets.assets[s].token), true] as const),
+    ...stocks.map((s) => [s, getAddress((values.stocks[s] as ProbeStock).token), true] as const),
     ["USDC", usdc, false] as const,
     [
       "an empty B20 address",
@@ -244,8 +284,8 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       check: (ret) => (BigInt(ret) === (want ? 1n : 0n) ? null : `isB20Initialized: ${ret}`),
     });
   const views: Record<string, Address> = {};
-  for (const s of STOCKS) {
-    const b20 = getAddress(assets.assets[s].token);
+  for (const s of stocks) {
+    const b20 = getAddress((values.stocks[s] as ProbeStock).token);
     const view = getCreate2Address({ from: hub, salt: pad("0x00"), bytecode: viewCode(b20) });
     views[s] = view;
     call(
@@ -292,26 +332,26 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       sessions.map((s) => s.dayId),
       sessions.map(({ openTs, closeTs }) => ({ openTs: BigInt(openTs), closeTs: BigInt(closeTs) })),
     ]),
-    ...STOCKS.map((s) =>
+    ...stocks.map((s) =>
       of(allowList, "StockTokenAllowList", "setAsset", [
         views[s],
         {
-          clFeed: getAddress(assets.assets[s].clFeed),
-          tickPrice8: assets.tickPrice8,
-          tieBandBps: assets.tieBandBps,
-          volBps: assets.volBps[s],
-          budgetAbove: 3_000_000n,
-          budgetRange: 3_000_000n,
+          clFeed: getAddress((values.stocks[s] as ProbeStock).clFeed),
+          tickPrice8: values.stocks[s]?.tickPrice8,
+          tieBandBps: values.stocks[s]?.tieBandBps,
+          volBps: values.stocks[s]?.volBps,
+          budgetAbove: values.stocks[s]?.budget,
+          budgetRange: values.stocks[s]?.budget,
           listed: true,
         },
       ]),
     ),
-    of(factory, "MarketFactory", "setTemplate", [[0], []]),
-    of(factory, "MarketFactory", "setFees", [25, 250]),
-    of(oracle, "SettlementOracle", "setBounties", [20_000n, 10_000n]),
-    of(pool, "HousePool", "setLimits", [500, 2_000, 25]),
-    of(factory, "MarketFactory", "setListingBounty", [10_000n]),
-    of(timelock, "Timelock", "setMinDelay", [3_600n]),
+    of(factory, "MarketFactory", "setTemplate", [values.strikeBps, values.edgeBps]),
+    of(factory, "MarketFactory", "setFees", [...values.fees]),
+    of(oracle, "SettlementOracle", "setBounties", values.bounties.slice(0, 2)),
+    of(pool, "HousePool", "setLimits", [...values.limits]),
+    of(factory, "MarketFactory", "setListingBounty", [values.bounties[2]]),
+    of(timelock, "Timelock", "setMinDelay", [values.delay]),
   ]);
   const what = `setup of ${sessions.length} days`;
   call(`${what}: propose`, timelock, "Timelock", "propose", [MODE, setup, 0n], undefined, true);
@@ -325,13 +365,13 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       data: encodeFunctionData({ abi: erc20, functionName: fn, args }),
       check,
     });
-  usdcCall("USDC balance", "balanceOf", [RUNNER], equals("IUSDG", "balanceOf", 1_000_000_000n));
+  usdcCall("USDC balance", "balanceOf", [RUNNER], equals("IUSDG", "balanceOf", cash));
   const approve = (spender: Address): Hex =>
     concat(["0x095ea7b3", pad(spender), toHex(2n ** 256n - 1n, { size: 32 })]);
   steps.push({ what: "USDC approve pool", to: usdc, data: approve(pool) });
-  call("deposit 100 USDC", pool, "HousePool", "deposit", [100_000_000n, RUNNER, 0n]);
+  call("the opening deposit", pool, "HousePool", "deposit", [values.opening, RUNNER, 0n]);
 
-  for (const s of STOCKS) {
+  for (const s of stocks) {
     const view = views[s] as Address;
     call(`${s}: listDay`, factory, "MarketFactory", "listDay", [view, day], undefined, true);
     const market = predictMarket(factory, marketImpl, view, day);
@@ -360,7 +400,7 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
       equals("LMSRMarket", "shares", 1_000_000n),
     );
   }
-  const results = await run(client, steps, { usdc, time: now });
+  const results = await run(client, steps, { usdc, cash, time: now });
   return { steps, results, views, hub, now };
 }
 
@@ -381,20 +421,20 @@ type Result = { ok: boolean; gasUsed: bigint; ret: Hex };
 async function run(
   client: ReturnType<typeof createPublicClient>,
   steps: readonly Step[],
-  { usdc, time }: { usdc?: Address; time?: bigint } = {},
+  { usdc, cash = 0n, time }: { usdc?: Address; cash?: bigint; time?: bigint } = {},
 ): Promise<readonly Result[]> {
   const runner = JSON.parse(readFileSync(join(OUT, "LiveProbe.sol/LiveProbe.json"), "utf8")) as {
     abi: Abi;
     deployedBytecode: { object: Hex };
   };
-  // 1,000 USDC for the runner, for the length of the call: FiatToken keeps balances in the mapping of slot 9.
+  // USDC for the runner, for the length of the call: FiatToken keeps balances in the mapping of slot 9.
   const slot = keccak256(
     encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [RUNNER, 9n]),
   );
   const overrides: Record<string, unknown> = {
     [RUNNER]: { code: runner.deployedBytecode.object, nonce: "0x1", balance: toHex(10n ** 18n) },
   };
-  if (usdc) overrides[usdc] = { stateDiff: { [slot]: toHex(1_000_000_000n, { size: 32 }) } };
+  if (usdc) overrides[usdc] = { stateDiff: { [slot]: toHex(cash, { size: 32 }) } };
   const data = encodeFunctionData({
     abi: runner.abi,
     functionName: "run",
@@ -426,6 +466,20 @@ async function viewCodeHash(
   if (!last?.ok) throw new Error(`the hub was not made: step ${results.findIndex((r) => !r.ok)}`);
   return last.ret;
 }
+
+/** What failed or needs more gas than one transaction may use; empty when all went through. */
+export const faultsOf = ({
+  steps,
+  results,
+}: Pick<Awaited<ReturnType<typeof probe>>, "steps" | "results">): string[] =>
+  steps.flatMap((step, i) => {
+    const r = results[i];
+    if (!r?.ok) return [`${step.what}: ${r ? `it fails with ${r.ret}` : "not reached"}`];
+    const fault = step.check?.(r.ret);
+    if (fault) return [`${step.what}: ${fault}`];
+    const gas = step.isTx ? txGas(r.gasUsed, step.data) : 0n;
+    return gas > TX_GAS_MAX ? [`${step.what}: ${gas} gas`] : [];
+  });
 
 if (import.meta.main) {
   const { steps, results, views, now } = await probe();

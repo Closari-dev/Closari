@@ -17,11 +17,13 @@ import {
   type Address,
   decodeAbiParameters,
   decodeFunctionData,
+  encodeFunctionData,
   getAddress,
   type Hex,
   keccak256,
   parseAbiParameters,
   stringToHex,
+  zeroAddress,
   zeroHash,
 } from "viem";
 import {
@@ -32,6 +34,7 @@ import {
   callOf,
   checksumOf,
   fileText,
+  HALT_REASON,
   type Kind,
   MODE,
   parseBatchArgs,
@@ -43,6 +46,7 @@ import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
+import type { LaunchManifest } from "./manifest.ts";
 import { byViews } from "./open.ts";
 import { dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
 import {
@@ -53,9 +57,10 @@ import {
   strangers,
   verdict,
 } from "./post-config.ts";
-import { predict } from "./predict.ts";
+import { predict, type Views } from "./predict.ts";
 import { LOG_SPAN, type Operation, operations, stillPending } from "./proposals.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
+import { madeByHub, stocksIn } from "./stock-views.ts";
 import {
   larger,
   completeJson as launchJson,
@@ -83,14 +88,22 @@ const syntheticManifest = (change: (raw: RawManifest) => void = () => {}) =>
   });
 
 const address = (byte: number) => synthetic(byte) as Address;
-const manifest = (change?: (raw: RawManifest) => void) =>
-  syntheticManifest(change) as CompleteManifest;
+/** What the contracts call the token of each stock. */
+const VIEWS = {
+  NVDA: getAddress(synthetic(0xe1)),
+  TSLA: getAddress(synthetic(0xe2)),
+  PLTR: getAddress(synthetic(0xe3)),
+};
+const listed = (of: LaunchManifest) => byViews(of as CompleteManifest, VIEWS);
+/** As the team writes it, and as every command gets it: with the views in place of Coinbase's tokens. */
+const own = syntheticManifest() as CompleteManifest;
+const manifest = (change?: (raw: RawManifest) => void) => listed(syntheticManifest(change));
 const m = manifest();
 const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
 const { owner, guardian, treasury } = m.multisigs;
 /** What launch:read takes from the record of the deploy. */
 const RECORD = {
-  addresses: a,
+  ...{ addresses: a, views: VIEWS },
   multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
 };
 const HASH = keccak256("0x01");
@@ -661,7 +674,7 @@ describe("the pool's money", () => {
 });
 
 describe("the launch's own plan: 100 USDC and one market a stock", () => {
-  const small = launchManifest() as CompleteManifest;
+  const small = listed(launchManifest());
   const state = (pool: Partial<ChainState["pool"]> = {}) =>
     chain({ config: configured(small), pool: { ...TESTED, ...pool } });
 
@@ -701,10 +714,12 @@ describe("the launch's own plan: 100 USDC and one market a stock", () => {
 
   test("two zeros too many or too few show in the words, in the note and to every signer", () => {
     const setup = (budget: string) => {
-      const of = launchManifest((raw) => {
-        for (const x of [raw.canary, ...Object.values(raw.assets)] as RawManifest[])
-          Object.assign(x, { budgetAbove: budget, budgetRange: budget });
-      }) as CompleteManifest;
+      const of = listed(
+        launchManifest((raw) => {
+          for (const x of [raw.canary, ...Object.values(raw.assets)] as RawManifest[])
+            Object.assign(x, { budgetAbove: budget, budgetRange: budget });
+        }),
+      );
       return make({ name: "setup" }, chain({ delay: 0n, pool: EMPTY, config: null }), of);
     };
     const right = setup("3000000");
@@ -749,7 +764,7 @@ describe("the launch's own plan: 100 USDC and one market a stock", () => {
 });
 
 describe("deposits of everybody", () => {
-  const small = launchManifest() as CompleteManifest;
+  const small = listed(launchManifest());
   const CAP = 10_000_000_000n;
   /** 100 USDC of the team and 60 of others, at 1 USDC a share. */
   const SHARED: ChainState["pool"] = {
@@ -788,7 +803,7 @@ describe("deposits of everybody", () => {
     expect(() =>
       make({ name: "deposit-cap", cap: 1_000_000_000n }, state({ cap: 0n }), small),
     ).toThrow("the manifest says 10,000 USDC");
-    const closed = launchManifest((raw) => (raw.pool.depositCap = "0")) as CompleteManifest;
+    const closed = listed(launchManifest((raw) => (raw.pool.depositCap = "0")));
     expect(() => make(open, state({ cap: 0n }, closed), closed)).toThrow(
       "the manifest says 0 USDC",
     );
@@ -1007,7 +1022,7 @@ describe("deposits of everybody", () => {
     expect(() => make(correct, state({ cap: 0n }), small)).toThrow(
       /nothing changes.*\nNOTICE: deposits are closed, and the manifest opens them up to 10,000 USDC: bun run launch:batch --deposit-cap 10000/,
     );
-    const none = launchManifest((raw) => (raw.pool.depositCap = "0")) as CompleteManifest;
+    const none = listed(launchManifest((raw) => (raw.pool.depositCap = "0")));
     expect(make(correct, state({}, none), none).words[1]).toContain(
       "Only the treasury can deposit.",
     );
@@ -1455,8 +1470,8 @@ describe("the file for Safe's Transaction Builder", () => {
 
 describe("a stock is known by its view", () => {
   const views = { NVDA: getAddress(synthetic(0xe1)), TSLA: getAddress(synthetic(0xe2)) };
-  const byView = byViews(m, views);
-  const [NVDA, TSLA] = [m.assets.NVDA?.token, m.assets.TSLA?.token] as [Address, Address];
+  const byView = byViews(own, views);
+  const [NVDA, TSLA] = [own.assets.NVDA?.token, own.assets.TSLA?.token] as [Address, Address];
 
   test("the calls have the view, and the signers read whose token stands behind it", () => {
     // PLTR has no view yet, so it is not there at all.
@@ -1466,14 +1481,80 @@ describe("a stock is known by its view", () => {
     const data = transactions.map((t) => t.data.toLowerCase()).join();
     for (const view of Object.values(views)) expect(data).toContain(view.slice(2).toLowerCase());
     for (const token of [NVDA, TSLA]) expect(data).not.toContain(token.slice(2).toLowerCase());
-    const said = (ticker: "NVDA" | "TSLA", token: Address) =>
-      `   - ${ticker} is ${views[ticker]} here, our view of Coinbase's token ${getAddress(token)}.`;
-    expect(words).toContain(said("NVDA", NVDA));
-    expect(words).toContain(said("TSLA", TSLA));
     // launch:read says the same from the file and the record. Without the views it does not know the stocks.
     const text = fileText(builderFile(titleOf("setup"), words, from.address, transactions, 0));
     expect(readBatchFile(text, { ...RECORD, views }).words).toEqual(words);
-    expect(() => readBatchFile(text, RECORD)).toThrow("does not write");
+    expect(() => readBatchFile(text, { ...RECORD, views: {} })).toThrow("does not write");
+    // Coinbase's token in place of the view never gets into a file.
+    expect(() => buildBatch({ name: "setup" }, own, a, HASH, state)).toThrow("take its view");
+  });
+
+  describe("and only our hub says which views are ours", () => {
+    const CODE = "0x60aa" as Hex;
+    const FORGED = getAddress(synthetic(0xee));
+    const tokens = { NVDA, TSLA };
+    /** `made`: what the hub answers. Every view, forged or not, has the same code and names the right token. */
+    const clientOf = (made: Record<string, Address>) =>
+      ({
+        getCode: async () => CODE,
+        readContract: async (call: { address: string; functionName: string; args?: string[] }) => {
+          const { address: at, functionName, args = [] } = call;
+          const isNvda = [views.NVDA, FORGED].some((x) => x === at) || args[0] === NVDA;
+          if (functionName === "VIEW_CODEHASH") return keccak256(CODE);
+          if (functionName === "registry") return PINNED.oracleRegistry.address;
+          if (functionName === "viewOf") return made[isNvda ? "NVDA" : "TSLA"];
+          if (functionName === "token") return isNvda ? NVDA : TSLA;
+          return functionName === "oraclePaused" ? false : 1n;
+        },
+      }) as never;
+    const skip = (token: Address) => {
+      const args = [[token], [calendar.dayIdOf("2027-03-31")], true] as const;
+      const data = encodeFunctionData({ abi: marketFactoryAbi, functionName: "setSkip", args });
+      return [{ to: a.factory, data }];
+    };
+    const ask = (at: Address, made: Record<string, Address> = views, record: Views = views) =>
+      madeByHub(clientOf(made), { addresses: a, views: record }, tokens, skip(at));
+
+    test("the setup and a skip name every stock with its token, its view and the hub's word", async () => {
+      const state = chain({ config: null, delay: 0n, pool: EMPTY });
+      const { transactions } = make({ name: "setup" }, state, byView);
+      expect(stocksIn(transactions, a)).toEqual([views.NVDA, views.TSLA]);
+      const record = { addresses: a, views };
+      const { lines, faults } = await madeByHub(clientOf(views), record, tokens, transactions);
+      expect(faults).toEqual([]);
+      const said = `stock           NVDA, Coinbase's token ${getAddress(NVDA)}, view ${views.NVDA}, made by our hub: yes`;
+      expect(lines[0]).toBe(said);
+      expect(lines).toHaveLength(2);
+      expect((await ask(views.NVDA)).lines).toEqual([said]);
+      expect(stocksIn([{ to: PINNED.usdg.address, data: "0x12345678" }], a)).toEqual([]);
+    });
+
+    test("a forged view with the same code and the right token is found", async () => {
+      // In the file, in the record, or in both: the hub has another one.
+      expect((await ask(FORGED)).lines[0]).toBe(
+        `stock           UNKNOWN STOCK, view ${FORGED}, made by our hub: no`,
+      );
+      const both = await ask(FORGED, views, { ...views, NVDA: FORGED });
+      expect(both.lines[0]).toContain(
+        `view ${FORGED}, made by our hub: NO: the view is ${views.NVDA}`,
+      );
+      expect(both.faults).toHaveLength(1);
+      // A hub that answers with another view than the predicted one is none of ours.
+      expect((await ask(views.NVDA, { ...views, NVDA: FORGED })).faults).toHaveLength(1);
+      expect((await ask(views.NVDA, { ...views, NVDA: zeroAddress })).lines[0]).toContain(
+        "NO: the view is not made yet",
+      );
+    });
+
+    test("without an RPC nothing is said to be checked", async () => {
+      const record = { addresses: a, views };
+      const read = await madeByHub(null, record, tokens, skip(views.NVDA));
+      expect(read.isChecked).toBe(false);
+      expect(read.lines[0]).toEndWith("made by our hub: NOT CHECKED");
+      expect(await madeByHub(null, record, tokens, [])).toEqual({
+        ...{ lines: [], faults: [], isChecked: true },
+      });
+    });
   });
 
   test("the known days are left out in one transaction of the guardian, with the source of each", () => {
@@ -1673,6 +1754,15 @@ test("the command lines", () => {
   expect(kind("--resume", "--with-final-delay")).toContain("goes with --deposit-cap");
   for (const wrong of ["0", "", "1,000", "0.5", "100000000"])
     expect(kind("--deposit-cap", wrong)).toContain("--deposit-cap takes whole USDC");
+  // When the chain stood still nobody looks for addresses: the day is enough, and it has its reason.
+  expect(kind("--void-day", "2027-03-10")).toEqual({
+    ...{ name: "void", markets: [], day: "2027-03-10", reason: HALT_REASON },
+  });
+  expect(reasonProblem(HALT_REASON)).toBeNull();
+  expect(kind("--void-day", "2027-03-10", "--reason", "Another one.")).toMatchObject({
+    reason: "Another one.",
+  });
+  expect(kind("--void-day", "tomorrow")).toContain("--void-day takes a day");
   expect(kind("--close-deposits")).toEqual({ name: "close-deposits", cancel: [] });
   expect(kind("--withdraw", "1500.25")).toEqual({ name: "withdraw", shares: 1_500_250_000n });
   for (const shares of ["all", "now"] as const)

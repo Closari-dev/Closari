@@ -20,6 +20,7 @@ import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { openDeployment, readState, runCommand } from "./open.ts";
+import { tokensProblem } from "./outside.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
 import { type Operation, operations, type Pending, stillPending } from "./proposals.ts";
@@ -94,9 +95,18 @@ export async function postConfig(
   const views = await viewFaults(open);
   const checked = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
   print(delayLine(state.delay, open.manifest));
+  // A list that does not answer is no fault of the deployment, and this check has to work in an emergency.
+  const list =
+    open.mode === "live"
+      ? await tokensProblem(open.tokens).catch(() => {
+          print("NOTICE: Coinbase's list did not answer: the tokens were not compared with it");
+          return null;
+        })
+      : null;
+  if (list) print(`Coinbase's list: ${list}`);
   if (capFault) print(capFault);
   for (const fault of views) print(fault);
-  const same = checked && !capFault && views.length === 0;
+  const same = checked && !capFault && views.length === 0 && !list;
   if (pending.length === 0) for (const line of closedNotice(cap, wanted)) print(line);
   for (const line of await poolLines(open, state)) print(line);
   for (const line of verdict(same, made.executed.length, unknown.length, pending)) print(line);

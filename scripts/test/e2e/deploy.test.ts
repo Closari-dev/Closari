@@ -135,6 +135,7 @@ function run(
     recordPath: record,
     // The network's own parts are not on this node. scripts/launch/outside.test.ts has their check.
     outside: async () => [],
+    probe: async () => null,
     ...world,
   };
   return deploy(options, { print: (l) => lines.push(l), ask }, repository);
@@ -285,6 +286,11 @@ describe("before anything is sent", () => {
       const outside = async () => [{ item: "NVDA's token", problem: "it is another one" }];
       await expect(live({}, undefined, { outside })).rejects.toThrow(
         "NVDA's token: it is another one",
+      );
+      // Right before the phrase: forge's simulation cannot see that the tokens' factory is another one.
+      const probe = async () => "NVDA: view: it fails with 0x";
+      await expect(live(SEND, undefined, { probe })).rejects.toThrow(
+        "does not go through on the chain as it is now: NVDA: view",
       );
       const views = { ...prediction.views, NVDA: HOLDER };
       const changedViews = { predictions: [{ ...prediction, views }] };

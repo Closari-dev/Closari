@@ -23,6 +23,7 @@ import {
 import pins from "../../contracts/config/chain.8453.json";
 import { checkChain } from "./chain.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
+import type { LaunchManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { checkCreation } from "./safe.ts";
 import { SAFE_VERSIONS } from "./safe-tx.ts";
@@ -281,6 +282,18 @@ export function listProblem(
   return wrong.length ? wrong.join("; ") : null;
 }
 
+/** The manifest's tokens against the list as it is now. Every check asks it: an address says nothing about its owner. */
+export const coinbaseProblem = async (
+  { assets }: Pick<LaunchManifest, "assets">,
+  get: Get = GET,
+): Promise<string | null> => tokensProblem(tokensOf(assets), get);
+export const tokensProblem = async (
+  tokens: Readonly<Record<string, string>>,
+  get: Get = GET,
+): Promise<string | null> => listProblem(tokens, await coinbaseList(get));
+const tokensOf = (assets: LaunchManifest["assets"]) =>
+  Object.fromEntries(Object.entries(assets).map(([ticker, { token }]) => [ticker, token]));
+
 /** An address of ours, under the prefix of the B20 tokens, where nobody has made one. */
 const NOT_MADE = "0xb200000000000000000000000000000000000001";
 /** Everything, each item on its own: one that cannot be read is a fault, and the others are looked at all the same. */
@@ -303,7 +316,6 @@ export async function outsideFindings(
   const hashOf = async (address: Address, hash: Hex) =>
     (await codeHash(client, address)) === hash ? null : "it has other code";
   const assets = Object.entries(m.assets);
-  const tokens = Object.fromEntries(assets.map(([ticker, { token }]) => [ticker, token]));
   const found = [
     await measure("USDC", () => coin(client)),
     await measure("Permit2", () =>
@@ -335,7 +347,7 @@ export async function outsideFindings(
   }
   found.push(
     await measure("Coinbase's list", async () => ({
-      problem: listProblem(tokens, await coinbaseList(get)),
+      problem: await coinbaseProblem(m, get),
     })),
   );
   for (const [role, multisig] of Object.entries(m.multisigs))

@@ -400,7 +400,7 @@ export async function dryRun(options: DryRun): Promise<void> {
       const nonce = /^every signer .* --nonce (\d+)$/m.exec(written)?.[1] ?? "";
       const command = ["bun", "run", "--silent", "launch:read", file, "--nonce", nonce];
       const read = await type(command, { code: 1 });
-      const compared = /^( {3}- |\d+\. |calls hash |safeTxHash |domain hash |message hash )/;
+      const compared = /^( {3}- |\d+\. |stock |calls hash |safeTxHash |domain hash |message hash )/;
       const lines = read.split("\n").filter((l) => compared.test(l));
       if (lines.length < 5) throw new Error("launch:read says nothing");
       expects(written, ...lines);

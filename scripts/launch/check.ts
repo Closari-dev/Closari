@@ -26,6 +26,7 @@ import { buildFolder, buildPlain } from "./forge.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
 import { leftOutAhead } from "./left-out-days.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
+import { liveProblem } from "./live.ts";
 import {
   depositorOf,
   isPlaceholder,
@@ -35,7 +36,7 @@ import {
   manifestProblems,
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
-import { outsideFindings } from "./outside.ts";
+import { coinbaseProblem, outsideFindings } from "./outside.ts";
 import { dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
@@ -342,34 +343,6 @@ const feedAbi = [
     ],
   },
 ] as const;
-/**
- * This build's contracts against the real chain in one read-only call: the factory, the views, the list, a listing and a trade
- * (scripts/base/live-probe.ts). `run` gives its output and exit code; its errors can have the RPC's URL and are never shown.
- */
-export async function liveProbeProblem(
-  url: string,
-  run: (url: string) => Promise<{ code: number; text: string }> = runProbe,
-): Promise<string | null> {
-  const { code, text } = await run(url);
-  const lines = text.split("\n");
-  const bad = lines.filter((l) => l.startsWith("BAD "));
-  if (bad.length) return bad.slice(0, 3).join("; ");
-  const good = lines.filter((l) => l.startsWith("ok ")).length;
-  if (code !== 0 && good > 0)
-    return "a step needs more gas than one transaction may use, or the probe stopped: bun run scripts/base/live-probe.ts says which";
-  return code === 0 && good > 0
-    ? null
-    : "the probe did not run: it needs `forge build`, and an RPC that takes state overrides in eth_call";
-}
-async function runProbe(url: string): Promise<{ code: number; text: string }> {
-  const p = Bun.spawn(["bun", "run", "scripts/base/live-probe.ts"], {
-    ...{ cwd: ROOT, stdout: "pipe", stderr: "ignore" },
-    env: { ...process.env, BASE_RPC: url },
-  });
-  const text = await new Response(p.stdout).text();
-  return { code: await p.exited, text };
-}
-
 /** At today's prices every strike and every range edge of the template must stand apart, or a market does not open. */
 export async function marketsProblem(
   client: Pick<PublicClient, "readContract">,
@@ -564,6 +537,10 @@ if (import.meta.main) {
       const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
       const findings = await offlineFindings(readOffline(loadManifest(path)));
+      if (!parsed.live)
+        findings.push(
+          await measure("Coinbase's list", "team", () => coinbaseProblem(loadManifest(path))),
+        );
       if (parsed.live) {
         const second = process.env[SECOND_RPC];
         if (second) hideUrl(second);
@@ -580,7 +557,7 @@ if (import.meta.main) {
           ),
           ...(await chainFindings(open, path, say)),
           await measure("the contracts on the real chain", "tooling", () =>
-            liveProbeProblem(open.url),
+            liveProblem(open.url, own, buildFolder(open.mode, "plain")),
           ),
           await measure("core's list of stocks", "tooling", async () =>
             coreViewsProblem(deployment.views),

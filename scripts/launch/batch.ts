@@ -2,6 +2,7 @@
 // make-batch.ts is the command: it reads the chain, tries each batch on a copy of it and writes the files.
 import {
   calendar,
+  chain,
   clsrStakingAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
@@ -76,7 +77,12 @@ export type Kind =
   | { name: "skip" | "unskip"; ticker: string; day: string; to?: string }
   /** The known days on which a stock must not be listed, from core's calendar; `days` is filled in from the chain's time. */
   | { name: "skip-next"; days: readonly leftOut.LeftOutDay[] }
-  | { name: "void"; markets: Address[]; reason: string };
+  /** With `day`: every open market of that trading day. They are looked up when the batch is made. */
+  | { name: "void"; markets: Address[]; reason: string; day?: string };
+
+/** The reason of a void by the day alone: what it is there for (runbook, "The chain stood still"). */
+export const HALT_REASON =
+  "The chain stood still before the end of trading, so that somebody could have traded with later prices.";
 
 /** What a batch depends on, read from the chain at one block. */
 export type ChainState = {
@@ -136,8 +142,14 @@ function assetCalls(
   budgets: Budgets,
   now: ChainConfig | null,
 ): Call[] {
-  const set = (token: Address, asset: ChainAsset) =>
-    send(a.allowList, stockTokenAllowListAbi, "setAsset", [token, asset]);
+  const set = (token: Address, asset: ChainAsset) => {
+    // The list would refuse it, but only on the chain.
+    if (chain.stockOf(token)?.token.toLowerCase() === token.toLowerCase())
+      throw new Error(
+        `${token} is Coinbase's token: our contracts take its view (open.ts, byViews)`,
+      );
+    return send(a.allowList, stockTokenAllowListAbi, "setAsset", [token, asset]);
+  };
   const own = Object.entries(m.assets).flatMap(([ticker, asset]) => {
     const { token, clFeed, tickPrice8, tieBandBps, volBps } = asset;
     const budget = budgetOf(m, ticker, budgets);
@@ -958,6 +970,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
                                   payment, a split and its eve
              --void <market>[,<market>] --reason "<text>"
                                   end markets before their trading ends; the reason is published right after
+             --void-day <day>     the same for every open market of a trading day, when the chain stood still. It needs no
+                                  address, and has its reason; --reason gives another one
   anybody    --try --safe <address>
                                   two calls that change nothing, for a throwaway Safe: how signing works`;
 
@@ -1027,15 +1041,20 @@ export function parseBatchArgs(
         return "--void takes the address of a market, or several with commas between them";
       const all = [...new Set(markets.map((market) => getAddress(market)))];
       kinds.push({ name: "void", markets: all, reason: "" });
+    } else if (arg === "--void-day") {
+      const day = next();
+      if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) return "--void-day takes a day, such as 2027-03-10";
+      kinds.push({ name: "void", markets: [], reason: "", day });
     } else if (arg === "--reason") reason = next();
     else return `unknown argument ${arg}`;
   }
   const [kind] = kinds;
   if (!kind || kinds.length !== 1) return "say what the batch is for, one thing";
   if (kind.name === "void") {
-    const problem = reasonProblem(reason ?? "");
+    const text = reason ?? (kind.day ? HALT_REASON : "");
+    const problem = reasonProblem(text);
     if (problem) return `${problem}. Give it with --reason "<text>"`;
-    kind.reason = reason as string;
+    kind.reason = text;
   } else if (reason !== undefined) return "--reason goes with --void";
   if (withFinalDelay) {
     if (kind.name !== "deposit-cap") return "--with-final-delay goes with --deposit-cap";

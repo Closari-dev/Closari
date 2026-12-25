@@ -33,7 +33,7 @@ import { delayLine, noteProposal, pendingLine } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
-import { viewFaults } from "./stock-views.ts";
+import { madeByHub, viewFaults } from "./stock-views.ts";
 import { ask, complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
@@ -119,6 +119,30 @@ async function readMarkets(
     .filter((problem) => problem !== null);
   if (problems.length) throw new Error(problems.join("\n"));
   return { markets: markets as VoidMarket[], now };
+}
+
+/** Every market of a trading day that is still open. For the emergency in which nobody has time to look for addresses. */
+async function openMarketsOf(
+  { client, manifest, deployment, block: blockNumber }: Open,
+  day: string,
+): Promise<Address[]> {
+  const factory = { address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber };
+  const all = await Promise.all(
+    Object.values(manifest.assets).map(({ token }) =>
+      client.readContract({
+        ...{ ...factory, functionName: "marketsOf", args: [token, calendar.dayIdOf(day)] },
+      }),
+    ),
+  );
+  const markets = all.flat();
+  const states = await Promise.all(
+    markets.map((address) =>
+      client.readContract({ address, abi: lMSRMarketAbi, functionName: "state", blockNumber }),
+    ),
+  );
+  const open = markets.filter((_, i) => states[i] === 0);
+  if (open.length === 0) throw new Error(`no market of ${day} is open`);
+  return open;
 }
 
 /** The known days ahead of the manifest's stocks on which they must not be listed, without those that the chain has already. */
@@ -283,7 +307,8 @@ export async function makeBatch(
   outside: Outside = { ask, get: GET },
 ): Promise<{ batch: Batch; files: string[] }> {
   const open = await openDeployment(path, print);
-  const { manifest, hash, client, deployment, block, mode, url, recordPath, recordFile } = open;
+  const { manifest, tokens, hash, client, deployment, block, mode, url } = open;
+  const { recordPath, recordFile } = open;
   const { addresses } = deployment;
   const alone = ALWAYS.has(asked.name);
   const chain = await readState(open, !alone);
@@ -297,7 +322,9 @@ export async function makeBatch(
       ? { ...asked, cancel: stops.cancel }
       : asked.name === "skip-next"
         ? { ...asked, days: await daysToSkip(open, print) }
-        : asked;
+        : asked.name === "void" && asked.day
+          ? { ...asked, markets: await openMarketsOf(open, asked.day) }
+          : asked;
   // An emergency waits for no search through the timelock's history, and does not fail with it.
   const pending =
     kind.name === "cancel"
@@ -323,8 +350,16 @@ export async function makeBatch(
     for (const line of leftOutLines(Object.keys(manifest.assets), Math.floor(now / 86_400_000)))
       print(line);
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
+  if (kind.name === "void" && asked.name === "void" && asked.day)
+    print(
+      `the chain's time ${new Date(Number(timestamp) * 1_000).toISOString().replace(".000Z", "Z")}, and this computer's ${new Date(now).toISOString().slice(0, 19)}Z. The guardian can void while the chain's is before the end of trading`,
+    );
   const batch = buildBatch(kind, manifest, addresses, hash, chain);
   const { from } = batch;
+  // Whatever names a stock names its view, and only one that our hub has made.
+  const hub = await madeByHub(client, deployment, tokens, batch.transactions);
+  if (hub.faults.length)
+    throw new Error(`not our views, so no file was written:\n${hub.lines.join("\n")}`);
   const recorded = deployment.multisigs[from.role];
   if (!isAddressEqual(recorded, from.address))
     throw new Error(
@@ -370,6 +405,7 @@ export async function makeBatch(
   print("");
   print(`${titleOf(kind.name, { isRehearsal })}, tried on a copy of the chain at block ${block}:`);
   for (const line of batch.words) print(line);
+  for (const line of hub.lines) print(line);
   for (const line of [...batch.notes, ...(stops?.notes ?? [])]) print(line);
   print(`signed by       the ${from.role} multisig, ${from.address}`);
   print(`calls hash      ${callsHash(from.address, batch.transactions)}`);

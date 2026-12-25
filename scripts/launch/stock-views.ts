@@ -9,9 +9,11 @@
 // again. The deployer sends it, with the signers of launch:deploy. No forge script does it: Base's stock tokens are a part of
 // the chain's software, which forge cannot run, and only the chain itself can say whether a token answers.
 import { setTimeout as sleep } from "node:timers/promises";
+import { marketFactoryAbi, stockTokenAllowListAbi, timelock } from "@closari/core";
 import {
   type Address,
   concat,
+  decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
   formatEther,
@@ -31,8 +33,10 @@ import { buildFolder, buildPlain, castSend } from "./forge.ts";
 import { codeHashes, committedHashes, hashProblems, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED } from "./input.ts";
 import { type Open, openDeployment, runCommand } from "./open.ts";
-import { type Prediction, type Views, writeJson } from "./predict.ts";
+import { tokensProblem } from "./outside.ts";
+import { type Addresses, type Prediction, type Views, writeJson } from "./predict.ts";
 import { ask, complain, say } from "./terminal.ts";
+import type { Transaction } from "./words.ts";
 
 /** The address that the hub at `stockViews` gives the view of a token: CREATE2, salt 0. `out` is the folder of a build. */
 export function viewAddress(stockViews: Address, token: Address, out?: string): Address {
@@ -88,7 +92,10 @@ export type ViewState = {
   /** What is wrong; null when nothing is. A missing view is a fault as well. */
   problem: string | null;
 };
-/** The view of each stock as the chain has it. `tokens` are Coinbase's, `recorded` the views in the record of the deploy. */
+/**
+ * The view of each stock as the hub on the chain has it, never as a view says of itself: a forged one can have the same code
+ * hash and answer the right token. `tokens` are Coinbase's, `recorded` the views in the record of the deploy, which were predicted.
+ */
 export async function viewStates(
   client: Reader,
   stockViews: Address,
@@ -149,6 +156,65 @@ export async function viewFaults({
   );
 }
 
+/** The stocks that these calls are about, as our contracts have them: `setAsset` in a proposal and `setSkip`. */
+export function stocksIn(calls: readonly Transaction[], a: Addresses): Address[] {
+  const read = (to: Address, data: Hex): Address[] => {
+    try {
+      if (isAddressEqual(to, a.timelock)) {
+        const { functionName, args } = decodeFunctionData({ abi: timelock.timelockAbi, data });
+        if (functionName !== "propose" && functionName !== "execute") return [];
+        return (timelock.callsOf(args[1]) ?? []).flatMap((c) => read(c.to, c.data));
+      }
+      if (isAddressEqual(to, a.allowList)) {
+        const { functionName, args } = decodeFunctionData({ abi: stockTokenAllowListAbi, data });
+        return functionName === "setAsset" ? [getAddress(args[0])] : [];
+      }
+      if (isAddressEqual(to, a.factory)) {
+        const { functionName, args } = decodeFunctionData({ abi: marketFactoryAbi, data });
+        return functionName === "setSkip" ? args[0].map((token) => getAddress(token)) : [];
+      }
+    } catch {}
+    return [];
+  };
+  return [...new Set(calls.flatMap(({ to, data }) => read(to, data)))];
+}
+/**
+ * One line for each stock of a file, for its signers. A view's own word counts for nothing: a forged one can have the same code
+ * and name the right token. Only our hub knows which views it made, so it is asked (`viewOf`), and its answer has to be the
+ * address that the record of the deploy has, which was predicted from the hub, the token and the code.
+ */
+export async function madeByHub(
+  client: Reader | null,
+  { addresses, views }: { addresses: Addresses; views: Views },
+  tokens: Views,
+  calls: readonly Transaction[],
+): Promise<{ lines: string[]; faults: string[]; isChecked: boolean }> {
+  const found = stocksIn(calls, addresses);
+  if (found.length === 0) return { lines: [], faults: [], isChecked: true };
+  const states = client ? await viewStates(client, addresses.stockViews, tokens, views) : null;
+  const all = found.map((at) => {
+    const ticker = Object.keys(views).find((t) => isAddressEqual(views[t] as Address, at));
+    const token = ticker ? tokens[ticker] : undefined;
+    if (!ticker || !token) return { at, head: `UNKNOWN STOCK, view ${at}`, fault: "no" };
+    const state = states?.find((s) => s.ticker === ticker);
+    const head = `${ticker}, Coinbase's token ${getAddress(token)}, view ${at}`;
+    if (!states) return { at, head, fault: "NOT CHECKED" };
+    const isOurs = state?.view && isAddressEqual(state.view, at) && state.problem === null;
+    return {
+      at,
+      head,
+      fault: isOurs ? null : `NO: the view ${state?.problem ?? "is another one"}`,
+    };
+  });
+  return {
+    lines: all.map(
+      ({ head, fault }) => `stock           ${head}, made by our hub: ${fault ?? "yes"}`,
+    ),
+    faults: all.flatMap(({ head, fault }) => (fault && fault !== "NOT CHECKED" ? [head] : [])),
+    isChecked: states !== null,
+  };
+}
+
 /** What a person reads before the phrase and afterwards. Nothing on the chain says whose a token is. */
 export const viewLines = (states: readonly ViewState[]): string[] => [
   ...states.map(
@@ -193,6 +259,9 @@ export async function makeViews(
   }
   const refused = signerProblem(mode, signer);
   if (refused) throw new Error(refused);
+  // On the live chain a token that is not on Coinbase's list gets no view, and neither does one that could not be compared.
+  const list = mode === "live" ? await tokensProblem(tokens) : null;
+  if (list) throw new Error(`Coinbase's list: ${list}`);
 
   const sender = manifest.deployer;
   const [mined, pending] = await Promise.all([
