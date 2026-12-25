@@ -7,28 +7,24 @@ import {IMarketFactory} from "../../src/interfaces/IMarketFactory.sol";
 import {IStockToken} from "../../src/interfaces/external/IStockToken.sol";
 import {PriorMath} from "../../src/lib/PriorMath.sol";
 import {MockHousePool} from "../mocks/MockHousePool.sol";
+import {BaseFork} from "../utils/BaseFork.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
-import {Test, console2} from "forge-std/Test.sol";
 import {IEIP712} from "permit2/IEIP712.sol";
 import {ISignatureTransfer} from "permit2/ISignatureTransfer.sol";
 import {LibClone} from "solady/utils/LibClone.sol";
 
-/// @notice LMSRMarket against chain 4663: real USDG, real NVDA stock token, canonical Permit2. Runs with `RPC_4663`
-///         (archive RPC for a pinned `FORK_BLOCK`; else `latest`). Parts that the live chain cannot support are skipped
-///         with a logged reason, never silently.
-contract MarketForkTest is Test {
-    address constant USDG_4663 = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
+/// @notice LMSRMarket on Base: the real USDC, Permit2, NVDA price and oracle registry; a mock B20 token behind its view
+///         (BaseFork). Parts that the live chain cannot support are skipped with a reason, never silently.
+contract MarketForkTest is BaseFork {
     address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     bytes32 constant RECEIVE_WITH_AUTHORIZATION_TYPEHASH = keccak256(
         "ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
     );
     bytes32 constant TOKEN_PERMISSIONS_TYPEHASH = keccak256("TokenPermissions(address token,uint256 amount)");
     uint96 constant BUDGET = 2_000e6;
-    // Not a well-known test key: the address of 0xA11CE carries code on 4663, so Permit2 would treat it as a contract.
+    // Not a well-known test key: the address of 0xA11CE carries code on some chains, so Permit2 would treat it as a contract.
     uint256 constant OWNER_PK = uint256(keccak256("closari.fork.owner"));
 
-    bool internal enabled;
-    string internal skipReason;
     address internal nvda;
     MockHousePool internal pool;
     LMSRMarket internal m;
@@ -36,47 +32,26 @@ contract MarketForkTest is Test {
     address internal relayer = makeAddr("relayer");
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
-        enabled = bytes(rpc).length != 0;
+        _selectFork();
         if (!enabled) return;
-        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
-        if (blk == 0) vm.createSelectFork(rpc);
-        else vm.createSelectFork(rpc, blk);
 
-        string memory config = vm.readFile(string.concat(vm.projectRoot(), "/config/assets.4663.json"));
-        nvda = vm.parseJsonAddress(config, ".assets.NVDA.token");
-        (, int256 answer,,,) =
-            AggregatorV3Interface(vm.parseJsonAddress(config, ".assets.NVDA.clFeed")).latestRoundData();
-        IStockToken tok = IStockToken(nvda);
-        uint256 snap = tok.uiMultiplier();
-        if (tok.oraclePaused() || tok.newUIMultiplier() != snap) {
-            skipReason = "NVDA has its oracle paused or a pending multiplier change at this block (trading is closed)";
-            return;
-        }
+        (, int256 answer,,,) = AggregatorV3Interface(_feed("NVDA")).latestRoundData();
+        (, nvda) = _mockStock(_hub(address(this)), "NVDA");
+        uint256 snap = IStockToken(nvda).uiMultiplier();
 
-        LMSRMarket impl = new LMSRMarket(USDG_4663, PERMIT2);
+        LMSRMarket impl = new LMSRMarket(USDC, PERMIT2);
         pool = new MockHousePool();
         m = LMSRMarket(LibClone.clone(address(impl)));
         pool.allocate(address(m), BUDGET);
         m.initialize(_config(int64(answer), snap), address(pool), makeAddr("oracle"), makeAddr("router"), address(0));
 
         require(vm.addr(OWNER_PK).code.length == 0, "signer must be an EOA on the fork");
-        if (!_tryDeal(address(m), BUDGET) || !_tryDeal(alice, 1_000e6) || !_tryDeal(vm.addr(OWNER_PK), 1_000e6)) {
-            skipReason = "deal() cannot write USDG balances on this fork (proxy storage layout)";
-            return;
-        }
+        deal(USDC, address(m), BUDGET);
+        deal(USDC, alice, 1_000e6);
+        deal(USDC, vm.addr(OWNER_PK), 1_000e6);
         vm.prank(alice);
-        (bool ok,) = USDG_4663.call(abi.encodeWithSignature("approve(address,uint256)", address(m), type(uint256).max));
+        (bool ok,) = USDC.call(abi.encodeWithSignature("approve(address,uint256)", address(m), type(uint256).max));
         require(ok, "approve");
-    }
-
-    modifier onlyFork() {
-        if (!enabled) vm.skip(true);
-        if (bytes(skipReason).length != 0) {
-            console2.log("skipped:", skipReason);
-            vm.skip(true);
-        }
-        _;
     }
 
     function _config(int64 ref8, uint256 snap) internal view returns (ILMSRMarket.Config memory c) {
@@ -101,20 +76,8 @@ contract MarketForkTest is Test {
         c.rampMaxBps = 250;
     }
 
-    function _tryDeal(address to, uint256 amount) internal returns (bool) {
-        try this.dealUsdg(to, amount) {}
-        catch {
-            return false;
-        }
-        return _balance(to) == amount;
-    }
-
-    function dealUsdg(address to, uint256 amount) external {
-        deal(USDG_4663, to, amount);
-    }
-
     function _balance(address who) internal view returns (uint256) {
-        (bool ok, bytes memory r) = USDG_4663.staticcall(abi.encodeWithSignature("balanceOf(address)", who));
+        (bool ok, bytes memory r) = USDC.staticcall(abi.encodeWithSignature("balanceOf(address)", who));
         require(ok && r.length >= 32, "balanceOf");
         return abi.decode(r, (uint256));
     }
@@ -122,7 +85,7 @@ contract MarketForkTest is Test {
     function test_buyGasCold_thenSell() public onlyFork {
         // setUp ran in its own transaction; cool the touched accounts anyway so the buy pays first-touch prices.
         vm.cool(address(m));
-        vm.cool(USDG_4663);
+        vm.cool(USDC);
         vm.cool(nvda);
         vm.cool(address(pool));
         vm.prank(alice);
@@ -142,15 +105,20 @@ contract MarketForkTest is Test {
     }
 
     function test_permit2IsThePinnedCanonicalRuntime() public onlyFork {
-        assertEq(PERMIT2.codehash, keccak256(vm.parseBytes(vm.readFile("test/fixtures/permit2.runtime.hex"))));
+        assertEq(PERMIT2.codehash, vm.parseJsonBytes32(chainCfg, ".permit2.codeHash"));
+        // The same code as the fixture of chain 4663, but for its two immutables: the chain id and the domain separator.
+        bytes memory other = vm.parseBytes(vm.readFile("test/fixtures/permit2.runtime.hex"));
+        bytes memory here = PERMIT2.code;
+        assertEq(here.length, other.length);
+        for (uint256 i; i < here.length; ++i) {
+            if (here[i] != other[i]) assertTrue(i >= 6_975 && i <= 7_014, vm.toString(i));
+        }
+        assertEq(uint8(here[6_975]) * 256 + uint8(here[6_976]), block.chainid);
     }
 
-    function test_buyWithAuthorization_realUsdg() public onlyFork {
-        (bool ok, bytes memory r) = USDG_4663.staticcall(abi.encodeWithSignature("DOMAIN_SEPARATOR()"));
-        if (!ok || r.length != 32) {
-            console2.log("skipped: USDG has no DOMAIN_SEPARATOR() at this block");
-            vm.skip(true);
-        }
+    function test_buyWithAuthorization_realUsdc() public onlyFork {
+        (bool ok, bytes memory r) = USDC.staticcall(abi.encodeWithSignature("DOMAIN_SEPARATOR()"));
+        require(ok && r.length == 32, "DOMAIN_SEPARATOR");
         bytes32 domain = abi.decode(r, (bytes32));
         address owner = vm.addr(OWNER_PK);
         ILMSRMarket.TradeIntent memory t = _intent(owner);
@@ -197,14 +165,14 @@ contract MarketForkTest is Test {
         );
     }
 
-    function test_buyWithPermit2_realUsdgAndPermit2() public onlyFork {
+    function test_buyWithPermit2_realUsdcAndPermit2() public onlyFork {
         address owner = vm.addr(OWNER_PK);
         vm.prank(owner);
-        (bool ok,) = USDG_4663.call(abi.encodeWithSignature("approve(address,uint256)", PERMIT2, type(uint256).max));
+        (bool ok,) = USDC.call(abi.encodeWithSignature("approve(address,uint256)", PERMIT2, type(uint256).max));
         require(ok, "approve permit2");
         ILMSRMarket.TradeIntent memory t = _intent(owner);
         ISignatureTransfer.PermitTransferFrom memory p = ISignatureTransfer.PermitTransferFrom({
-            permitted: ISignatureTransfer.TokenPermissions({token: USDG_4663, amount: t.maxTotal}),
+            permitted: ISignatureTransfer.TokenPermissions({token: USDC, amount: t.maxTotal}),
             nonce: 1,
             deadline: block.timestamp + 600
         });
@@ -217,7 +185,7 @@ contract MarketForkTest is Test {
         bytes32 structHash = keccak256(
             abi.encode(
                 typehash,
-                keccak256(abi.encode(TOKEN_PERMISSIONS_TYPEHASH, USDG_4663, t.maxTotal)),
+                keccak256(abi.encode(TOKEN_PERMISSIONS_TYPEHASH, USDC, t.maxTotal)),
                 address(m),
                 p.nonce,
                 p.deadline,

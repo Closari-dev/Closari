@@ -655,19 +655,28 @@ pause is in Coinbase's oracle registry, for each token. `StockView` puts the fou
 takes that address as the token. So no contract that holds money or decides a result has changed.
 
 - **`StockView`** has the stock token and the registry from its creation and nothing that could change them. It writes
-  nothing. `token()` is the address to compare with Coinbase's published list.
+  nothing. Every read asks the hub before: `viewOf(token, registry)` has to be the view itself, or it reverts `NotFromHub`.
 - **`StockViews`** makes one view for each token and registry, with CREATE2, so the address is known beforehand. Anybody may
   call `create`. It takes the beacon's place in `StockTokenAllowList`: `implementation()` answers its own address, and
-  `VIEW_CODEHASH` is the code hash that the list asks for. A view has its hub's address in its code, so `isGenuine` means
-  "made by our hub".
+  `VIEW_CODEHASH` is the code hash that the list asks for.
+- **What `isGenuine` proves.** Only that a contract has the code of our hub's views. The token and the registry are in the
+  view's storage, and any constructor can return a copy of that code over a storage of its own: with the real NVDAc and a
+  registry of its maker's. The review of 2026-12-25 listed such a view and voided a day with it, in a test. Since then a view
+  answers only when the hub names it, and a copy runs the same code, so it never answers: it cannot be listed, traded or
+  settled. `setAsset` reads nothing of a view and still takes a forged one. So the proof is `viewOf(token, registry)`, and
+  the deploy checks and the launch tools compare it before anybody signs `setAsset`.
 - **What it does not prove.** Anybody can make a B20 token with the name, the symbol and the code hash of NVDAc, with
   Coinbase's account as its admin. The chain has no query that tells them apart. Only the timelock's entry in the
-  allow-list makes a stock token one of Closari's, and people compare `token()` before they sign it.
+  allow-list makes a stock token one of Closari's, and people compare the token that they gave to `viewOf` before they sign it.
 - **A read that fails reverts.** Trades stop. `settleClose` reverts, and after `SETTLE_WINDOW` anybody ends the day with
   `voidExpired` (`NO_PRICE`). Nothing is caught: a caught failure would have to become an answer, and whoever settles could
   cause one by sending too little gas.
 - **Another registry one day.** The timelock sets it for new views (`setRegistry`). Existing views and the days listed with
-  them keep theirs, so this reaches no live day. A registry without code is refused.
+  them keep theirs, so this reaches no live day. A registry without code is refused. The old registry may go on answering
+  "not paused" for ever, so an old view does not fail by itself. The change is one batch of the timelock for all of it:
+  `setRegistry`, `create`, `setAsset` for the old view with `listed` false and for the new one with `listed` true. Both listed
+  on one day would take the budget of the stock twice. The new view is a new token for the factory: its opening listing has
+  no close of the day before, so the bound against that close (§8) does not apply to it.
 
 **The multiplier.** It rose twice for NVDAc, on 2026-10-01 at 12:47 ET and on 2026-12-23 at 14:10 ET, at once, without a
 schedule and without a pause. Both are NVIDIA's dividend payment days. The guards see such a change, because they compare
@@ -684,8 +693,22 @@ with the multiplier at the listing: before the halt trading stops, and until the
 change the code of four contracts that did not need to change. Signed buys ask USDC for an ERC-1271 answer when the buyer's
 account has code, so an EIP-7702 account or a smart wallet may need the plain `buy`.
 
-**The chain.** Base makes five blocks a second with the same timestamp. No contract uses a block number, and prices that
-stand only within one second count nothing in the averages. One transaction may use 16,777,216 gas.
+**The chain.** Base makes five blocks a second, five with the same timestamp. No contract uses a block number, and prices
+that stand only within one second count nothing in the averages. One transaction may use 16,777,216 gas; no transaction of the
+launch needs a third of that (`security/triage.md`).
+
+**A halt of the sequencer.** By Base's documented rule every block comes exactly 200 ms after its parent and no slot is left
+out. So after a halt the chain goes on with old times and catches up, and for a while its clock is behind the real one.
+Whether such blocks take transactions of users is not documented for Base. The OP Stack allows them within a drift limit. We
+assume that they do, and nobody has proven it. Closari's times are the chain's, so then
+
+- somebody can trade after the real open, with knowledge of it, while the chain's clock is before `haltTs`, and
+- a feed's round that was written after the real bell can carry a time before it and count as the close.
+
+That is accepted. The limit is the day's budgets, plus what other traders lose to those who know. The way out is
+`guardianVoid`, which goes by the same clock: it works for as long as the chain's time is before `haltTs`
+(`test_chainClockBehind_theGuardianCanStillVoid`). It pays the averages of the whole life. After a halt that reaches over the
+open, the guardian voids the day's markets at once.
 
 ## 9. Contract changes
 
@@ -1033,8 +1056,9 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 
 - Change: two new contracts in `contracts/src/base/`. A `StockView` answers the four reads of `IStockToken` for
   one B20 stock token on Base: `uiMultiplier`, `newUIMultiplier` and `effectiveAt` from the token, `oraclePaused` from
-  Coinbase's oracle registry. `StockViews` makes the views and stands where `StockTokenAllowList` expects its beacon. No
-  existing contract, interface or signature changes, and the code hashes of the thirteen existing contracts stay.
+  Coinbase's oracle registry. `StockViews` makes the views and stands where `StockTokenAllowList` expects its beacon. A view
+  answers only when `StockViews.viewOf` names it, else it reverts `NotFromHub` (review of 2026-12-25). No
+  existing contract, interface or signature changes, and the code hashes of the eleven contracts that a deploy creates stay.
 - Why: Closari moves to Base (user decision of 2026-12-25). The stock tokens there have no `oraclePaused()` and no beacon
   proxy, so the existing reads would revert (§8.5, C45).
 - Affects: M4 keeper, M5a, M5b and M6 (the token of a market is the view; `token()` of a view names the stock token), M8a

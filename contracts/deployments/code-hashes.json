@@ -20,12 +20,12 @@
     "runtime": "0xea8741b763f88bb70a7ecb9dedc8221b1d6b3e08693a3f4e41556dda178641c9"
   },
   "StockViews": {
-    "creation": "0x9b166b3a40d3bf6fe1bfad641f3230f81a1063aa029ff3e7063b174fd180f3e4",
-    "runtime": "0xefc82d94e999cea8b686eec6c04d91c1cc659b8c9ac283d5c707ec5e40342fb2"
+    "creation": "0x52eee3177f6ac09cef7429cf548853a25a8e207a9d9f423b83cf4f8153e3173d",
+    "runtime": "0xd99584a2399dc109336af69c0a6079f809a44fe74ccb4dd51db8c77fc4d13f11"
   },
   "StockView": {
-    "creation": "0x3f2cbc2c3169e7e7cdc5f2c4689cc0d1c86ae22dce190d79583edc7b904347ca",
-    "runtime": "0x4e3ebe4f092a4ef60419406b3f3a862b7ebd9c32db6da9977d978af9c8f62a5c"
+    "creation": "0x39a5bab609e533ee7ece8c851c594d0b9d4391c90aca89e52e64958b87656e24",
+    "runtime": "0x5104180f651d6628702d398da134069f9a4649bac56ef02f4d65887d305822ec"
   },
   "StockTokenAllowList": {
     "creation": "0x9e08ae7db7688279f26f8070fd573dd8b65240e119cd148836d09be906829fb8",
@@ -48,8 +48,8 @@
     "runtime": "0x20dcb3b36cfeb768cc69538c2fa2d70982119f04b2a47e8af20e26ee471c75f2"
   },
   "DeployMainnet": {
-    "creation": "0x5f71458a4c82c77e3deb1fa95d711a05c7f9f3fa8e09ef88c676fd409635ba7a",
-    "runtime": "0x0e2575ee9bce56b9d33378f118c5de70dfcc75348e072d6b9e52d135953ea847"
+    "creation": "0xab92085ccda2ce513adfe816297bd8dc834bbc431a9c5570b46ca6aca1aecb59",
+    "runtime": "0x2aa7a8e3cd97d36c182e51cf68a6f123ec5a7cc8245f2d14445b84e65ef70a54"
   },
   "ClsrStaking": {
     "creation": "0x61a5df2ef04a8ede118c63132c9459da6077287482e4c921567cb8c7ed510961",

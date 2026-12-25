@@ -5,12 +5,17 @@ import {IB20Factory, IOracleRegistry} from "../interfaces/external/IB20.sol";
 import {StockView} from "./StockView.sol";
 
 /// @notice Makes the views, one per token and registry, each at an address that follows from both. StockTokenAllowList has
-///         it as its beacon and VIEW_CODEHASH as its code hash, so `isGenuine` means: a view that this hub made.
+///         it as its beacon and VIEW_CODEHASH as its code hash.
 ///
-///         WHAT THIS DOES NOT PROVE: that a token is Coinbase's. Anybody can make a B20 token with the same name, symbol and
-///         code hash, even with Coinbase's account as its admin, and `create` takes it. Only the allow-list makes a token
-///         one that Closari trades: the timelock enters it, after people have compared `StockView.token()` with Coinbase's
-///         published address.
+///         WHAT THIS DOES NOT PROVE.
+///         1. `StockTokenAllowList.isGenuine` says only: the code of this hub's views. Anybody can put that code over a
+///            storage of their own, with the real token and another registry. `viewOf` is the proof that a view is ours.
+///            Every read of a view asks for it, so a forged one cannot be listed, traded or settled. `setAsset` reads
+///            nothing of a view and takes a forged one: whoever signs it compares the address with `viewOf` before.
+///         2. No query proves that a token is Coinbase's. Anybody can make a B20 token with the same name, symbol and code
+///            hash, even with Coinbase's account as its admin, and `create` takes it. Only the allow-list makes a token
+///            one that Closari trades: the timelock enters it, after people have compared the token that they gave to
+///            `viewOf` with Coinbase's published address.
 contract StockViews {
     error NotTimelock();
     /// @notice There is no finished B20 token at this address.
@@ -54,7 +59,7 @@ contract StockViews {
         StockView made = new StockView{salt: 0}(token, reg);
         view_ = address(made);
         viewOf[token][address(reg)] = view_;
-        // Both sources have to answer now, not at the opening listing.
+        // Both sources have to answer now, not at the opening listing. The view asks `viewOf`, which is why it comes before.
         made.uiMultiplier();
         made.oraclePaused();
         emit ViewCreated(token, address(reg), view_);
