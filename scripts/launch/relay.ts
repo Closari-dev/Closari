@@ -25,12 +25,14 @@ export type Relay = {
 
 export function startRelay(options: {
   upstream: string;
+  /** Another public node, asked in turn when the first one gives no answer: such nodes limit how much one computer may ask. */
+  spare?: string | undefined;
   archive?: string | undefined;
   limit: number;
   /** The pause before the public node is asked again; it doubles each time. */
   pauseMs?: number;
 }): Relay {
-  const { upstream, archive, limit, pauseMs = 500 } = options;
+  const { upstream, spare, archive, limit, pauseMs = 500 } = options;
   let archived = 0;
   let total = 0;
   const ask = async (url: string, body: string): Promise<Answer | Answer[] | null> => {
@@ -43,11 +45,13 @@ export function startRelay(options: {
       return null;
     }
   };
-  /** Null when the node gave no answer at all, after some tries. */
-  const patiently = async (url: string, body: string) => {
+  /** Null when no node gave an answer at all, after some tries. */
+  const patiently = async (urls: readonly string[], body: string) => {
     for (let i = 0; i < TRIES; i++) {
-      const answer = await ask(url, body);
-      if (answer) return answer;
+      for (const url of urls) {
+        const answer = await ask(url, body);
+        if (answer) return answer;
+      }
       if (i < TRIES - 1) await Bun.sleep(pauseMs * 2 ** i);
     }
     return null;
@@ -68,17 +72,17 @@ export function startRelay(options: {
       total += calls.length;
       const writes = calls.find(({ method }) => !READS.test(method));
       if (writes) return refuse(calls, `the rehearsal does not pass on ${writes.method}`);
-      const answer = await patiently(upstream, body);
+      const answer = await patiently(spare ? [upstream, spare] : [upstream], body);
       const failed = !answer || [answer].flat().some(({ error }) => error);
       if (!failed) return Response.json(answer);
       const needsState = calls.some(({ method }) => STATE.has(method));
       if (needsState && archive && archived + calls.length <= limit) {
         archived += calls.length;
-        const old = await patiently(archive, body);
+        const old = await patiently([archive], body);
         if (old) return Response.json(old);
       }
       if (answer) return Response.json(answer);
-      return refuse(calls, "the RPC gave no answer");
+      return refuse(calls, `the RPC gave no answer to ${calls[0]?.method}`);
     },
   });
   return {

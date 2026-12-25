@@ -148,9 +148,16 @@ describe("the RPC behind a rehearsal", () => {
       expect(await ask(relay.url, method)).toMatchObject({ error: { code: -32_000 } });
     expect(busy.seen).toEqual(Array(3).fill("eth_blockNumber"));
     relay.stop();
+    // A second node takes over at once, and the first is asked again for the next call.
+    const down = rpc(() => ({ status: 429 }));
+    const other = rpc(() => ({ result: "0x2" }));
+    const two = startRelay({ upstream: down.url, spare: other.url, limit: 0, pauseMs: 60_000 });
+    expect(await ask(two.url, "eth_blockNumber")).toMatchObject({ result: "0x2" });
+    expect([down.seen.length, other.seen.length]).toEqual([1, 1]);
+    two.stop();
     const gone = startRelay({ upstream: "http://127.0.0.1:1", limit: 0, pauseMs: 1 });
     const { error } = (await ask(gone.url, "eth_blockNumber")) as { error: { message: string } };
-    expect(error.message).toBe("the RPC gave no answer");
+    expect(error.message).toBe("the RPC gave no answer to eth_blockNumber");
     gone.stop();
   });
 });

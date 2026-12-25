@@ -16,7 +16,7 @@ export async function viewsAreThere(
   const faults = await viewFaults(open);
   for (const fault of faults) print(`STOP: ${fault}`);
   if (faults.length) return false;
-  return forgeTest(TEST, open.recordFile, open.url, {}, print, { only: "test_views$" });
+  return forgeTest(TEST, open.recordFile, open.url, {}, print, { only: "test_views" });
 }
 
 if (import.meta.main)

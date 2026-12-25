@@ -13,6 +13,7 @@
 // Without a manifest it takes the example's values and made-up accounts, with the dates moved to the next launch day that can
 // still be prepared, and the chain's own Safe factories make the multisigs. With one it uses that manifest's accounts and Safes.
 // Every transaction goes to an anvil node of this computer that started from the chain's newest block and only reads from it.
+// RPC_8453_SECOND, if set, is asked when the first RPC gives no answer.
 // RPC_8453_ARCHIVE, if set, is asked only for state that the first RPC has dropped; those calls are counted and limited.
 import {
   appendFileSync,
@@ -65,7 +66,7 @@ import {
   startLocalBase,
 } from "../test/e2e/chain.ts";
 import { type BuilderFile, budgetOf, callOf } from "./batch.ts";
-import { dataFee, RPC, TRANSACTION_GAS } from "./chain.ts";
+import { dataFee, RPC, SECOND_RPC, TRANSACTION_GAS } from "./chain.ts";
 import { readDeployment } from "./deploy.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "./files.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
@@ -236,6 +237,8 @@ export type DryRun = {
   /** The chain to copy, and a node with its past state. */
   upstream: string;
   archive?: string | undefined;
+  /** A second public node, for when the first one does not answer. */
+  spare?: string | undefined;
   archiveLimit?: number;
   manifest?: string;
   /** The deploy loses its connection after so many transactions. */
@@ -288,7 +291,7 @@ function equal<T>(what: string, got: T, wanted: T): void {
 }
 
 export async function dryRun(options: DryRun): Promise<void> {
-  const { upstream, archive, archiveLimit = 2_000, print, port = PORT } = options;
+  const { upstream, spare, archive, archiveLimit = 2_000, print, port = PORT } = options;
   const stopAfter = options.stopAfter ?? 1 + Math.floor(Math.random() * 11);
   const folder = mkdtempSync(join(tmpdir(), "closari-dry-run-"));
   mkdirSync(dirname(LOG), { recursive: true });
@@ -297,7 +300,7 @@ export async function dryRun(options: DryRun): Promise<void> {
   /** What a person would do by hand or see elsewhere, in brackets: it is no output of a command. */
   const aside = (line: string) => log(`  [${line}]`);
 
-  const relay = startRelay({ upstream, archive, limit: archiveLimit });
+  const relay = startRelay({ upstream, spare, archive, limit: archiveLimit });
   let node: Local | undefined;
   let step = "the copy of the chain";
   try {
@@ -1143,7 +1146,7 @@ if (import.meta.main) {
   } else
     await runCommand(async () => {
       if (!upstream) throw new Error("RPC_8453 is not set: there is no chain to copy");
-      await dryRun({ upstream, archive, print: say, ...parsed });
+      await dryRun({ upstream, spare: process.env[SECOND_RPC], archive, print: say, ...parsed });
       return true;
     });
 }
