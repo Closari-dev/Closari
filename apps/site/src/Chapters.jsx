@@ -2,7 +2,7 @@ import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useId, useState } from "react";
 import { chapters, faq, roadmap } from "./stories";
 import { Accordion, Bracket, Icon } from "./shared";
-import { baseFeeBps, launchMarket, money, percent, price, quote } from "./markets";
+import { baseFeeBps, launch, launchMarket, money, percent, price, quote } from "./markets";
 import { etClockTs, localClock } from "./live/format.ts";
 const etNow = (hhmm) => localClock(etClockTs(hhmm, Date.now() / 1000));
 /** A label such as "09:30 ET" with the reader's own time beside it; any other label as it is. */
@@ -105,7 +105,7 @@ export function Roadmap() {
   );
 }
 const examples = ["$187.00", "3 intervals"];
-const labels = ["Strike", "Range"];
+const labels = ["Strike", "Range (paper desk)"];
 function Study({ story }) {
   const [setting, setSetting] = useState(0),
     [quantity, setQuantity] = useState(2);
@@ -277,7 +277,8 @@ function Study({ story }) {
       );
       break;
     case "liquidity": {
-      const cap = setting === 0 ? 50 : 5;
+      const cap = setting === 0 ? launch.allPct : launch.onePct;
+      const held = (launch.pool * cap) / 100;
       content = (
         <>
           <span className="sheet-kicker">Pool limit at the launch</span>
@@ -290,8 +291,8 @@ function Study({ story }) {
           </div>
           <p>
             {setting === 0
-              ? "A pool of 10,000 USDG can reserve up to 5,000 USDG across all its open markets."
-              : "In that same 10,000 USDG pool, one market can receive up to 500 USDG."}
+              ? `All open markets together can hold up to ${held} of the ${launch.pool} USDG with which the team starts the pool. The markets of a launch day take ${launch.budget * launch.tickers.length}.`
+              : `One market can hold up to ${held} USDG of that pool. A launch market takes ${launch.budget}.`}
           </p>
           <div className="sheet-choices">
             {["All open markets", "One market"].map((name, i) => (

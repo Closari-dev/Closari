@@ -2,7 +2,8 @@ import React, { useEffect, useState, useRef, useId } from "react";
 import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
 import { OFFICIAL_X } from "./links";
-import { PAPER_DESK } from "./live/env.ts";
+import { PAPER_DESK, SITE } from "./live/env.ts";
+import { marketIndex, session } from "./site-words";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -169,7 +170,7 @@ export function Header({ route, desk: deskTheme, extraRef = null }) {
             href={u}
           >
             {s}
-            {i === 0 && <sup>12</sup>}
+            {i === 0 && <sup>{marketIndex(SITE).assets.length}</sup>}
           </a>
         ))}
         <Bracket href="/terminal/nvda">
@@ -231,7 +232,7 @@ export function Header({ route, desk: deskTheme, extraRef = null }) {
         </Bracket>
         <div className="menu-foot">
           <span>Stock-close markets</span>
-          <span>Paper session</span>
+          <span>{session(SITE)}</span>
         </div>
       </dialog>
     </header>

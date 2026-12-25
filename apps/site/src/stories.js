@@ -18,7 +18,10 @@ import {
 } from "./pool-words.js";
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
-import { PAPER_DESK } from "./live/env.ts";
+import { PAPER_DESK, SITE } from "./live/env.ts";
+import { browse, deskAnswers, faqIntro } from "./site-words.js";
+
+const desk = deskAnswers(SITE);
 export const chapters = [
   {
     slug: "technology",
@@ -72,12 +75,12 @@ export const chapters = [
         "The launch has no range markets. On the paper desk, with a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDG.",
       ],
       [
-        "SPY",
+        "PLTR",
         "Close to a strike",
-        "SPY’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
+        "PLTR’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
       ],
     ],
-    link: ["Browse the 12 instruments", "/markets"],
+    link: [browse(SITE), "/markets"],
   },
   {
     slug: "case-study",
@@ -149,7 +152,7 @@ export const chapters = [
     heading: "A budget before the first trade",
     intro:
       POOL_FUNDING +
-      " When a market is listed, the pool gives it its own USDG. The launch is small on purpose: the team starts the pool with 100 USDG, and a market gets 3 USDG for each market, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
+      " When a market is listed, the pool gives it its own USDG. The launch is small on purpose: the team starts the pool with 100 USDG, and each market gets 3 USDG, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
     notes: [
       [
         "A winning share",
@@ -179,7 +182,7 @@ export const chapters = [
     alt: "A mint reference box holds a set of tabbed cards.",
     heading: "Questions at the desk",
     intro:
-      "Start with the task in front of you, or search a term from your ticket. The examples use the same paper account and sample session you see in the terminal.",
+      faqIntro(SITE),
     notes: [],
     link: ["Open the paper terminal", PAPER_DESK],
   },
@@ -206,7 +209,7 @@ export const chapters = [
 export const faq = [
   [
     "Can I trade with real funds here?",
-    "This is a paper terminal. A fresh account starts with 10,000 paper USDG, and prices come from a fixed sample session. You can review an order, see a fill and track what you hold in this browser.",
+    desk.funds,
     "Using the terminal",
   ],
   [
@@ -216,12 +219,12 @@ export const faq = [
   ],
   [
     "Where did my positions go?",
-    "The terminal saves fills and favorites in this browser for this particular site address. Return to the same address and browser profile to reopen your account. A different port or browser profile starts a separate paper account.",
+    desk.positions,
     "Using the terminal",
   ],
   [
     "Which stocks and funds can I explore?",
-    "The desk covers ten companies and two funds. Search NVDA, TSLA, AAPL, AMD, META, MSFT, AMZN, GOOGL, PLTR or MU for a company. SPY and QQQ open the ETF markets. Each instrument has six strikes and one range ladder here. The launch starts with NVDA, TSLA and PLTR and one market for each.",
+    desk.stocks,
     "Using the terminal",
   ],
   [
@@ -254,8 +257,8 @@ export const faq = [
     "Trading and settlement",
   ],
   [
-    "What if the closing price lands on a range edge?",
-    "If the settlement price is within 0.5% of an edge, the whole three-bucket market voids and pays the opening prices. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
+    "On the paper desk, what if the closing price lands on a range edge?",
+    "The launch has no range markets; the paper desk shows them. If the settlement price is within 0.5% of an edge, the whole three-bucket market voids and pays the opening prices. Otherwise, one interval wins. Each interval includes its lower bound and excludes its upper bound.",
     "Trading and settlement",
   ],
   [

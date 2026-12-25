@@ -558,3 +558,14 @@ path.
 - **Why.** When the RPC refused a read after a queued withdrawal, the page went on showing the old number, and "All" asked for
   more shares than were left. The simulation refused it before the wallet opened. The terminal's sales already wait like this.
 - **Affected.** `src/app/Pool.tsx` only.
+
+### 2026-12-25: the live site says what the launch lists
+
+- **What.** `SITE` (`src/live/env.ts`) says whether a build is the paper demo, the test network's site or the one on Robinhood
+  Chain. The market index, the menu's count, the settlement form and three answers of the FAQ follow it; the launch's
+  stocks, limits and fee plan are in `launch` (`src/markets.js`), which a test compares with the launch manifest.
+- **Why.** The live site counted twelve stocks and 84 markets a day, which are the paper desk's, called itself a paper
+  terminal in the FAQ, and showed the pool's limits of an earlier plan.
+- **Rule.** On the live site a sentence that names another stock than the launch's, or a range market, says that it is about
+  the paper desk or that the launch has none.
+- **Affected.** The site and two lines of the README. No contract, no contract interface and no answer of the API changes.

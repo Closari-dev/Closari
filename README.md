@@ -140,9 +140,9 @@ A change to the contracts' settings (the pool's limits, the fees and sizes of ne
 takes effect: 1 hour during the launch period, 48 hours after it. The pool page shows the delay in force, read from the
 chain.
 
-| Fees (proposals) | |
+| Fees | |
 |---|---|
-| Base fee | 0.25% of trade value during the launch period, 0.50% after it, on buys and sells |
+| Base fee | 0.25% of trade value during the launch period, on buys and sells. The plan is 0.50% from 2027-01-11 on, for the markets listed after the change |
 | Extra fee | On top of the base fee: from 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |

@@ -63,7 +63,21 @@ export const pctOffset = (level) =>
   (level > 0 ? "+" : "−") + Math.abs(level / 100) + "%";
 
 // The launch (infra/launch/manifest.example.json): one market a stock, on the strike at the price of the listing.
-export const launch = { budget: 3, pool: 100, tick: 0.5 };
+export const launch = {
+  budget: 3,
+  pool: 100,
+  tick: 0.5,
+  tickers: ["NVDA", "TSLA", "PLTR"],
+  // Of the pool: what all open markets together, and one of them, can hold (HousePool.limits).
+  allPct: 20,
+  onePct: 5,
+  // The day on which the owner plans to set the full base fee. Nothing on the chain does it by itself.
+  fullFeeBps: 50,
+  fullFeeDay: "2027-01-11",
+};
+export const launchAssets = launch.tickers.map((t) =>
+  universe.find((a) => a.ticker === t),
+);
 export const baseFeeBps = 25;
 // The paper desk is another, larger template, and says so wherever it shows a size.
 export const marketBudget = 140;

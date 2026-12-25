@@ -1,18 +1,20 @@
 import { InstrumentIcon } from "./InstrumentIcon";
 import React, { useEffect, useState } from "react";
 import {
-  paperTemplate,
-  universe,
   formats,
   price,
   contract,
   defaultLevel,
-  dailyMarkets,
+  launch,
+  percent,
+  baseFeeBps,
 } from "./markets";
 import { chapters, articles } from "./stories";
 import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
+import { SITE } from "./live/env.ts";
+import { marketIndex } from "./site-words";
 import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
@@ -22,6 +24,7 @@ const marketURL = (a, f) =>
   a.ticker.toLowerCase() +
   (formats.includes(f) ? "?format=" + encodeURIComponent(f) : "");
 function Markets({ route }) {
+  const index = marketIndex(SITE);
   const initial = new URL(route, location.origin).searchParams.get("format");
   const [format, setFormat] = useState(
       formats.includes(initial) ? initial : "All",
@@ -32,7 +35,7 @@ function Markets({ route }) {
     () => setFormat(formats.includes(initial) ? initial : "All"),
     [initial],
   );
-  const list = universe.filter((a) =>
+  const list = index.assets.filter((a) =>
     [a.ticker, a.name, a.issuer, a.sector]
       .join(" ")
       .toLowerCase()
@@ -41,27 +44,28 @@ function Markets({ route }) {
   return (
     <main className="inner markets-page">
       <h1>
-        Markets<sup>(12)</sup>
+        Markets<sup>({String(index.assets.length).padStart(2, "0")})</sup>
       </h1>
       <p className="lead">
-        {dailyMarkets} daily markets on {universe.length} stock tokens.{" "}
-        {paperTemplate} Closari
+        {index.lead} Closari
         uses an oracle price at the bell, which can differ from the exchange’s
         closing print.
       </p>
       <div className="market-controls">
-        <div className="filter-group" aria-label="Market format">
-          {["All", ...formats].map((f) => (
-            <button
-              aria-label={f}
-              aria-pressed={format === f}
-              onClick={() => setFormat(f)}
-              key={f}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
+        {index.hasFormats && (
+          <div className="filter-group" aria-label="Market format">
+            {["All", ...formats].map((f) => (
+              <button
+                aria-label={f}
+                aria-pressed={format === f}
+                onClick={() => setFormat(f)}
+                key={f}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="market-tools">
           <label className="market-search">
             <Icon name="search" size={14} />
@@ -88,11 +92,12 @@ function Markets({ route }) {
         </div>
       </div>
       <div className={"market-index " + view.toLowerCase()}>
-        {list.map((a) => (
+        {list.map((a, i) => (
           <a className="market-card" key={a.ticker} href={marketURL(a, format)}>
             <div className="market-cap">
               <span>
-                {String(a.index + 1).padStart(2, "0")} <b>{a.issuer}</b>
+                {String((index.hasFormats ? a.index : i) + 1).padStart(2, "0")}{" "}
+                <b>{a.issuer}</b>
               </span>
               <span>{a.ticker}</span>
             </div>
@@ -112,11 +117,13 @@ function Markets({ route }) {
             <div className="market-detail-line">
               <span>{format === "All" ? a.sector : format + " market"}</span>
               <span className="directory-strike">
-                {format === "Range"
-                  ? "Three intervals"
-                  : price(contract(a, "Strike", defaultLevel).strike) +
-                    " token"}
-                {(format === "All" || format === "Strike") && (
+                {!index.hasFormats
+                  ? "Above the price at the listing"
+                  : format === "Range"
+                    ? "Three intervals"
+                    : price(contract(a, "Strike", defaultLevel).strike) +
+                      " token"}
+                {index.hasFormats && format !== "Range" && (
                   <small>
                     ≈ {price(contract(a, "Strike", defaultLevel).equivalent)} /
                     share
@@ -184,7 +191,7 @@ const notes = {
   bell: [
     [
       "The price at the bell",
-      "Closari's proposed price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is already in token terms. It is not the exchange's closing print.",
+      "Closari's settlement price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is already in token terms. It is not the exchange's closing print.",
     ],
     [
       "Why there is a void band",
@@ -372,12 +379,12 @@ const documents = {
         "Shares are quoted in USDG. The marginal price changes along the market-maker curve as shares are bought or sold. The trade review shows the average price and total fee.",
       ],
       [
-        "Proposed rates",
-        "The standard base fee is 0.50% of trade value on buys and sells. The proposed launch window reduces it to 0.25%. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.",
+        "The rates",
+        `The base fee is ${percent(baseFeeBps)} of trade value on buys and sells during the launch period. The plan is ${percent(launch.fullFeeBps)} from ${launch.fullFeeDay} on, for the markets listed after the change. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.`,
       ],
       [
         "After resolution",
-        "The proposed split is 80% to the house pool, 10% to the treasury, 5% to settlement bounties and 5% to builders. Without a builder, its portion goes to the pool. A void refunds fees paid in that market.",
+        "The split is 80% to the house pool, 10% to the treasury, 5% to settlement bounties and 5% to builders. Without a builder, its portion goes to the pool. A void refunds fees paid in that market.",
       ],
     ],
   },
@@ -425,7 +432,7 @@ const documents = {
     sections: [
       [
         "Paper session",
-        "All balances, fills, charts and positions in the terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
+        "All balances, fills, charts and positions in the paper terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
       ],
       [
         "Status",

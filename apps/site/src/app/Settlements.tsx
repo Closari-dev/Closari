@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { errorText } from "../live/api/client.ts";
 import type { StatusSettlement } from "../live/api/types.ts";
 import { latestFinalDay, settlementPath } from "../live/records.ts";
-import { universe } from "../markets.js";
+import { launch } from "../markets.js";
 import { go } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
@@ -10,11 +10,14 @@ import { Empty, Page, Panel } from "./PageParts.tsx";
 import { SettlementTable } from "./RecordParts.tsx";
 
 const REFRESH_MS = 30_000;
-const TICKERS = (universe as unknown as readonly { ticker: string }[]).map((a) => a.ticker);
+/** The launch's stocks, and every other one that the API has a day of. */
+const tickersOf = (rows: readonly StatusSettlement[]): string[] => [
+  ...new Set([...launch.tickers, ...rows.flatMap((r) => r.ticker ?? [])]),
+];
 
 /** Opens on the token's last final day. A date the reader sets stays, also when a refresh brings a newer day. */
 export function Picker({ rows }: { rows: readonly StatusSettlement[] }) {
-  const [ticker, setTicker] = useState(TICKERS[0] ?? "NVDA");
+  const [ticker, setTicker] = useState(launch.tickers[0] ?? "NVDA");
   const [picked, setPicked] = useState<string | null>(null);
   const date = picked ?? latestFinalDay(rows, ticker) ?? "";
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
@@ -27,7 +30,7 @@ export function Picker({ rows }: { rows: readonly StatusSettlement[] }) {
       <div className="live-picker-field">
         <label htmlFor="settlement-ticker">Token</label>
         <select id="settlement-ticker" value={ticker} onChange={(e) => setTicker(e.target.value)}>
-          {TICKERS.map((t) => (
+          {tickersOf(rows).map((t) => (
             <option key={t} value={t}>
               {t}
             </option>
