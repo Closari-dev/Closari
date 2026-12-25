@@ -1,4 +1,4 @@
-export type LiveUrls = { apiUrl: string; rpcUrl: string };
+export type LiveUrls = { apiUrl: string; rpcUrl: string; fallbackRpcUrl?: string | null };
 export function inlineScriptHashes(html: string): string[];
 export function contentSecurityPolicy(
   live: LiveUrls | null,

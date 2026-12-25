@@ -92,39 +92,39 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     const [cost, sum, fee] = [two(buy.cost), two(total), buy.fee(FEE).toFixed(4)];
     const after = `${(buy.after * 100).toFixed(1)}¢`;
     expect(README).toContain(
-      `buying 2 YES costs ${cost} USDG plus the 0.25% launch fee of ${fee} USDG`,
+      `buying 2 YES costs ${cost} USDC plus the 0.25% launch fee of ${fee} USDC`,
     );
     expect(README).toContain(`and moves YES to about ${two(buy.after)}`);
-    expect(README).toContain(`pays up to ${two(buy.fee(FEE + RAMP))} USDG in fees`);
-    expect(STORIES).toContain(`A ${sum} USDG ticket`);
-    expect(STORIES).toContain(`A 2-share buy costs ${cost} USDG before fees`);
+    expect(README).toContain(`pays up to ${two(buy.fee(FEE + RAMP))} USDC in fees`);
+    expect(STORIES).toContain(`A ${sum} USDC ticket`);
+    expect(STORIES).toContain(`A 2-share buy costs ${cost} USDC before fees`);
     expect(STORIES).toContain(`not ${two(2 * Number(two(nvda.opening[1] as number)))}`);
-    expect(STORIES).toContain(`fee adds ${fee} USDG`);
-    expect(STORIES).toContain(`the entry cost at ${sum} USDG`);
+    expect(STORIES).toContain(`fee adds ${fee} USDC`);
+    expect(STORIES).toContain(`the entry cost at ${sum} USDC`);
     expect(STORIES).toContain(`the next Yes quote at about ${after}`);
-    expect(STORIES).toContain(`leaves a gain of ${two(2 - total)} USDG`);
-    expect(STORIES).toContain(`loses the ${sum} USDG paid`);
+    expect(STORIES).toContain(`leaves a gain of ${two(2 - total)} USDC`);
+    expect(STORIES).toContain(`loses the ${sum} USDC paid`);
     // A tie pays the opening price, whatever was paid.
     const tie = 2 * (nvda.opening[1] as number);
-    expect(STORIES).toContain(`so the ticket gives back ${two(tie)} USDG and the ${fee} USDG fee`);
-    expect(STORIES).toContain(`That is ${two(buy.cost - tie)} USDG less than the shares cost`);
-    expect(EDITORIAL).toContain(`costs about ${cost} USDG before fees`);
+    expect(STORIES).toContain(`so the ticket gives back ${two(tie)} USDC and the ${fee} USDC fee`);
+    expect(STORIES).toContain(`That is ${two(buy.cost - tie)} USDC less than the shares cost`);
+    expect(EDITORIAL).toContain(`costs about ${cost} USDC before fees`);
     expect(EDITORIAL).toContain(`${Math.round((buy.cost / 2) * 100)}¢ a share on average`);
-    expect(EDITORIAL).toContain(`the total still rounds to ${sum} USDG`);
+    expect(EDITORIAL).toContain(`the total still rounds to ${sum} USDC`);
     expect(EDITORIAL).toContain(`quotes Yes at about ${after}`);
-    expect(EDITORIAL).toContain(`would add up to ${two(buy.fee(RAMP))} USDG`);
+    expect(EDITORIAL).toContain(`would add up to ${two(buy.fee(RAMP))} USDC`);
     expect(FEE).toBe(25);
   });
 
-  test("what 1 USDG does to the price", () => {
+  test("what 1 USDC does to the price", () => {
     const p = nvda.opening[1] as number;
-    // Shares for 1 USDG: b ln(1 + (e^(1/b) - 1) / p).
+    // Shares for 1 USDC: b ln(1 + (e^(1/b) - 1) / p).
     const shares = nvda.b * Math.log(1 + Math.expm1(1 / nvda.b) / p);
     const after = nvda.buy(1, shares);
     expect(after.cost).toBeCloseTo(1, 4);
     expect([Math.round(p * 100), Math.round(after.after * 100)]).toEqual([51, 61]);
-    expect(README).toContain("A buy of 1 USDG moves it from 0.51 to about 0.61.");
-    expect(STORIES).toContain("1 USDG of Yes moves the price from 51¢ to about 61¢");
+    expect(README).toContain("A buy of 1 USDC moves it from 0.51 to about 0.61.");
+    expect(STORIES).toContain("1 USDC of Yes moves the price from 51¢ to about 61¢");
   });
 
   test("the depth: b from the budget and the lowest opening price", () => {
@@ -132,31 +132,31 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect(README).toContain(
       `opens at about ${two(yes)} and ${two(no)}, so it has b ≈ ${nvda.b.toFixed(1)} shares`,
     );
-    expect(README).toContain("can lose at most 3 USDG");
+    expect(README).toContain("can lose at most 3 USDC");
     expect(README).toContain(
-      "A pool of 100 USDG from the team, open to others up to a cap, and 3 USDG for each market.",
+      "A pool of 100 USDC from the team, open to others up to a cap, and 3 USDC for each market.",
     );
     expect(EDITORIAL).toContain(`at about ${Math.round(yes * 100)}¢ and ${Math.round(no * 100)}¢`);
     expect(EDITORIAL).toContain(`liquidity parameter of about ${nvda.b.toFixed(1)} shares`);
     expect(LAUNCH.b).toBeCloseTo(nvda.b, 4);
     expect(quote(LAUNCH, [], 0, 2, "Buy")?.total).toBeCloseTo(buy.cost + buy.fee(FEE), 5);
     for (const text of [README, EDITORIAL, STORIES])
-      expect(text).not.toMatch(/2,000 USDG|2,885|71\.13|71\.31|100 YES|118 shares|ln\(n\)/);
+      expect(text).not.toMatch(/2,000 USDC|2,885|71\.13|71\.31|100 YES|118 shares|ln\(n\)/);
   });
 
   test("the range note is the paper desk's", () => {
     const tsla = market(usd8(400), [usd8(394), usd8(406)], VOLS.TSLA as number, PAPER, null);
     const [low, mid, high] = tsla.opening.map((p) => `${Math.round(p * 100)}¢`);
     expect(EDITORIAL).toContain(
-      "The launch has no range markets; the paper desk shows them with 140 USDG each.",
+      "The launch has no range markets; the paper desk shows them with 140 USDC each.",
     );
     expect(EDITORIAL).toContain(`They start at about ${low}, ${mid} and ${high}.`);
-    expect(EDITORIAL).toContain(`bucket cost about ${two(tsla.buy(1, 50).cost)} USDG before fees`);
+    expect(EDITORIAL).toContain(`bucket cost about ${two(tsla.buy(1, 50).cost)} USDC before fees`);
   });
 
   test("wherever the paper desk shows a size it says that it is another template", () => {
-    expect(paperTemplate).toContain(`seven markets a stock with ${marketBudget} USDG each`);
-    expect(paperTemplate).toContain(`one market a stock with ${launch.budget} USDG`);
+    expect(paperTemplate).toContain(`seven markets a stock with ${marketBudget} USDC each`);
+    expect(paperTemplate).toContain(`one market a stock with ${launch.budget} USDC`);
     expect(strikeLevels.length + 1).toBe(7);
     expect(STORIES).toContain(paperTemplate);
     for (const f of ["Terminal.jsx", "MarketInstruments.jsx"])

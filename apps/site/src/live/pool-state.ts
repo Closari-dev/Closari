@@ -10,7 +10,7 @@ import type { Dated } from "./settled.ts";
 export type PoolState = {
   block: bigint;
   blockTs: number;
-  /** USDG base units; 0n is closed. Null: not read. That stops deposits only, never an exit. */
+  /** USDC base units; 0n is closed. Null: not read. That stops deposits only, never an exit. */
   cap: bigint | null;
   /** The team's own address: the cap does not hold for it. */
   depositor: Address;
@@ -25,7 +25,7 @@ export type PoolState = {
   /** What a change can raise the exit fee and that part to; null: not read. */
   exitFeeCapBps: number | null;
   reservedCapBps: number | null;
-  /** The least a queued request must be worth, in USDG base units; null: not read, and the contract decides alone. */
+  /** The least a queued request must be worth, in USDC base units; null: not read, and the contract decides alone. */
   minRequest: bigint | null;
   /** From this block time deposits are refused while a traded market is open; null when no freeze is set. */
   freezeFrom: number | null;

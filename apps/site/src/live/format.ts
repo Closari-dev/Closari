@@ -1,5 +1,5 @@
 export const WAD = 10n ** 18n;
-export const UNIT = 10n ** 6n; // USDG and shares, 6 decimals
+export const UNIT = 10n ** 6n; // USDC and shares, 6 decimals
 export const MINUS = "−";
 
 function group(digits: string): string {
@@ -37,10 +37,10 @@ export function formatUnits6(base: bigint, dp = 2): string {
 export function formatUsdg(base: bigint, places?: number): string {
   const abs = base < 0n ? -base : base;
   const dp = places ?? (abs === 0n || abs >= 10_000n ? 2 : abs >= 100n ? 4 : 6);
-  return `${formatUnits6(base, dp)} USDG`;
+  return `${formatUnits6(base, dp)} USDC`;
 }
 
-/** A result in USDG with its sign, a loss as well as a gain; to the last unit when it would read as zero. */
+/** A result in USDC with its sign, a loss as well as a gain; to the last unit when it would read as zero. */
 export function signedUsdg(base: bigint): string {
   const size = base < 0n ? -base : base;
   const text = formatUsdg(size, size > 0n && size < 10_000n ? 6 : 2);
@@ -173,7 +173,7 @@ export function parseAmount(input: string, decimals: number): bigint | null {
 }
 
 /** The amount to its last digit: what a claim pays. */
-export const exactUsdg = (base: bigint): string => `${formatShares(base)} USDG`;
+export const exactUsdg = (base: bigint): string => `${formatShares(base)} USDC`;
 
 /** A size in shares, parts of a share included: a small market trades in tenths. */
 export function parseShares(input: string): bigint | null {

@@ -333,7 +333,7 @@ const poolValue = async () =>
 /** Types the amount, ticks the box and deposits. */
 async function depositFromPage(page: Page, amount: string): Promise<void> {
   const form = panel(page, "Deposit");
-  await form.getByLabel("USDG to deposit").fill(amount, { timeout: 30_000 });
+  await form.getByLabel("USDC to deposit").fill(amount, { timeout: 30_000 });
   const tick = form.getByRole("button", { name: "Tick the box to deposit" });
   await expect(tick).toBeDisabled({ timeout: 30_000 });
   await form.getByRole("checkbox").check();
@@ -341,7 +341,7 @@ async function depositFromPage(page: Page, amount: string): Promise<void> {
   await expect(send).toBeEnabled();
   await send.click();
   await expectConfirmed(page, "Deposit");
-  await expect(form).toContainText(`Deposited ${amount}.00 USDG.`);
+  await expect(form).toContainText(`Deposited ${amount}.00 USDC.`);
 }
 
 // Before the file's trades: later on they pull the pool's two values apart, and a deposit is refused (7a).
@@ -353,32 +353,32 @@ test("7. pool: a stranger reads the disclosure, ticks it and deposits, within th
   await openTerminal(page);
   await page.goto("/pool");
   const form = panel(page, "Deposit");
-  await expect(form).toContainText("Room for deposits now: 60.00 USDG.", { timeout: 30_000 });
+  await expect(form).toContainText("Room for deposits now: 60.00 USDC.", { timeout: 30_000 });
   await expect(form).toContainText(poolCopy.LOSE_ALL);
   await expect(form).toContainText(poolCopy.SIMULATION);
-  await form.getByLabel("USDG to deposit").fill("60.000001");
-  await expect(form.getByRole("status")).toContainText("There is room for 60.00 USDG.");
-  await form.getByLabel("USDG to deposit").fill("11.999999");
-  await expect(form.getByRole("status")).toContainText("A deposit is at least 12.00 USDG.");
-  await form.getByLabel("USDG to deposit").fill("50");
+  await form.getByLabel("USDC to deposit").fill("60.000001");
+  await expect(form.getByRole("status")).toContainText("There is room for 60.00 USDC.");
+  await form.getByLabel("USDC to deposit").fill("11.999999");
+  await expect(form.getByRole("status")).toContainText("A deposit is at least 12.00 USDC.");
+  await form.getByLabel("USDC to deposit").fill("50");
   await expect(form).toContainText(
-    /Right after the deposit your shares would be worth\s*(50\.00|49\.99) USDG/,
+    /Right after the deposit your shares would be worth\s*(50\.00|49\.99) USDC/,
   );
   if (SHOTS) await form.screenshot({ path: `${SHOTS}/pool-open.png` });
   await depositFromPage(page, "50");
-  await expectConfirmed(page, "Approve USDG");
+  await expectConfirmed(page, "Approve USDC");
   const got = (await poolShares()) - before;
   expect(got).toBeGreaterThan(0n);
   const mine = panel(page, "Your pool shares");
   await expect(mine).toContainText(formatShares(before + got), { timeout: 30_000 });
-  await expect(mine).toContainText(/Deposited\s*50\.00 USDG/, { timeout: 30_000 });
+  await expect(mine).toContainText(/Deposited\s*50\.00 USDC/, { timeout: 30_000 });
   await expect(mine).toContainText("Your result so far:");
-  await expect(form).toContainText("Room for deposits now: 10.00 USDG.", { timeout: 30_000 });
+  await expect(form).toContainText("Room for deposits now: 10.00 USDC.", { timeout: 30_000 });
 
   // Worth less than the contract's minimum: sent to the other exit before the wallet is asked.
   const queued = panel(page, "Queued withdrawal");
   await queued.getByLabel("Pool shares to queue").fill("1");
-  await expect(queued.getByRole("status")).toContainText("must be worth at least 10.00 USDG");
+  await expect(queued.getByRole("status")).toContainText("must be worth at least 10.00 USDC");
 });
 
 test("2c. an API that shows one market under another one's address: neither side can be traded", async ({
@@ -746,7 +746,7 @@ test("3b. an order too small for the relayer: the review says so, and it goes fr
     data: { relay: { minGross: string } };
   };
   const least = formatUsdg(BigInt(status.data.relay.minGross));
-  expect(least).toBe(SMALL ? "0.25 USDG" : "1.00 USDG");
+  expect(least).toBe(SMALL ? "0.25 USDC" : "1.00 USDC");
   await reviewBuy(page, SIZE.tiny);
   await expect(review(page)).toContainText(`Orders under ${least} are too small to be gas-free.`);
   await expect(review(page)).not.toContainText("Signed order");
@@ -767,7 +767,7 @@ test("4. with the relay off, buy Yes directly: approval, then buy", async ({ pag
   await expect(review(page)).toContainText("Sent from your wallet");
   await expect(review(page)).not.toContainText("Signed order");
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
-  await expectConfirmed(page, "Approve USDG");
+  await expectConfirmed(page, "Approve USDC");
   await expectConfirmed(page, "Buy shares");
   await expect(ticket(page)).toContainText(`Bought ${SIZE.buy} Yes shares. Sent from your wallet.`);
   expect(await yesShares(m.address)).toBe(before + base(SIZE.buy));
@@ -855,7 +855,7 @@ async function stretch(
     reader.readContract({ ...at, functionName: "totalSupply" }),
   ]);
   const { step } = entryOf(12n * SHARE, { navDeposit, navInstant, supply });
-  await form.getByLabel("USDG to deposit").fill("12");
+  await form.getByLabel("USDC to deposit").fill("12");
   await expect(form).toContainText("Right after the deposit your shares would be worth");
   await form.getByRole("checkbox").first().check();
   const send = form.getByRole("button", { name: "Deposit", exact: true });
@@ -869,7 +869,7 @@ async function stretch(
     await expect(form.getByRole("status")).toContainText("would cost more than 3% at once");
   await shot(step);
   if (step === "refused") return;
-  await form.getByLabel("USDG to deposit").fill("");
+  await form.getByLabel("USDC to deposit").fill("");
   await expect(page.getByText("Deposit all the same.")).toHaveCount(0);
 }
 
@@ -886,7 +886,7 @@ test("7a. pool: closed, full and blocked by region; the exits stay open", async 
   };
   const shot = (name: string) =>
     SHOTS ? form.screenshot({ path: `${SHOTS}/pool-${name}.png` }) : undefined;
-  // Above what the pool holds: the large day starts with 300,000 USDG, the launch with 100.
+  // Above what the pool holds: the large day starts with 300,000 USDC, the launch with 100.
   const roomy = (await poolValue()) + 10_000n * SHARE;
   await setCap(roomy);
   await page.goto("/pool");
@@ -953,7 +953,7 @@ for (const [name, width, height] of [
     });
     await page.reload();
     await expect(panel(page, "Pool return")).toContainText("Last 7 days: −2.10%");
-    await expect(panel(page, "Size")).toContainText("9.00 USDG");
+    await expect(panel(page, "Size")).toContainText("9.00 USDC");
     await expect(settings).toContainText("could not be read from the chain");
     expect(await overflow(page)).toBe(0);
   });
@@ -1097,7 +1097,7 @@ test("9a. a tie: the portfolio shows what it pays, and the claim pays exactly th
   await expect(row).toHaveCount(0, { timeout: 30_000 });
 });
 
-test("9. guardian void: claim from the portfolio; the claimable row goes and USDG goes up", async ({
+test("9. guardian void: claim from the portfolio; the claimable row goes and USDC goes up", async ({
   page,
 }) => {
   const m = await nvdaStrike();
@@ -1275,7 +1275,6 @@ test("13. without a wallet, the connect dialog lists the catalog in B40 order, e
     const dialog = bare.getByRole("dialog", { name: "Connect wallet" });
     const rows = dialog.getByRole("list").first().getByRole("listitem");
     const names = [
-      "Robinhood Wallet",
       "MetaMask",
       "Coinbase Wallet",
       "Rabby",

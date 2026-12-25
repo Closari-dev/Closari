@@ -1,3 +1,4 @@
+import { BASE, stockOf } from "@closari/core/chain";
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
 import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
@@ -63,6 +64,32 @@ export function ShortAddress({ address }: { address: string }) {
     >
       {shortAddress(full)}
     </a>
+  );
+}
+
+/** The stock's token and, on Base, Closari's reader contract for it. The API and the contracts give the reader's address
+ *  where they speak of the token; a visitor sees Coinbase's token as the token and the reader as what it is. */
+export function StockToken({ address }: { address: string }) {
+  const { cfg } = useLive();
+  const onBase = cfg.chainId === BASE.id;
+  const stock = onBase ? stockOf(address) : undefined;
+  // On Base the record's address is a reader contract, so one that this build does not know is not called a token.
+  if (!stock)
+    return (
+      <>
+        {onBase ? "Stock read through the contract" : "Token"} <AddressText address={address} />
+      </>
+    );
+  return (
+    <>
+      Token {stock.symbol}, issued by Coinbase: <ShortAddress address={stock.token} />
+      {stock.view && (
+        <>
+          . Read through Closari’s own reader contract, which is not a token and not for sale:{" "}
+          <ShortAddress address={stock.view} />
+        </>
+      )}
+    </>
   );
 }
 

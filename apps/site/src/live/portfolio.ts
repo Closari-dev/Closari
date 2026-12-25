@@ -4,7 +4,7 @@ import { shortAddress } from "./format.ts";
 import { outcomeName } from "./markets.ts";
 
 export const DEFERRED_TEXT =
-  "The USDG transfer was refused (for example, a frozen wallet). It stays claimable; try again later.";
+  "The USDC transfer was refused (for example, a frozen wallet). It stays claimable; try again later.";
 
 /** Markets with something to claim, in API order, each once. Deferred entries can be retried. */
 export function claimMarkets(entries: readonly ClaimableEntry[]): Address[] {

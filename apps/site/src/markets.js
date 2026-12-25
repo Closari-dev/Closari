@@ -1,3 +1,5 @@
+import { LAUNCH_STOCKS } from "@closari/core/chain";
+
 export const universe = [
   ["NVDA", "NVIDIA", "Semiconductors", 190, 0.62, 1.000775, "#fa5636", 300],
   ["TSLA", "Tesla", "Automotive", 400, 0.46, 1, "#e8ab43", 380],
@@ -67,7 +69,8 @@ export const launch = {
   budget: 3,
   pool: 100,
   tick: 0.5,
-  tickers: ["NVDA", "TSLA", "PLTR"],
+  tickers: LAUNCH_STOCKS.map((s) => s.ticker),
+  symbols: LAUNCH_STOCKS.map((s) => s.symbol),
   // Of the pool: what all open markets together, and one of them, can hold (HousePool.limits).
   allPct: 20,
   onePct: 5,
@@ -82,7 +85,7 @@ export const baseFeeBps = 25;
 // The paper desk is another, larger template, and says so wherever it shows a size.
 export const marketBudget = 140;
 export const paperTemplate =
-  "The paper desk uses another template: seven markets a stock with 140 USDG each. The launch has one market a stock with 3 USDG.";
+  "The paper desk uses another template: seven markets a stock with 140 USDC each. The launch has one market a stock with 3 USDC.";
 export const percent = (bps) => (bps / 100).toFixed(2) + "%";
 
 // The contract's opening prices and depth (PriorMath.sol): the chance of each outcome from the price at listing and the

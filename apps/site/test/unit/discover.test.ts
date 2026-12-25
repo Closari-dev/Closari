@@ -52,6 +52,7 @@ const cfg: LiveConfig = {
   apiUrl: "http://127.0.0.1:18702",
   chainId: 31337,
   rpcUrl: "http://127.0.0.1:18701",
+  fallbackRpcUrl: null,
   factory: FACTORY,
   explorerUrl: null,
   faucetUrl: null,

@@ -5,8 +5,8 @@
 <h1 align="center">CLOSARI</h1>
 
 <p align="center">
-  <b>Yes/no markets on where tokenized stocks close, on Robinhood Chain.<br>
-  Settled automatically after the bell, in USDG.</b>
+  <b>Yes/no markets on where tokenized stocks close, made for Base.<br>
+  Settled automatically after the bell, in USDC.</b>
 </p>
 
 <p align="center">
@@ -26,36 +26,36 @@
 
 ## What it is
 
-Every trading day Closari lists a fresh set of markets on where the most liquid Robinhood Chain stock tokens will
+Every trading day Closari lists a fresh set of markets on where tokenized stocks on Base will
 close. Each market asks whether the token will close above its price at listing, or not. An
 always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
 published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
-to ±0.5%. Each winning share pays **1 USDG**.
+to ±0.5%. Each winning share pays **1 USDC**.
 
 | | |
 |---|---|
-| **Underlying** | Robinhood Chain stock tokens. At launch: NVDA, TSLA and PLTR. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
+| **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA and PLTR (NVDAc, TSLAc and PLTRc). Closari reads their price and multiplier only. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
 | **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
-| **Size at launch** | A pool of 100 USDG from the team, open to others up to a cap, and 3 USDG for each market. That is a small first launch: small trades only |
+| **Size at launch** | A pool of 100 USDC from the team, open to others up to a cap, and 3 USDC for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
-| **Price** | Each outcome trades from 0.001 to 0.999 USDG. The price is the market's **implied chance** |
+| **Price** | Each outcome trades from 0.001 to 0.999 USDC. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
-| **Collateral** | USDG in, USDG out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
+| **Collateral** | USDC in, USDC out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
 
 ## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
 **Close above a strike.** _"Will NVDA close above $187.00 today?"_ The token stood at $187.19 when the day was listed. YES opens at
-about 0.51, so the market puts about a 51% chance on YES. At launch size (3 USDG for a market), buying 2 YES costs 1.13
-USDG plus the 0.25% launch fee of 0.0028 USDG, and moves YES to about 0.62: a small market moves with every trade, and
-smaller orders pay closer to the price shown. A buy of 1 USDG moves it from 0.51 to about 0.61. In the last minute of
-trading the 2-share buy pays up to 0.03 USDG in fees. If NVDA settles more than 0.5% above $187.00, the shares pay 2.00
-USDG.
+about 0.51, so the market puts about a 51% chance on YES. At launch size (3 USDC for a market), buying 2 YES costs 1.13
+USDC plus the 0.25% launch fee of 0.0028 USDC, and moves YES to about 0.62: a small market moves with every trade, and
+smaller orders pay closer to the price shown. A buy of 1 USDC moves it from 0.51 to about 0.61. In the last minute of
+trading the 2-share buy pays up to 0.03 USDC in fees. If NVDA settles more than 0.5% above $187.00, the shares pay 2.00
+USDC.
 
 **A range ladder** (not in the launch). _"Where will TSLA close today?"_ Three buckets around the token's price when the day was listed,
-**under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
+**under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDC per share.
 
 Strikes are quoted per **token**, which is what the chain's price feeds track. One token tracks one share plus
-reinvested dividends, so today the two prices are close (0.4% apart at most on the paper terminal's list). The token price does
+reinvested dividends, so the two prices are close but not the same: in December 2026 one NVDAc stood for 1.00125 shares. The token price does
 not move in a share split: after one, a token stands for several shares. The app shows the share-price equivalent next
 to every strike.
 
@@ -70,7 +70,7 @@ to every strike.
 | 9:30 – 16:00 | The US session. Nobody can buy or sell; every position waits for the result |
 | **16:00** | The bell. The last Chainlink round written at or before it sets the price |
 | **After 16:05:00** | Settlement opens. The five-minute wait gives every round written by the bell time to show on the feed. Anyone settles the day (the keeper, or anyone for a bounty) by naming the last Chainlink round written at or before the bell; the contract checks the round and runs the corporate-action, pause, stale-feed and jump checks in the same call |
-| Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDG each. The keeper pays claims of 0.10 USDG or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
+| Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDC each. The keeper pays claims of 0.10 USDC or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
 accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
@@ -79,8 +79,8 @@ the news, usually by less than 0.5%, because the feed writes a new round only wh
 day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
-wins: the market is void. Every share is paid at its opening price, about 0.50 USDG at launch, and the fees come back.
-In a test on 30 past days this happened to about one market in eight. Who paid more than the opening price for a share
+wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.
+By the prices that Chainlink wrote on Base on past trading days, this would have happened to about one market in six. Who paid more than the opening price for a share
 loses the difference.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
@@ -95,11 +95,11 @@ the average over the market's whole trading life. Every such void is published w
 
 ## <img src="apps/site/public/chapter-icons/liquidity.webp" width="36" align="center"> The house pool and fees
 
-Every market is funded by one **house pool** of USDG. When a market opens, the pool sets aside a **budget**, which
+Every market is funded by one **house pool** of USDC. When a market opens, the pool sets aside a **budget**, which
 is the most that market can ever cost the pool. The market maker (a fixed-b logarithmic market scoring rule) caps
 the loss at `b · ln(1 ÷ p)`, where `p` is the lowest opening price of its outcomes, and Closari sets
-`b = budget ÷ ln(1 ÷ p)`. At launch a market has 3 USDG. The NVDA market above opens at about 0.51 and 0.49, so it has
-b ≈ 4.2 shares and can lose at most 3 USDG, whatever traders do. The three markets of a day can cost the pool 9 USDG at
+`b = budget ÷ ln(1 ÷ p)`. At launch a market has 3 USDC. The NVDA market above opens at about 0.51 and 0.49, so it has
+b ≈ 4.2 shares and can lose at most 3 USDC, whatever traders do. The three markets of a day can cost the pool 9 USDC at
 most.
 
 The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to
@@ -107,8 +107,8 @@ the cap. **Read this before you do:**
 
 - You can lose money, up to all of it. The pool takes the other side of every trade.
 - In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
-  average 1.37 USDG a day.
-- The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings
+  average 1.37 USDC a day. It used prices from another chain, not from Base.
+- The markets use up to 9 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings
   in nothing.
 - The open markets together can use at most 20% of the pool.
 - With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If
@@ -119,20 +119,20 @@ the cap. **Read this before you do:**
   pool.
 - The contracts have not had an external review yet.
 - The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free
-  cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze
-  the pool's address.
+  cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of
+  USDC, can freeze the pool's address, pause USDC for everybody and replace USDC's contract code.
 - Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.
 - You can withdraw at once for a fee of 0.25%, as far as the pool's free cash covers it, or through the queue. A queued
   withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or
   once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.
-- A deposit is at least 12 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever
+- A deposit is at least 12 USDC. A queued withdrawal must be worth at least 10 USDC at the current value; whoever
   holds less leaves by the instant withdrawal, with its 0.25% fee.
-- Shares worth less than 10 USDG cannot be queued. When others have queued so much that the queue takes all of the
+- Shares worth less than 10 USDC cannot be queued. When others have queued so much that the queue takes all of the
   free cash, whoever holds less has to wait until the evening's last settlement.
 
-At launch the cap is 10,000 USDG for the whole pool, the team's 100 USDG included. The contract refuses a deposit
+At launch the cap is 10,000 USDC for the whole pool, the team's 100 USDC included. The contract refuses a deposit
 above it. The pool receives 80% of the trading fees and carries what traders win. It can lose on a day; a winning
-share is paid all the same, from the USDG its own market holds. The pool page shows the size of the pool, its cap and
+share is paid all the same, from the USDC its own market holds. The pool page shows the size of the pool, its cap and
 the room left, what is reserved, the most a day can cost it and the measured result since the launch, losses included,
 never a rate or a forecast.
 
@@ -197,10 +197,11 @@ both. The config is read at build time:
 | Variable | Meaning |
 |---|---|
 | `VITE_CLOSARI_API_URL` | Base URL of the public API (M5a) |
-| `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `4663` for Robinhood Chain |
-| `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads |
+| `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `8453` for Base |
+| `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads. For Base: `https://base-rpc.publicnode.com` |
+| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional. A second one, asked when the first gives no answer. For Base: `https://mainnet.base.org`, which allows 25 calls a second and serves no logs; the site reads no logs in the browser |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
-| `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL; without it a transaction hash is shown as text |
+| `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL. For Base it is `https://basescan.org` when nothing is set; on a devnet a transaction hash is then shown as text |
 | `VITE_CLOSARI_BUILDER` | Optional. Builder address recorded on trades |
 | `VITE_WALLETCONNECT_PROJECT_ID` | Reserved. WalletConnect is not wired in this milestone |
 
@@ -212,7 +213,7 @@ and withdrawals, its size and cap, what a day can cost it and its result), **sta
 (service state, halts and relay), and **stats**. Two pages are in every build, paper or live: **recovery** (keep
 access to your funds: Closari never holds keys and cannot restore a lost one) and **if Closari stops** (each exit
 that lives in the contracts, with the contract, function and who may call it). The network is shown in the header
-("Local devnet · test tokens" or "Robinhood Chain"). The site sends a Content-Security-Policy built from the same
+("Local devnet · test tokens" or "Base"). The site sends a Content-Security-Policy built from the same
 config; see `infra/README.md`.
 
     bun run site:build:live      # live build against the devnet config
@@ -233,7 +234,7 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | **M8s** | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | ✅ built and merged |
-| **M8** | Launch on Robinhood Chain: a small pool started by the team and open to others up to a cap, three stocks, small budgets. The contracts have not had an external review yet | in work |
+| **M8** | Launch on Base: a small pool started by the team and open to others up to a cap, three stocks, small budgets. The contracts have not had an external review yet | in work |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
@@ -241,7 +242,7 @@ Open design decisions are tracked in the
 ## Honest boundaries
 
 - **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, accurate to ±0.5%, in
-  token terms. Measured over eleven stock tokens (the paper terminal's list without SPY), it differed from the
+  token terms. Measured over eleven stock tokens of another chain (the paper terminal's list without SPY), not yet on Base, it differed from the
   exchange's print by more than 0.5% on about 2.5% of token-days, by 0.74% at most
   ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such
   a day a market can resolve on the other side of a strike from the print.
@@ -254,15 +255,15 @@ Open design decisions are tracked in the
   none. That proposal waits for the delay in force, and anybody can see it on the chain.
 - **The house pool can lose**, up to the full budget of every market on a given day. Whoever holds pool
   shares carries that loss: the team, and everybody who deposited.
-- **USDG's issuer can freeze wallets and pause the token.** A frozen wallet waits; nobody else is affected.
+- **Circle, the issuer of USDC, can freeze wallets, pause the token and replace its contract code.** A frozen wallet waits; nobody else is affected.
   If it froze a Closari market, no new day could be listed until it ends the freeze.
 - **Closari's services are conveniences, not gatekeepers.** If they stop, the exits are still open on the contracts: see [Keep access to your funds](docs/keep-access-to-your-funds.md).
 - **Access is restricted.** The front end, API, MCP server and relayer block the United States, Canada, the United
   Kingdom, the EU/EEA and other restricted or sanctioned jurisdictions from opening positions. They go by the country
   of the IP address ([IP Geolocation by DB-IP](https://db-ip.com)), and refuse an address whose country is unknown. A VPN
   or a wrong entry in that data gets around it. Contracts cannot be geofenced, and legal risk is real.
-- Closari is built on Chainlink's public price feeds. It is not affiliated with Robinhood, Chainlink or the USDG
-  issuer.
+- Closari is built on Chainlink's public price feeds. It is not affiliated with Base, Coinbase, Chainlink or Circle,
+  and none of them has reviewed or approved it.
 
 ---
 

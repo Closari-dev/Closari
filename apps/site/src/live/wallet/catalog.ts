@@ -27,13 +27,6 @@ const originOf = (pageUrl: string) => {
 
 export const WALLET_CATALOG: readonly CatalogEntry[] = [
   {
-    id: "robinhood",
-    name: "Robinhood Wallet",
-    rdnsNamespaces: ["com.robinhood"],
-    installUrl: "https://robinhood.com/us/en/support/articles/robinhood-wallet",
-    mobileDeepLink: null,
-  },
-  {
     id: "metamask",
     name: "MetaMask",
     rdnsNamespaces: ["io.metamask", "com.metamask"],

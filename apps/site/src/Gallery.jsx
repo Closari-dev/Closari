@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { chapters as featured } from "./stories";
+import { BASE } from "@closari/core/chain";
+import { SITE } from "./live/env.ts";
 import { Cube, go } from "./shared";
+import { chainSign } from "./site-words.js";
 
 const wrap = (n, count = featured.length) => ((n % count) + count) % count;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -386,26 +389,17 @@ export default function Gallery() {
         </h1>
         <p className="hero-definition">
           An automated market maker prices each stock-token outcome. Oracle
-          prices settle the close in USDG.
+          prices settle the close in USDC.
         </p>
       </div>
       <a
         className="network-sign"
-        href="https://docs.robinhood.com/chain/"
+        href={BASE.docsUrl}
         target="_blank"
         rel="noreferrer"
-        aria-label="Robinhood Chain documentation"
+        aria-label={`${chainSign(SITE)}: the documentation of the chain`}
       >
-        <img
-          className="network-day"
-          src="/network/robinhood-chain-black.svg"
-          alt="Robinhood Chain"
-        />
-        <img
-          className="network-night"
-          src="/network/robinhood-chain-white.svg"
-          alt="Robinhood Chain"
-        />
+        {chainSign(SITE)}
       </a>
       <div
         className="gallery-track"

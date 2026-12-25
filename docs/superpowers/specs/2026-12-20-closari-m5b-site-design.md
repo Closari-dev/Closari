@@ -580,3 +580,23 @@ path.
   backup scripts, the storage keys and the block list. When it fails, the page is written again, not the test.
 - **Not known from the code.** Whether the web server logs requests, and for how long: that is set on the host. The page says
   that it can.
+
+### 2026-12-25: the mainnet is Base, the coin is USDC
+
+- **What.** The mainnet's build is for chain 8453 and pays in USDC. `packages/core/src/chain.ts` (`@closari/core/chain`) holds
+  the chain, the coin and the launch's stocks with their tokens and feeds; the site has no other list of them. The explorer is
+  basescan.org unless the build names another one. A build for 4663 becomes a paper build. The front page names the chain in
+  words, as a plan in every build but the mainnet's; the kiosk in `edition/settlement-hall.webp` reads USDC.
+- **Why.** The mainnet changed before anything was deployed on the old one.
+- **Texts.** A price is the token's, not the share's (`settlement.TOKEN_PRICE`). Who issues the stock tokens, and that Closari only
+  reads their price and multiplier. USDC can be paused as well as frozen. Figures from the old chain's prices say "another chain".
+  The wallet shows an estimate of the network fee: Base adds a fee for Ethereum's data that a gas limit does not cover.
+- **Rule.** `test/unit/base.test.tsx` and `verification/bundle-check.mjs --mainnet` find the old names on a page, in a string or in a
+  file of the build. Two identifiers are let through, because the contracts and the API still use them: the getter `USDG()` and the
+  code `USDG_MODE_CHANGED`.
+- **The reader contract.** The contracts call Closari's own view contract of a stock "the token". Pages show Coinbase's token as the
+  token and name the view as Closari's reader, with both addresses (`LAUNCH_STOCKS[].view`, empty until it is on the chain).
+- **Two nodes.** `VITE_CLOSARI_RPC_FALLBACK_URL` is asked when the first node gives no answer; both are in the policy and named on the
+  privacy page. The browser asks for no logs.
+- **Smart wallets.** USDC asks an account with code for its signature by ERC-1271, so such an account buys with a normal
+  transaction, and the review says why.

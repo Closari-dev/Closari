@@ -254,7 +254,7 @@ export function errorText(e: unknown): string {
     case "BODY_TOO_LARGE":
       return "The request is too large.";
     case "RELAY_OWNER_CONTRACT":
-      return "This wallet is a contract account, so the relay cannot send for it. Send from your wallet instead.";
+      return "This account has code of its own (a smart wallet), and USDC may refuse its signature. Review a new quote: the order then goes from your wallet as a normal transaction.";
     case "RELAY_GAS_LIMIT":
       return "This order needs more gas than the relay allows. Send from your wallet instead.";
     case "RELAY_FEE_CAP":

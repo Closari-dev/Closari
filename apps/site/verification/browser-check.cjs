@@ -106,7 +106,7 @@ const error = [],
     check(
       "NVDA 100-share quote matches source example",
       (await page.locator(".quote-lines").first().innerText()).includes(
-        "71.31 USDG",
+        "71.31 USDC",
       ),
     );
     await page.getByRole("button", { name: "Add to watchlist" }).click();
