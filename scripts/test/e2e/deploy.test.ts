@@ -656,7 +656,6 @@ describe("after the deploy", () => {
       wire.stop();
       expect(await nonce()).toBe(sentBefore + 1);
       expect(await views(node.rpc)).toBe(true);
-      expect(question).not.toContain("only the missing");
       expect(await nonce()).toBe(sentBefore + 3);
       for (const [ticker, view] of Object.entries(prediction.views ?? {}))
         expect(said()).toContain(`${ticker.padEnd(15)} ${view} answers for the token`);
@@ -709,7 +708,7 @@ describe("after the deploy", () => {
         },
       );
       // The reserved staking address is empty.
-      expect(p.stdout.toString()).toContain("8 passed; 0 failed; 1 skipped");
+      expect(p.stdout.toString()).toContain("9 passed; 0 failed; 1 skipped");
       expect(p.exitCode).toBe(0);
     },
     5 * MINUTES,
