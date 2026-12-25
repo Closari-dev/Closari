@@ -245,7 +245,7 @@ On the computer that deployed, in a checkout of the same commit, after `launch:p
 
 *Good:* `0`. Then each service's own check, with its unit's user and limits, from this host and through its real nodes. The answer `no` ends it before anything changes:
 
-    echo no | sudo $H/switch-to-mainnet.sh | grep -E 'ok .*--check|MISSING'; sudo $H/switch-to-mainnet.sh --dry-run | grep -c MISSING
+    echo no | sudo $H/switch-to-mainnet.sh | grep -E '^  ok +[a-z]+ --check|MISSING'; sudo $H/switch-to-mainnet.sh --dry-run | grep -c MISSING
 
 *Good:* "ok" for the checks of indexer, api, mcp and keeper, and `0` again. The line "STOP: not confirmed; nothing was changed" is the answer to the `no`. Only go on when the launch says that the pool has its money and listing is paused.
 
