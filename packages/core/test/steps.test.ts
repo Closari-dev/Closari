@@ -76,8 +76,8 @@ describe("how far the list was checked", () => {
     expect(base.map((c) => [c.ticker, c.token])).toEqual(
       chain.LAUNCH_STOCKS.map((s) => [s.ticker, s.token]),
     );
-    // The company's dates hold for any token; the token's own day for a dividend is not known, and each entry says so.
-    for (const c of base) expect(c.open).toContain("is not known");
+    // The company's dates hold for any token; they do not cover payment days, and each entry says so.
+    for (const c of base) expect(c.open).toContain("on its payment day, not on the ex-day");
     expect(steps.exDaysOf(chain.BASE.id)).toEqual([]);
     expect(steps.exDaysOf(4663)).toEqual([ex]);
     for (const c of steps.stepChecksOf(4663))
