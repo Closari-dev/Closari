@@ -52,5 +52,10 @@ export const faqIntro = (site) =>
 export const browse = (site) =>
   site === "paper" ? `Browse the ${universe.length} instruments` : "Browse the launch markets";
 
+/** In the footer of every public page, and above the documentation. */
+export const stage = (site) => (site === "paper" ? "Design preview" : "Stock-close markets");
+export const network = (site) =>
+  ({ paper: "Sample session", testnet: "Test network", mainnet: "Robinhood Chain" })[site];
+
 /** At the foot of the phone's menu. */
 export const session = (site) => (site === "paper" ? "Paper session" : "Trading in USDG");

@@ -3,7 +3,7 @@ import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
 import { OFFICIAL_X } from "./links";
 import { PAPER_DESK, SITE } from "./live/env.ts";
-import { marketIndex, session } from "./site-words";
+import { marketIndex, network, session, stage } from "./site-words";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -277,8 +277,8 @@ export function Footer() {
         </div>
       </div>
       <div className="footer-floor">
-        <span>Closari · Design preview</span>
-        <span>Sample session / USDG</span>
+        <span>Closari · {stage(SITE)}</span>
+        <span>{network(SITE)} / USDG</span>
       </div>
     </footer>
   );

@@ -14,7 +14,7 @@ import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
 import { SITE } from "./live/env.ts";
-import { marketIndex } from "./site-words";
+import { marketIndex, stage } from "./site-words";
 import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
@@ -466,7 +466,7 @@ function Docs({ slug }) {
     );
   return (
     <main className="inner docs-index">
-      <p className="eyebrow">Documentation / Design preview</p>
+      <p className="eyebrow">Documentation / {stage(SITE)}</p>
       <h1>The field guide.</h1>
       <p className="lead">
         Read the rule behind a quote, a fee or a closing price.

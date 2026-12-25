@@ -55,7 +55,7 @@ USDG.
 **under $394 · $394–$406 · $406 and over**. The bucket the settlement price lands in pays 1 USDG per share.
 
 Strikes are quoted per **token**, which is what the chain's price feeds track. One token tracks one share plus
-reinvested dividends, so today the two prices are close (0.4% apart at most on the launch list). The token price does
+reinvested dividends, so today the two prices are close (0.4% apart at most on the paper terminal's list). The token price does
 not move in a share split: after one, a token stands for several shares. The app shows the share-price equivalent next
 to every strike.
 
@@ -241,8 +241,8 @@ Open design decisions are tracked in the
 ## Honest boundaries
 
 - **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, accurate to ±0.5%, in
-  token terms. Measured over the launch list without SPY, it differed from the exchange's print by more than 0.5% on
-  about 2.5% of token-days, by 0.74% at most
+  token terms. Measured over eleven stock tokens (the paper terminal's list without SPY), it differed from the
+  exchange's print by more than 0.5% on about 2.5% of token-days, by 0.74% at most
   ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such
   a day a market can resolve on the other side of a strike from the print.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,

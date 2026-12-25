@@ -134,6 +134,24 @@ describe("the live site", () => {
     expect(found).toEqual([]);
   });
 
+  test("calls itself neither a preview nor a sample session, at the foot of every page and in the menu", () => {
+    for (const [pages, stage, network] of [
+      [paper, "Design preview", "Sample session"],
+      [testnet, "Stock-close markets", "Test network"],
+      [mainnet, "Stock-close markets", "Robinhood Chain"],
+    ] as const) {
+      expect(pages.footer).toContain(`<span>Closari · ${stage}</span>`);
+      expect(pages.footer).toContain(`<span>${network} / USDG</span>`);
+    }
+    // The terms have a section on the paper terminal, with that heading.
+    for (const [, pages] of live())
+      for (const [route, html] of Object.entries(pages))
+        expect([route, text(html).replace("Paper session All balances", "")]).toEqual([
+          route,
+          expect.not.stringMatching(/design preview|paper session|sample session \//i),
+        ]);
+  });
+
   test("says what kind of money it is", () => {
     expect(mainnet.faq).toContain("Yes. The terminal trades real USDG on Robinhood Chain");
     expect(testnet.faq).toContain("No. This is a test network");
