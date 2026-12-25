@@ -27,6 +27,7 @@
     "launch:hashes": "bun run scripts/launch/hashes.ts",
     "launch:code": "bun run scripts/launch/code.ts",
     "launch:dry-run": "bun run scripts/launch/dry-run.ts",
+    "launch:docs": "bun run scripts/launch/deployed-docs.ts",
     "launch:e2e": "bun test scripts/test/e2e --timeout 900000",
     "db:migrate": "bun run --cwd packages/db migrate",
     "testnet": "bun run apps/testnet/src/main.ts",
