@@ -7,7 +7,7 @@ import {
   type steps,
 } from "@closari/core";
 import { toAddress } from "@closari/db";
-import { mapLimit, type ServiceContracts } from "@closari/service";
+import { type BothHeads, headsOf, mapLimit, type ServiceContracts } from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import { type Address, type PublicClient, parseAbi } from "viem";
 import type { IndexerCtx } from "../context.ts";
@@ -27,7 +27,7 @@ export type MonitorChain = {
   pool(block: bigint): Promise<PoolLive>;
   markets(addresses: Address[], block: bigint): Promise<Omit<MarketLive, "returned">[]>;
   /** Both RPC heads; absent in stubs (the indexer's last tick is used). */
-  heads?(): Promise<{ primary: bigint; secondary: bigint | null; secondaryDown: boolean }>;
+  heads?(): Promise<BothHeads>;
   /** The factory's timelock; absent in stubs, which then skip its checks. */
   timelock?: TimelockChain;
   /** The Chainlink proxies, at the head (spec §11.6); absent in stubs, which then skip the feed checks. */
@@ -114,7 +114,7 @@ export function rpcFeedChain(client: PublicClient): FeedChain {
 export function rpcMonitorChain(
   client: PublicClient,
   c: ServiceContracts,
-  client2?: PublicClient,
+  heads: () => Promise<BothHeads> = headsOf({ client }),
 ): MonitorChain {
   const r = <T>(
     blockNumber: bigint,
@@ -137,13 +137,7 @@ export function rpcMonitorChain(
       return { uiMultiplier, newUIMultiplier, effectiveAt };
     },
     oraclePaused: (token, block) => r<boolean>(block, token, iStockTokenAbi, "oraclePaused"),
-    async heads() {
-      const primary = await client.getBlockNumber({ cacheTime: 0 });
-      const secondary = client2
-        ? await client2.getBlockNumber({ cacheTime: 0 }).catch(() => null)
-        : null;
-      return { primary, secondary, secondaryDown: client2 !== undefined && secondary === null };
-    },
+    heads,
     async pool(block) {
       const [usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant] =
         await Promise.all([

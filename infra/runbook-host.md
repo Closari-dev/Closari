@@ -110,9 +110,9 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 
 | File | Key | Value |
 | --- | --- | --- |
-| `indexer`, `keeper` | `RPC_URL` | the archive RPC |
-| `indexer`, `keeper` | `RPC_URL_SECONDARY` | the chain's public RPC: another provider, so that they do not fail together |
-| `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: after ten seconds quotes and trade builds answer `UPSTREAM_RPC` (502), relays too, `/v1/status` says `headOld`, and markets, prices and history go on. Before the switch, `RPC_URL=<public RPC> bun run api:rpc-limit` in the checkout says how many requests a second it takes from this host; the API sends at most `RPC_MAX_PER_SECOND` (20). The indexer and the keeper then lose their second RPC for that time (the alert `secondaryRpcDown`), and go on with the archive RPC |
+| `indexer`, `keeper` | `RPC_URL` | the chain's public RPC: new blocks, event logs and sends. It forgets old state after some minutes. A provider's free plan will not do here: many allow only 10 blocks for one request of event logs |
+| `indexer`, `keeper` | `RPC_URL_SECONDARY` | the archive RPC: another provider, so that they do not fail together. The indexer asks it for state that the public RPC has forgotten (settlement records at level 3), the keeper for what the public RPC does not answer, and both for its newest block once a minute, so a small quota is enough |
+| `api` | `RPC_URL` | the chain's public RPC too, **never the archive RPC**: visitors make the API read, and could use up the quota that settling needs. What a refusal looks like: after ten seconds quotes and trade builds answer `UPSTREAM_RPC` (502), relays too, `/v1/status` says `headOld`, and markets, prices and history go on. Before the switch, `RPC_URL=<public RPC> bun run api:rpc-limit` in the checkout says how many requests a second it takes from this host; the API sends at most `RPC_MAX_PER_SECOND` (20). The indexer and the keeper read through the same RPC. When it refuses this host, the keeper goes on with the archive RPC, and the indexer waits |
 | `indexer` | `CONFIRMATIONS`, `REORG_WINDOW` | `10` and `6000`, as in the example (`docs/measurements/2026-12-23-chain-4663.md`) |
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
@@ -325,7 +325,8 @@ In this order, because the migrations can take rights away that an older API sti
 | 8 | "the checkout has no local changes (...)" | It names the files. Look at `sudo git -C /opt/closari-mainnet/repo diff`, then `sudo git -C /opt/closari-mainnet/repo checkout -- <file>` |
 | 9 | "its newest block is ... s old" | That RPC stands still. Another provider into the settings |
 | 9 | "it holds ... ETH and needs ..." | Point A: the ETH is not there yet |
-| 9 | "RPC_ARCHIVE is true, but the node does not serve old state" | The primary RPC is not an archive node |
+| 9 | "RPC_ARCHIVE is true, but no RPC serves old state" | `RPC_URL_SECONDARY` is not an archive node |
+| 9 | "eth_getLogs over ... blocks is refused" | `RPC_URL` has a plan or a limit that is too small for event logs. The two RPCs may be the wrong way round: the public one belongs there |
 | 9 | "it is of chain 31337" or "of factory 0x..." | The database was filled from another deployment: `sudo $PWD/infra/shared-host/with-env.sh /etc/closari/indexer.env /opt/closari-mainnet/bin/bun run apps/indexer/src/main.ts --reset`, in the checkout |
 | 9 | "somebody still listens on port 18620" | A service that was started by hand: `sudo ss -ltnp 'sport = :18620'` names it |
 | 10 | `health` is `noAssets` | The setup of the contracts has not run, or `START_BLOCK` is after it |

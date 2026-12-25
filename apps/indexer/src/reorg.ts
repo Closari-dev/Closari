@@ -39,6 +39,10 @@ export class ForkBelowError extends Error {
   }
 }
 
+/** How often, and how long apart, a missing cursor block is asked for again. */
+const BEHIND_TRIES = 4;
+const BEHIND_PAUSE_MS = 500;
+
 const notFound = (e: unknown) =>
   e instanceof BaseError && e.walk((x) => x instanceof BlockNotFoundError) !== null;
 
@@ -76,7 +80,13 @@ export async function reconcile(ix: IndexerCtx): Promise<ReconcileResult> {
   const cur = await getCursor(ix.db);
   if (!cur) return "ok";
   const cursor = Number(cur.block);
-  if ((await hashAt(ix, cursor)) === cur.hash) {
+  let hash = await hashAt(ix, cursor);
+  // The node that answers can be behind the one that served the cursor's page: that is no reorg.
+  for (let i = 0; hash === null && i < BEHIND_TRIES; i++) {
+    await Bun.sleep(BEHIND_PAUSE_MS);
+    hash = await hashAt(ix, cursor);
+  }
+  if (hash === cur.hash) {
     // A repaired near-window fork is over once the chain agrees with the cursor again.
     await ix.alerts.clear("reorgNearWindow");
     return "ok";

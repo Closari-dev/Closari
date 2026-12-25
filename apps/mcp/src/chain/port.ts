@@ -4,6 +4,7 @@ import { proof } from "@closari/core";
 import {
   ERROR_ABI,
   hasCode,
+  isNodeBehind,
   isPagingError,
   type LogQuery,
   revertName,
@@ -131,7 +132,7 @@ export function viemPort(rpcUrl: string, o: { timeoutMs?: number } = {}): ChainP
         })) as RpcLog[];
         return raw.map((l) => formatLog(l));
       } catch (e) {
-        if (isPagingError(e)) throw e;
+        if (isPagingError(e) || isNodeBehind(e)) throw e;
         throw chainFailure(e);
       }
     },

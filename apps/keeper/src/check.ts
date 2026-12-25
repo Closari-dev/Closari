@@ -4,6 +4,7 @@ import {
   CheckFailure,
   checkChain,
   checkHeartbeat,
+  checkLogs,
   checkWallet,
   checkWebhooks,
   LIVE_CHAIN_ID,
@@ -12,6 +13,7 @@ import {
 } from "@closari/service";
 import { privateKeyToAddress } from "viem/accounts";
 import { assertChain, loadConfig, reserveOf } from "./config.ts";
+import { discoveryFilters } from "./discovery.ts";
 
 export function checkKeeper(
   env: Record<string, string | undefined>,
@@ -37,6 +39,12 @@ export function checkKeeper(
       await checkWebhooks(check, cfg.alertWebhooks, cfg.wanted ?? chain?.chainId);
       checkHeartbeat(check, cfg.heartbeatUrl);
       if (!chain) return;
+      await checkLogs(check, {
+        rpcUrl: cfg.rpcUrl,
+        filters: discoveryFilters(chain.contracts),
+        startBlock: cfg.startBlock ?? 0n,
+        span: cfg.logChunkBlocks,
+      });
       if (cfg.wanted === undefined)
         await check.part("the settings for this chain", () => {
           assertChain(cfg, chain.chainId);

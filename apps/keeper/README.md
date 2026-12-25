@@ -25,7 +25,7 @@ The wallet keeps a reserve for settling, `MIN_BALANCE_WEI` (on chain 4663 by def
 
 ## RPCs and event logs
 
-`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). Every tick asks both for their chain id and their newest block, and gives them three seconds. Everything in that tick then goes to the primary, and what it does not answer to the second one, except that one of them may be left alone:
+`RPC_URL_SECONDARY` names a second RPC (`RPC_URL_2` still works, with a warning). The keeper asks both for their chain id and their newest block, and gives them three seconds: once a minute while all is well and the primary's newest block is less than 10 seconds old, else in every tick. Everything in that tick then goes to the primary, and what it does not answer to the second one, except that one of them may be left alone:
 
 - An RPC of another chain is never used. One that has been silent must name the chain id again before it is asked anything else.
 - Of two that answer, the one whose block is more than 30 seconds older is left alone: a node that has stopped syncing answers everything, about a time that is over. A block more than a minute ahead of the wall clock counts for nothing.

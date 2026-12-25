@@ -52,7 +52,9 @@ describe("keeper --check", () => {
     expect(r.out).toMatch(/gas money of 0x[0-9a-fA-F]{40} \(1\.0000 ETH\)/);
     expect(r.out).not.toMatch(/Pr0vider|T0k3n|5e5e5e|check\.invalid/);
     for (const x of [a, b])
-      expect([...x.asked].filter((m) => /send|Transaction|getLogs/.test(m))).toEqual([]);
+      expect([...x.asked].filter((m) => /send|Transaction/.test(m))).toEqual([]);
+    // Event logs are read from the primary only.
+    expect([a, b].map((x) => x.asked.has("eth_getLogs"))).toEqual([true, false]);
   }, 30_000);
 
   test("a stock without a date in the list of ex-days is a fault on the live chain", async () => {

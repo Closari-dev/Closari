@@ -1,6 +1,11 @@
 import { feeRouterAbi, housePoolAbi, iLMSRMarketAbi, marketFactoryAbi, proof } from "@closari/core";
-import { type Logger, type ServiceContracts, safeErrorText } from "@closari/service";
-import { type Address, BaseError, type Hex, type PublicClient, parseAbi } from "viem";
+import {
+  isStateUnavailable,
+  type Logger,
+  type ServiceContracts,
+  safeErrorText,
+} from "@closari/service";
+import { type Address, type Hex, type PublicClient, parseAbi } from "viem";
 
 /** `available: false`: the factory's dayInfo could not be read (a zero struct for a listed day); every field except
  *  `markets` is then null and the row is stored flagged, not as zeros. */
@@ -71,31 +76,11 @@ export type Reader = {
   receipt(hash: Hex): Promise<{ gasUsed: bigint }>;
 };
 
-/** The node no longer keeps state that old: only then may a read be answered from the head. */
-const STATE_PRUNED =
-  /missing trie node|historical state|state (is )?not available|pruned|old data not available/i;
-/** anvil's one sentence for a block it holds no state for: a block below its height is gone (pruned, or not kept over a
- *  restart), a block above it has not been reached yet. */
-const OUT_OF_RANGE = /block height is (\d+) but requested was (\d+)/i;
-
-export function isStateUnavailable(e: unknown): boolean {
-  if (!(e instanceof BaseError)) return false;
-  return (
-    e.walk((x) => {
-      if (!(x instanceof BaseError)) return false;
-      const text = `${x.shortMessage} ${x.details}`;
-      const range = OUT_OF_RANGE.exec(text);
-      if (range) return BigInt(range[2] as string) < BigInt(range[1] as string);
-      return STATE_PRUNED.test(text);
-    }) !== null
-  );
-}
-
 const symbolAbi = parseAbi(["function symbol() view returns (string)"]);
 const descriptionAbi = parseAbi(["function description() view returns (string)"]);
 
 export function chainReader(client: PublicClient, c: ServiceContracts, log: Logger): Reader {
-  /** Reads at `block`. Only a node that has pruned that state answers at the head instead (logged); a node that has
+  /** Reads at `block`. Only when no RPC keeps that state any more is the head asked instead (logged); a node that has
    *  not reached the block yet (header not found, unknown block) throws, and the page is retried. */
   const at = async <T>(what: string, block: bigint, f: (b?: bigint) => Promise<T>): Promise<T> => {
     try {
@@ -335,21 +320,4 @@ export function memoReader(r: Reader): Reader {
     tx: wrap("tx", r.tx),
     receipt: wrap("receipt", r.receipt),
   };
-}
-
-/** C22: does the RPC serve historical state? An eth_getBalance at START_BLOCK (block 1 at least), the oldest state the
- *  indexer reads. A fixed distance from the head would not tell: 10,000 blocks are about 18 minutes on chain 4663, which
- *  a node that prunes can still hold. True: it does; false: the node says that state is gone (`isStateUnavailable`).
- *  Any other error (a timeout, a 429, a dropped connection, a node behind that block) says nothing and is thrown. */
-export async function probeArchive(client: PublicClient, startBlock: bigint): Promise<boolean> {
-  try {
-    await client.getBalance({
-      address: "0x0000000000000000000000000000000000000000",
-      blockNumber: startBlock > 1n ? startBlock : 1n,
-    });
-    return true;
-  } catch (e) {
-    if (isStateUnavailable(e)) return false;
-    throw e;
-  }
 }

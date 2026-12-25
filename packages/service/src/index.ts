@@ -10,4 +10,5 @@ export * from "./heartbeat.ts";
 export * from "./known-accounts.ts";
 export * from "./log.ts";
 export * from "./logs.ts";
+export * from "./rpc.ts";
 export * from "./two-rpcs.ts";

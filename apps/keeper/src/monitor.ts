@@ -60,7 +60,7 @@ const OLD_SWEPT_BY = 600;
 /** Consecutive ticks before a silent RPC, or a gap between the two heads, alerts. */
 const LASTING = 3;
 /** Seconds between the two heads that are worth an alert, and from which on the older one is not asked any more. */
-const GAP_ALERT = 10;
+export const GAP_ALERT = 10;
 const GAP_AVOID = 30;
 /** The newest block may be this old on the wall clock before the keeper calls its nodes, or the chain, stopped. */
 export const STALE_AFTER_S = 120;

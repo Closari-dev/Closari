@@ -10,6 +10,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ServiceConfigError } from "./env.ts";
+import { rpcHttp, withOldState } from "./rpc.ts";
 import { type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
 
 export type Contracts = {
@@ -41,7 +42,7 @@ export async function connect(
   opts: { headTimeoutMs?: number } = {},
 ): Promise<Clients> {
   const batched = (url: string, retryCount: number) =>
-    http(url, { batch: { batchSize: cfg.rpcBatchSize }, retryCount });
+    rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount });
   // Only when both have failed is there another round.
   const two = cfg.rpcUrl2
     ? twoRpcs({ primary: batched(cfg.rpcUrl, 0), secondary: batched(cfg.rpcUrl2, 0) })
@@ -109,14 +110,22 @@ export type ConnectConfig = {
 
 export type ReadClients = { client: PublicClient; client2?: PublicClient; chainId: number };
 
-/** Read-only clients for the indexer and the API: the same batched transport as `connect`, no wallet. */
+/** Read-only clients for the indexer and the API: the same batched transport as `connect`, no wallet. With two RPCs `client`
+ *  asks the second one only for state that the primary has forgotten; `client2` is the second one by itself. */
 export async function connectRead(cfg: {
   rpcUrl: string;
   rpcUrl2?: string;
   rpcBatchSize: number;
 }): Promise<ReadClients> {
-  const transport = http(cfg.rpcUrl, { batch: { batchSize: cfg.rpcBatchSize }, retryCount: 2 });
-  const chainId = await createPublicClient({ transport }).getChainId();
+  const now = rpcHttp(cfg.rpcUrl, { batchSize: cfg.rpcBatchSize, retryCount: 2 });
+  const chainId = await createPublicClient({ transport: now }).getChainId();
+  const transport = cfg.rpcUrl2
+    ? withOldState(
+        now,
+        rpcHttp(cfg.rpcUrl2, { batchSize: cfg.rpcBatchSize, retryCount: 1 }),
+        chainId,
+      )
+    : now;
   const chain = defineChain({
     id: chainId,
     name: `chain-${chainId}`,

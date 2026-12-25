@@ -47,7 +47,7 @@ describe.skipIf(noPg())("indexer --check", () => {
     await h.close();
   });
   beforeEach(() => {
-    for (const r of [a, b]) Object.assign(r, { archive: true, age: 1 });
+    for (const r of [a, b]) Object.assign(r, { archive: true, age: 1, logSpan: null });
   });
   afterAll(async () => {
     for (const r of [a, b]) r?.stop();
@@ -58,7 +58,7 @@ describe.skipIf(noPg())("indexer --check", () => {
     const r = await check(env(), "4663");
     expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
     expect(r.out).toContain("indexer check passed");
-    expect(r.out).toContain("level 3) (served)");
+    expect(r.out).toContain("level 3) (served by RPC_URL)");
     expect(r.out).not.toMatch(/Pr0vider|T0k3n|check\.invalid/);
     const [n] = await t.sql`select (select count(*) from indexer_meta)::int as meta,
       (select count(*) from service_state)::int as state, (select count(*) from alerts)::int as alerts`;
@@ -77,11 +77,28 @@ describe.skipIf(noPg())("indexer --check", () => {
     expect(set.out + bad.out + set.err + bad.err).not.toMatch(/T0k3n|check\.invalid/);
   }, 60_000);
 
+  test("an RPC whose plan allows only a few blocks of event logs is refused, and its URL is not shown", async () => {
+    a.logSpan = 10n;
+    const r = await check(env({ LOG_SPAN_INITIAL: "500" }), "4663");
+    expect(r.missing).toEqual([
+      expect.stringContaining("eth_getLogs over 500 blocks is refused (code -32600)"),
+    ]);
+    expect(r.out).not.toContain("Pr0vider");
+    // The second one is never asked for logs.
+    Object.assign(a, { logSpan: null });
+    b.logSpan = 10n;
+    expect((await check(env(), "4663")).code).toBe(0);
+  }, 60_000);
+
   test("RPC_ARCHIVE=true is not believed; the launch's days are needed on the live chain", async () => {
     a.archive = false;
+    const second = await check(env(), "4663");
+    expect([second.missing, second.code]).toEqual([[], 0]);
+    expect(second.out).toContain("level 3) (served by RPC_URL_SECONDARY)");
+    b.archive = false;
     const r = await check(env(), "4663");
     expect(r.missing).toEqual([
-      expect.stringContaining("RPC_ARCHIVE is true, but the node does not serve old state"),
+      expect.stringContaining("RPC_ARCHIVE is true, but no RPC serves old state"),
     ]);
     const { RPC_ARCHIVE: _, ...unset } = env();
     expect((await check(unset, "4663")).missing[0]).toContain("does not serve historical state");

@@ -143,6 +143,36 @@ describe("N1: a silent RPC is passed over only for one that is current", () => {
   }, 30_000);
 });
 
+test("while all is well the second RPC is asked once a minute, and at once when the primary falls behind", async () => {
+  const c = new StubChain();
+  c.now = -7_000;
+  let asked = 0;
+  let behind = 0;
+  const k = await boot(c, {
+    RPC_URL: front(c, { now: () => c.now - behind }),
+    RPC_URL_SECONDARY: front(c, {
+      say: () => {
+        asked++;
+        return undefined;
+      },
+    }),
+  });
+  asked = 0;
+  for (let i = 0; i < 12; i++) {
+    await k.keeper.tick();
+    c.now += 5;
+  }
+  // The chain id and the newest block, in one tick of twelve.
+  expect(asked).toBe(2);
+  await k.keeper.tick();
+  expect(asked).toBe(4);
+  behind = 40;
+  c.now += 5;
+  await k.keeper.tick();
+  expect(asked).toBeGreaterThan(6);
+  expect(k.keys()).toEqual([]);
+}, 60_000);
+
 describe("N2: what a node refuses is heard while the other one is passed over", () => {
   const seconds = ["down", "40 s behind"] as const;
   const second = (c: StubChain, which: (typeof seconds)[number], from: () => boolean) =>
@@ -250,10 +280,13 @@ describe("N3: only an RPC of this chain, at this time", () => {
       RPC_URL_SECONDARY: front(c, { now: () => (ahead ? c.now + ahead : undefined) }),
     });
     await k.keeper.tick();
+    // A minute later each time: that is how often the two are compared while all is well.
+    c.now += 60;
     ahead = 3_600;
-    expect((await k.keeper.tick()).now).toBe(CLOSE - 600);
+    expect((await k.keeper.tick()).now).toBe(CLOSE - 540);
+    c.now += 60;
     ahead = 45;
-    expect((await k.keeper.tick()).now).toBe(CLOSE - 555);
+    expect((await k.keeper.tick()).now).toBe(CLOSE - 435);
   }, 30_000);
 });
 

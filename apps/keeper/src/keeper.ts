@@ -18,7 +18,14 @@ import { assertChain, type KeeperConfig, MOCK_CHAIN_ID, reserveOf } from "./conf
 import { Discovery } from "./discovery.ts";
 import { type ExecResult, Executor } from "./executor.ts";
 import { MockRounds } from "./mock-rounds.ts";
-import { type Head, type Heads, RpcWatch, runMonitor, STALE_AFTER_S } from "./monitor.ts";
+import {
+  GAP_ALERT,
+  type Head,
+  type Heads,
+  RpcWatch,
+  runMonitor,
+  STALE_AFTER_S,
+} from "./monitor.ts";
 import { OldDays } from "./old-days.ts";
 import { Payouts } from "./payouts.ts";
 import {
@@ -47,6 +54,8 @@ export const TICK_BUDGET_MS = 60_000;
 const ONE_ACTION_MS = 10_000;
 /** No good tick for this long: the keeper is not doing its work, whatever the reason. */
 const STALLED_AFTER_MS = 300_000;
+/** While all is well the two RPCs are compared this often. */
+const COMPARE_EVERY_MS = 60_000;
 /** A tick waits this long for the event logs. After that it settles with what is known, and the read goes on. */
 export const SYNC_WAIT_MS = 10_000;
 
@@ -141,6 +150,35 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       known.set(bn, t);
       return t;
     };
+  };
+  /** When both RPCs were last compared, and whether nothing was wrong then. */
+  let compared = { at: Number.NEGATIVE_INFINITY, well: false };
+  /** The RPC to leave alone in this tick. Both are asked and compared; while all is well with a primary that knows the
+   *  present, only once a minute, because the second one's quota may be small. */
+  const chooseRpc = async (): Promise<Heads> => {
+    const { pair } = clients;
+    const seconds = keepsTime ? Math.floor(wall() / 1_000) : null;
+    if (pair && seconds !== null && compared.well && wall() - compared.at < COMPARE_EVERY_MS) {
+      const said = await Promise.all([pair.primary.getChainId(), pair.primary.getBlock()]).catch(
+        () => null,
+      );
+      if (
+        said?.[0] === clients.chainId &&
+        Math.abs(seconds - Number(said[1].timestamp)) < GAP_ALERT
+      ) {
+        pair.avoid(null);
+        return undefined;
+      }
+    }
+    const heads = await readHeads();
+    const avoid = watch.check(heads, seconds);
+    pair?.avoid(avoid);
+    const answered = (h: unknown) => h !== null && h !== "otherChain";
+    compared = {
+      at: wall(),
+      well: avoid === null && answered(heads?.primary) && answered(heads?.secondary),
+    };
+    return heads;
   };
   const readHeads = async (): Promise<Heads> => {
     const { pair } = clients;
@@ -442,8 +480,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     // Each part runs whatever happened to the ones before it; the earliest failure is the tick's.
     const failures: unknown[] = [];
     // Which RPC knows the present? Everything in this tick goes there.
-    const heads = await readHeads();
-    clients.pair?.avoid(watch.check(heads, keepsTime ? Math.floor(wall() / 1_000) : null));
+    const heads = await chooseRpc();
     try {
       landed ??= await executor.resume(deadline);
     } catch (e) {

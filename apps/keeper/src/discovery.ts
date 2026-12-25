@@ -49,6 +49,18 @@ export type DiscoveryOptions = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+/** The core contracts by address; market events by topic only, since the set of markets grows every day. */
+export const discoveryFilters = (
+  c: Pick<Contracts, "factory" | "allowList" | "pool">,
+): LogFilter[] => [
+  {
+    name: "core",
+    address: [c.factory, c.allowList, c.pool].map((a) => getAddress(a)),
+    events: CORE_EVENTS,
+  },
+  { name: "markets", events: MARKET_EVENTS },
+];
+
 /** What the keeper learns from logs (M4 spec §4.2): listing blocks and markets, the allow-list's tokens, traders,
  *  deferred claims and deferred LP receivers. In memory only; a restart rescans from START_BLOCK. */
 export class Discovery {
@@ -84,12 +96,7 @@ export class Discovery {
     this.pool = getAddress(c.pool);
     this.start = startBlock;
     this.cursor = startBlock - 1n;
-    // The core contracts by address; market events by topic only, since the set of markets grows every day.
-    const filters: LogFilter[] = [
-      { name: "core", address: [this.factory, this.allowList, this.pool], events: CORE_EVENTS },
-      { name: "markets", events: MARKET_EVENTS },
-    ];
-    this.pager = new LogPager({ ...o, filters });
+    this.pager = new LogPager({ ...o, filters: discoveryFilters(c) });
   }
 
   apply(logs: SeenLog[]): TradeSeen[] {

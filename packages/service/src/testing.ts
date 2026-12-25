@@ -62,6 +62,16 @@ export type FakeRpc = {
   archive: boolean;
   /** Whether the staking contract is deployed. On mainnet it comes long after the others. */
   staking: boolean;
+  /** The most blocks that the provider's plan allows for one eth_getLogs; null: any. */
+  logSpan: bigint | null;
+  /** The node that answers for logs is so many blocks behind the head that the pool names. */
+  behind: bigint;
+  /** State older than so many blocks is forgotten; null: it is kept. */
+  keeps: bigint | null;
+  /** Blocks with an event that every filter finds. */
+  events: bigint[];
+  /** How often each method was asked. */
+  count: Record<string, number>;
   /** Answer HTTP 500 with the request's path, as some providers do. */
   broken: boolean;
   /** Take requests and never answer. */
@@ -93,6 +103,15 @@ function zero(p: AbiParameter): unknown {
 }
 const hashOf = (n: bigint) => `0x${(n + 1n).toString(16).padStart(64, "0")}`;
 
+class Refusal extends Error {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /** `path`: what stands behind the host in its URL, where a provider's key would be. */
 export function fakeRpc(o: { path?: string; hostname?: string; port?: number } = {}): FakeRpc {
   const started = Date.now();
@@ -106,6 +125,11 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
     deployed: true,
     archive: true,
     staking: true,
+    logSpan: null,
+    behind: 0n,
+    keeps: null,
+    events: [],
+    count: {},
     broken: false,
     hangs: false,
     asked: new Set(),
@@ -119,13 +143,43 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
     rpc.blockTime
       ? Math.floor(started / 1_000) - rpc.age + Number(n - rpc.head) * rpc.blockTime
       : Math.floor(Date.now() / 1_000) - rpc.age - Number(rpc.head - n);
-  const result = ({ method, params = [] }: Request): unknown => {
+  const forgotten = (tag: unknown) =>
+    rpc.keeps !== null && /^0x/.test(String(tag)) && BigInt(tag as Hex) < head() - rpc.keeps;
+  const logs = (q: { address?: unknown; fromBlock: Hex; toBlock: Hex }) => {
+    const [from, to] = [BigInt(q.fromBlock), BigInt(q.toBlock)];
+    if (rpc.logSpan !== null && to - from + 1n > rpc.logSpan)
+      throw new Refusal(
+        -32600,
+        `Under the Free tier plan, you can make eth_getLogs requests with up to a ${rpc.logSpan} block range.`,
+      );
+    const newest = head() - rpc.behind;
+    // By address the node refuses a range that it has not reached; without one it says nothing and cuts it.
+    if (q.address && to > newest)
+      throw new Refusal(-32602, "block range extends beyond current head block");
+    return rpc.events
+      .filter((n) => n >= from && n <= to && n <= newest)
+      .map((n) => ({
+        address: contractAt(0xee),
+        topics: [],
+        data: "0x",
+        blockNumber: numberToHex(n),
+        blockHash: hashOf(n),
+        transactionHash: hashOf(n),
+        transactionIndex: "0x0",
+        logIndex: "0x0",
+        removed: false,
+      }));
+  };
+  const result = ({ method, params = [] }: Request, batch: Request[]): unknown => {
     rpc.asked.add(method);
+    rpc.count[method] = (rpc.count[method] ?? 0) + 1;
+    // One HTTP request is answered by one node.
+    const lags = batch.some((r) => r.method === "eth_getLogs") ? rpc.behind : 0n;
     switch (method) {
       case "eth_chainId":
         return numberToHex(rpc.chainId);
       case "eth_blockNumber":
-        return numberToHex(head());
+        return numberToHex(head() - lags);
       case "eth_getBlockByNumber": {
         const n = /^0x/.test(String(params[0])) ? BigInt(params[0] as Hex) : head();
         if (n > head()) return null;
@@ -139,7 +193,7 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         };
       }
       case "eth_getLogs":
-        return [];
+        return logs(params[0] as Parameters<typeof logs>[0]);
       case "eth_getTransactionCount":
         return "0x0";
       case "eth_gasPrice":
@@ -149,9 +203,11 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         if (!rpc.staking && String(params[0]).toLowerCase() === NAMED.staking) return "0x";
         return rpc.deployed ? "0x60" : "0x";
       case "eth_getBalance":
-        if (params[1] !== "latest" && !rpc.archive) throw new Error("missing trie node");
+        if ((params[1] !== "latest" && !rpc.archive) || forgotten(params[1]))
+          throw new Error("missing trie node");
         return numberToHex(rpc.balance);
       case "eth_call": {
+        if (forgotten(params[1])) throw new Error("missing trie node");
         const { data, to } = params[0] as { data: Hex; to?: string };
         // As a node does it: a call to an address without code succeeds and gives nothing.
         if (!rpc.staking && to?.toLowerCase() === NAMED.staking) return "0x";
@@ -164,11 +220,12 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         throw new Error(`the fake RPC does not serve ${method}`);
     }
   };
-  const reply = (r: Request) => {
+  const reply = (r: Request, batch: Request[]) => {
     try {
-      return { jsonrpc: "2.0", id: r.id, result: result(r) };
+      return { jsonrpc: "2.0", id: r.id, result: result(r, batch) };
     } catch (e) {
-      return { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: (e as Error).message } };
+      const code = e instanceof Refusal ? e.code : -32000;
+      return { jsonrpc: "2.0", id: r.id, error: { code, message: (e as Error).message } };
     }
   };
   const server = Bun.serve({
@@ -179,7 +236,13 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
       if (rpc.hangs) await new Promise(() => {});
       if (rpc.broken) return new Response(`no ${new URL(req.url).pathname} here`, { status: 500 });
       const body = (await req.json()) as Request | Request[];
-      return Response.json(Array.isArray(body) ? body.map(reply) : reply(body));
+      const all = Array.isArray(body) ? body : [body];
+      const replies = all.map((r) => reply(r, all));
+      // A plan's refusal comes with HTTP 400.
+      const refused = replies.some((r) => r.error?.code === -32600);
+      return Response.json(Array.isArray(body) ? replies : replies[0], {
+        status: refused ? 400 : 200,
+      });
     },
   });
   rpc.url = `http://${o.hostname ?? "127.0.0.1"}:${server.port}${o.path ?? ""}`;

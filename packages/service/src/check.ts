@@ -1,11 +1,20 @@
 // `main.ts --check [chain id]`: would the service start with these settings, and do its work? Each part says how it went on a
 // line of its own. A check changes nothing: it sends no transaction, posts to no webhook and only reads the database. No
 // line holds a value of a setting: the operator pastes them into a chat.
-import { type Address, createPublicClient, http, type PublicClient } from "viem";
+import {
+  type Address,
+  BaseError,
+  createPublicClient,
+  http,
+  type PublicClient,
+  TimeoutError,
+} from "viem";
 import type { AlertWebhooks } from "./alerts.ts";
 import { type Contracts, discoverAll, discoverContracts } from "./chain.ts";
 import { ServiceConfigError } from "./env.ts";
 import { safeErrorText } from "./errors.ts";
+import { type LogFilter, rawGetLogs } from "./logs.ts";
+import { isNodeBehind, rpcHttp } from "./rpc.ts";
 
 /** Robinhood Chain. */
 export const LIVE_CHAIN_ID = 4663;
@@ -141,6 +150,65 @@ export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Ad
     if (c.clsr === null) note("staking is not deployed yet, so there is no CLSR");
     return c;
   });
+
+/** What a refusal says of itself, without its text: a provider's own can hold the key. */
+function refusalOf(e: unknown): string {
+  let said = "";
+  if (e instanceof BaseError)
+    e.walk((x) => {
+      const { code, status } = x as { code?: unknown; status?: unknown };
+      if (typeof code === "number") said = `code ${code}`;
+      else if (typeof status === "number" && !said) said = `HTTP ${status}`;
+      else if (x instanceof TimeoutError) said = "no answer in time";
+      return said.startsWith("code");
+    });
+  return said || safeErrorText(e);
+}
+
+/** The event logs, asked for as the service will: every filter at once, over the opening page's range, and over as many
+ *  blocks as that page may have when the chain has gone on for less since START_BLOCK. */
+export function checkLogs(
+  check: SelfCheck,
+  o: {
+    rpcUrl: string;
+    filters: readonly LogFilter[];
+    startBlock: bigint;
+    span: bigint;
+    confirmations?: number;
+    /** Between two tries of a node that is behind. */
+    pauseMs?: number;
+  },
+): Promise<true | undefined> {
+  return check.part<true>("event logs on RPC_URL", async (note) => {
+    const client = createPublicClient({
+      transport: rpcHttp(o.rpcUrl, { batchSize: 100, retryCount: 1 }),
+    });
+    const getLogs = rawGetLogs(client);
+    const target = (await client.getBlockNumber()) - BigInt(o.confirmations ?? 0);
+    let [from, to] = [o.startBlock, o.startBlock + o.span - 1n];
+    if (to > target) [from, to] = [target - o.span + 1n, target];
+    if (from < 0n) from = 0n;
+    const blocks = to - from + 1n;
+    for (let tries = 1; ; tries++)
+      try {
+        await Promise.all(
+          o.filters.map((f) =>
+            getLogs({ address: f.address, events: f.events, fromBlock: from, toBlock: to }),
+          ),
+        );
+        note(`${blocks} blocks in one request`);
+        return true as const;
+      } catch (e) {
+        if (!isNodeBehind(e))
+          throw new CheckFailure(
+            `eth_getLogs over ${blocks} blocks is refused (${refusalOf(e)}): the service needs an RPC that serves such a range`,
+          );
+        if (tries === 5)
+          throw new CheckFailure("its nodes stay behind the block that it calls the newest");
+        await Bun.sleep(o.pauseMs ?? 1_000);
+      }
+  });
+}
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname.toLowerCase() : url);
 

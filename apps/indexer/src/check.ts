@@ -4,15 +4,18 @@ import {
   CheckFailure,
   checkChain,
   checkHeartbeat,
+  checkLogs,
   checkStaking,
   checkWebhooks,
   LIVE_CHAIN_ID,
+  probeArchive,
   runCheck,
   wantedChain,
 } from "@closari/service";
+import { createPublicClient, http } from "viem";
 import { loadIndexerConfig } from "./config.ts";
+import { logFilters } from "./events.ts";
 import { decideArchive, StartupError } from "./indexer.ts";
-import { probeArchive } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig } from "./tickers.ts";
 
 export function checkIndexer(
@@ -43,12 +46,32 @@ export function checkIndexer(
         wanted: cfg.wanted,
       });
       if (chain) {
-        await checkStaking(check, chain.client, cfg.factory);
-        await check.part("old state on RPC_URL (settlement records, level 3)", async (note) => {
-          // The start-up believes RPC_ARCHIVE; here the node is asked in any case.
-          const probe = () => probeArchive(chain.client, cfg.startBlock);
+        const contracts = await checkStaking(check, chain.client, cfg.factory);
+        if (contracts)
+          await checkLogs(check, {
+            ...cfg,
+            filters: logFilters(contracts),
+            span: cfg.logSpanInitial,
+          });
+        await check.part("old state (settlement records, level 3)", async (note) => {
+          let from: string | undefined;
+          // The start-up believes RPC_ARCHIVE; here the nodes are asked in any case. RPC_URL has to say in words that this
+          // build knows that it has forgotten: the second one is asked only then.
+          const probe = async () => {
+            for (const [name, url] of [
+              ["RPC_URL", cfg.rpcUrl],
+              ["RPC_URL_SECONDARY", cfg.rpcUrl2],
+            ] as const) {
+              if (!url) continue;
+              const client = createPublicClient({ transport: http(url, { timeout: 8_000 }) });
+              if (!(await probeArchive(client, cfg.startBlock))) continue;
+              from = name;
+              return true;
+            }
+            return false;
+          };
           if (cfg.rpcArchive === true && !(await probe()))
-            throw new CheckFailure("RPC_ARCHIVE is true, but the node does not serve old state");
+            throw new CheckFailure("RPC_ARCHIVE is true, but no RPC serves old state");
           const archive = await decideArchive({
             override: cfg.rpcArchive,
             chainId: chain.chainId,
@@ -58,7 +81,7 @@ export function checkIndexer(
           }).catch((e) => {
             throw e instanceof StartupError ? new CheckFailure(e.message) : e;
           });
-          note(archive ? "served" : "not served, RPC_ARCHIVE is false");
+          note(archive ? `served by ${from}` : "not served, RPC_ARCHIVE is false");
           return true;
         });
         await check.part("the list of assets", (note) => {

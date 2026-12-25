@@ -13,6 +13,7 @@ import {
 } from "viem";
 import { safeErrorText } from "./errors.ts";
 import type { Logger } from "./log.ts";
+import { isNodeBehind } from "./rpc.ts";
 
 export const LOG_SPAN_INITIAL = 2_000n;
 export const LOG_SPAN_MAX = 100_000n; // the topic-filter cap (Backend §1)
@@ -21,6 +22,10 @@ export const NEAR_CAP_LOGS = 9_000; // the 10,000-log cap
 /** The pause before a page is tried again at half the span; it doubles up to the maximum until a page is clean. */
 const PAUSE_MS = 250;
 const PAUSE_MAX_MS = 4_000;
+/** A node that is behind the range is asked again after this long, so many times: another one of the pool may answer, or
+ *  it has caught up. */
+const BEHIND_PAUSE_MS = 1_000;
+const BEHIND_TRIES = 10;
 
 export type LogFilter = { name: string; address?: Address[]; events: readonly AbiEvent[] };
 export type LogQuery = {
@@ -60,8 +65,10 @@ class PageTimeout extends Error {
 
 const RANGE_TEXT = /range|limit|too many|exceed|results|response size|too large/i;
 
-/** An error that a smaller range can cure: JSON-RPC -32005, or -32602, -32000 and -32614 naming a range, limit or size, HTTP 413, a timeout. */
+/** An error that a smaller range can cure: JSON-RPC -32005, or -32602, -32000 and -32614 naming a range, limit or size, or
+ *  -32600 naming a block range (a provider's plan), HTTP 413, a timeout. Not a node that is behind the range. */
 export function isPagingError(e: unknown): boolean {
+  if (isNodeBehind(e)) return false;
   if (e instanceof PageTimeout || e instanceof TimeoutError) return true;
   if (!(e instanceof BaseError)) return false;
   return (
@@ -75,6 +82,10 @@ export function isPagingError(e: unknown): boolean {
       if (code === -32602 || code === -32000 || code === -32614) {
         const b = x as BaseError;
         return RANGE_TEXT.test(`${b.shortMessage} ${b.details}`);
+      }
+      if (code === -32600) {
+        const b = x as BaseError;
+        return /block range/i.test(`${b.shortMessage} ${b.details}`);
       }
       return false;
     }) !== null
@@ -94,6 +105,7 @@ export class LogPager {
 
   async page(from: bigint, target: bigint): Promise<Page> {
     if (from > target) throw new RangeError(`page from ${from} is after the target ${target}`);
+    let behind = 0;
     for (;;) {
       const to = from + this.span - 1n < target ? from + this.span - 1n : target;
       try {
@@ -102,6 +114,11 @@ export class LogPager {
         this.after(logs.length);
         return { from, to, logs };
       } catch (e) {
+        if (isNodeBehind(e) && behind < BEHIND_TRIES) {
+          behind += 1;
+          await this.sleep(BEHIND_PAUSE_MS);
+          continue;
+        }
         if (!isPagingError(e)) throw e;
         this.o.log?.("warn", "getLogs page refused", {
           from,

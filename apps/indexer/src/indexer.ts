@@ -7,9 +7,11 @@ import {
   createAlerts,
   createHeartbeat,
   discoverAll,
+  headsOf,
   jsonLogger,
   type Logger,
   LogPager,
+  probeArchive,
   type ReadClients,
   rawGetLogs,
   safeErrorText,
@@ -29,7 +31,7 @@ import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
 import { nextListingJob } from "./monitor/next-listing.ts";
 import { pausesJob } from "./monitor/pauses.ts";
 import { requeueCapped } from "./proofs/job.ts";
-import { chainReader, probeArchive, type Reader } from "./reader.ts";
+import { chainReader, type Reader } from "./reader.ts";
 import { assetsConfigPath, loadAssetsConfig, TickerBook } from "./tickers.ts";
 
 export type TickReport = {
@@ -59,7 +61,7 @@ export class StartupError extends Error {
   }
 }
 
-/** Whether the primary RPC serves historical state (bundles verified at level 3, M8 D32): RPC_ARCHIVE when set, else
+/** Whether one of the RPCs serves historical state (bundles verified at level 3, M8 D32): RPC_ARCHIVE when set, else
  *  the probe, retried with backoff (a probe that throws could not tell). On chain 4663 an undecided probe, or a probe
  *  that answers "not archive", refuses to start unless RPC_ARCHIVE=false is set, since running without level 3 there
  *  would go unnoticed; elsewhere an undecided probe falls back to false with a warning.
@@ -232,7 +234,7 @@ export async function openIndexer(
       },
     });
     installDerived(ctx);
-    const chain = rpcMonitorChain(rc.client, contracts, rc.client2);
+    const chain = rpcMonitorChain(rc.client, contracts, headsOf(rc));
     const monitor = [
       ...monitorJobs(chain, cfg.monitorEveryMs),
       nextListingJob(chain),
@@ -255,6 +257,7 @@ export function buildIndexer(
   close: () => Promise<void>,
 ): Indexer {
   let caughtUp = false;
+  const heads = headsOf(rc);
   const runs = new Map<string, { last: number; failures: number }>();
   const runJobs = async () => {
     const now = Date.now();
@@ -290,15 +293,8 @@ export function buildIndexer(
     startMonitor: () => async () => {},
     async tick() {
       // cacheTime 0: viem otherwise serves the head cached for a polling interval, and a tick must see the latest.
-      const head = await rc.client.getBlockNumber({ cacheTime: 0 });
-      const secondary = rc.client2
-        ? await rc.client2.getBlockNumber({ cacheTime: 0 }).catch(() => null)
-        : null;
-      ctx.heads = {
-        primary: head,
-        secondary,
-        secondaryDown: rc.client2 !== undefined && secondary === null,
-      };
+      ctx.heads = await heads();
+      const { primary: head, secondary } = ctx.heads;
       await setState(sql, "indexer.heads", {
         primary: Number(head),
         secondary: secondary === null ? null : Number(secondary),

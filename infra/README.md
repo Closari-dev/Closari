@@ -85,7 +85,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
    critical alert.
 
    `RPC_ARCHIVE` (in `indexer.env`, see `infra/shared-host/indexer.env.example` and `apps/indexer/README.md`) says
-   whether the primary RPC serves historical state, which settlement records need for level 3. Unset, the indexer
+   whether one of the two RPCs serves historical state, which settlement records need for level 3. Unset, the indexer
    probes it at start; `true` or `false` overrides the probe. On chain 4663 a non-archive RPC refuses to start
    unless `RPC_ARCHIVE=false` is set explicitly.
 3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.

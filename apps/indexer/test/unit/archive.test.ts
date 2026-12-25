@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { probeArchive } from "@closari/service";
 import { BaseError, HttpRequestError, type PublicClient } from "viem";
 import { decideArchive, StartupError } from "../../src/indexer.ts";
-import { probeArchive } from "../../src/reader.ts";
 import { outOfRange } from "../support/index.ts";
 
 /** A client that answers every balance read with `balance()`, recording the block it was asked at. */
-const client = (balance: () => unknown, asked: (bigint | undefined)[] = []) =>
+const client = (balance: () => unknown, asked: (bigint | undefined)[] = [], head = 20_000n) =>
   ({
+    getBlockNumber: async () => head,
     getBalance: async (a: { blockNumber?: bigint }) => {
       asked.push(a.blockNumber);
       const v = balance();
@@ -26,6 +27,19 @@ describe("probeArchive", () => {
         ),
       ).toBe(true);
     expect(asked).toEqual([12_345n, 1n, 1n]);
+  });
+
+  test("a start block that is still young says nothing about old state: a block of a day ago is asked for", async () => {
+    const asked: (bigint | undefined)[] = [];
+    await probeArchive(
+      client(() => 0n, asked, 2_000_000n),
+      1_999_000n,
+    );
+    await probeArchive(
+      client(() => 0n, asked, 2_000_000n),
+      900_000n,
+    );
+    expect(asked).toEqual([1_500_000n, 900_000n]);
   });
 
   test("old state served: true; pruned state: false; anything else is thrown", async () => {
