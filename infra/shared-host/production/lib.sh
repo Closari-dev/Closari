@@ -174,6 +174,17 @@ old_nodes() {
     if old_node "$(env_value "$1" "$name")"; then printf '%s ' "$name"; fi
   done
 }
+# base-rpc.publicnode.com refuses to say anything about a transaction that it does not know yet (measured on 25 December 2026), so nobody
+# who sends one may ask it: the keeper sends through the node that TX_RPC names, the API through its only one.
+answers_for_transactions() { [ -n "$1" ] && [ "$(node_host "$1")" != base-rpc.publicnode.com ]; }
+keeper_sends_well() {
+  case $(env_value keeper TX_RPC) in
+    secondary) answers_for_transactions "$(env_value keeper RPC_URL_SECONDARY)" ;;
+    "" | primary) answers_for_transactions "$(env_value keeper RPC_URL)" ;;
+    *) return 1 ;;
+  esac
+}
+api_sends_well() { [ "$(env_value api RELAY_ENABLED)" = false ] || answers_for_transactions "$(env_value api RPC_URL)"; }
 # The stocks in packages/core/src/chain.ts, from which the site and the MCP server tell which stock a market is on:
 # "TICKER <Coinbase's token> <view or null>" a line.
 core_stocks() {

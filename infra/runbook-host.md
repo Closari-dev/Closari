@@ -114,7 +114,7 @@ Then the country map, which mainnet's locations need. It fetches one file of 5 M
     sudo bash -euc '. /opt/closari-mainnet/repo/infra/shared-host/production/lib.sh
       for s in indexer keeper; do set_env $s RPC_URL https://base-rpc.publicnode.com; set_env $s RESERVED_ALERT_BPS 1800; done
       set_env indexer RPC_ARCHIVE true; set_env indexer CONFIRMATIONS 10; set_env indexer REORG_WINDOW 9000; set_env indexer POLL_MS 2000
-      set_env keeper TICK_SECONDS 15; set_env keeper MIN_BALANCE_WEI 1000000000000000; set_env keeper BOUNTY_CLAIM_MIN 500000
+      set_env keeper TX_RPC secondary; set_env keeper TICK_SECONDS 15; set_env keeper MIN_BALANCE_WEI 1000000000000000; set_env keeper BOUNTY_CLAIM_MIN 500000
       set_env api RPC_URL https://mainnet.base.org; set_env api RPC_MAX_PER_SECOND 20; set_env api GEOFENCE_MODE strict
       set_env api RELAY_DAILY_GAS_WEI 500000000000000; set_env api RELAY_MIN_BALANCE_WEI 200000000000000
       set_env api RELAY_MIN_GROSS 250000; set_env api POOL_MIN_DEPOSIT 12000000'
@@ -135,6 +135,7 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 | --- | --- | --- |
 | `indexer`, `keeper` | `RPC_URL` | `https://base-rpc.publicnode.com`, already there. It must serve event logs, and Base's own public node serves none |
 | `indexer`, `keeper` | `RPC_URL_SECONDARY` | the registered node, entered by its owner: below. To start without one: `https://mainnet.base.org` |
+| `keeper` | `TX_RPC` | `secondary`, already there: its nonce, its sends and the receipts go through the second node, and through the first only when that one is silent. publicnode refuses to say anything about a transaction that it does not know yet |
 | `api` | `RPC_URL` | `https://mainnet.base.org`, already there, **never the registered node**: visitors make the API read, and could use up what settling needs. What a refusal looks like: after ten seconds quotes and trade builds answer `UPSTREAM_RPC` (502), relays too, `/v1/status` says `headOld`, and markets, prices and history go on |
 | `indexer` | `LAUNCH_DATE` | `2026-12-28` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
@@ -148,13 +149,13 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
     cd /opt/closari-mainnet/repo && for n in https://base-rpc.publicnode.com https://mainnet.base.org; do echo $n; printf %s $n | /opt/closari-mainnet/bin/bun run infra/shared-host/production/try-node.ts; done
     RPC_URL=https://mainnet.base.org /opt/closari-mainnet/bin/bun run api:rpc-limit
 
-*Good:* five times "ok" for the first one. The second one is MISSING the event logs and the 100 calls in one request, and nothing else: the API needs neither. The last command names a limit above 20 a second. *Otherwise* tell the launch before you go on: a node that refuses this host needs another one in its place.
+*Good:* the first one is MISSING "it says null for a transaction that nobody has sent" and nothing else: that is why nothing is sent through it. The second one is MISSING the event logs and the 100 calls in one request, and nothing else: neither the API nor the sending needs them. The last command names a limit above 20 a second. *Otherwise* tell the launch before you go on: a node that refuses this host needs another one in its place.
 
 **The registered node.** If the first node fails or changes its limits, nobody else serves the event logs: the keeper goes on settling and listing through `mainnet.base.org`, but finds no new traders to pay, and the site stands still. So its owner makes an account at a provider, an app for **Base mainnet** on a plan with event logs over at least 10,000 blocks (a free plan with 10 blocks will not do), and sets a monthly limit there. Then, in a terminal of their own:
 
     ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh node
 
-It asks for the address, which stays invisible, and tries it: chain 8453, new blocks, 10,000 blocks of event logs with 10 addresses, old state, 100 calls in one request. *Good:* five times "ok", then "saved in indexer.env and keeper.env". *Otherwise* it names what is MISSING and saves nothing.
+It asks for the address, which stays invisible, and tries it: chain 8453, new blocks, 10,000 blocks of event logs with 10 addresses, old state, null for a transaction that nobody has sent, 100 calls in one request. *Good:* six times "ok", then "saved in indexer.env and keeper.env". *Otherwise* it names what is MISSING and saves nothing.
 
 **To start without it,** and to change over later without losing data:
 
@@ -374,7 +375,8 @@ In this order, because the migrations can take rights away that an older API sti
 | 6 or 8 | "the site's vhost includes ..." or "has the root ..." is MISSING | Somebody has changed the vhost since step 1. Do step 1 again from the vhost as it is now |
 | 7 | The two sums differ | Do not go on. Send it again |
 | 4 | `enter-secrets.sh node`: "10000 blocks and 10 addresses" is MISSING | The plan allows too few blocks for event logs. Free plans often allow 10, which is two seconds of Base |
-| 4 | `enter-secrets.sh node`: "it is a node of Base" is MISSING | The app is for another network, or the address is not whole. If all five are MISSING, nobody answers at that address |
+| 4 | `enter-secrets.sh node`: "it is a node of Base" is MISSING | The app is for another network, or the address is not whole. If all six are MISSING, nobody answers at that address |
+| 4 | `enter-secrets.sh node`: "it says null for a transaction that nobody has sent" is MISSING | The keeper sends through this node, and would not learn what became of a transaction. Another provider |
 | 7 or 8 | "the record's views are the ones in packages/core/src/chain.ts" is MISSING | The checkout is the commit that was deployed. It has to be the one after `launch:docs` |
 | 7 or 8 | "that build is for Base, with a view for every stock" is MISSING | The build was made before `launch:docs`, or without the variables of step 7. `node apps/site/verification/bundle-check.mjs --mainnet` on the computer that built says which |
 | 7 or 8 | "no deployment of Robinhood Chain" is MISSING | `contracts/deployments/4663.json` lies in the checkout. Nothing of ours was ever deployed there: ask where it came from, then take it away |
@@ -386,6 +388,8 @@ In this order, because the migrations can take rights away that an older API sti
 | 8 | "the checkout has no local changes (...)" | It names the files. Look at `sudo git -C /opt/closari-mainnet/repo diff`, then `sudo git -C /opt/closari-mainnet/repo checkout -- <file>` |
 | 9 | "its newest block is ... s old" | That RPC stands still. Another provider into the settings |
 | 9 | "it holds ... ETH and needs ..." | Point A: the ETH is not there yet |
+| 8 | "keeper.env sends through a node ..." or "api.env has such a node ..." is MISSING | `TX_RPC=secondary` is not in `keeper.env`, or `base-rpc.publicnode.com` stands where transactions are sent: the block in step 3 |
+| 9 | A check says "no receipts" | The node that sends does not answer for an unknown transaction: as in the row above, or a provider that does the same |
 | 9 | "RPC_ARCHIVE is true, but no RPC serves old state" | Neither node of the indexer keeps it. `RPC_URL_SECONDARY` has to |
 | 9 | "eth_getLogs over ... blocks is refused" | `RPC_URL` serves no event logs, or too few blocks. `mainnet.base.org` serves none, so it can only be the second one |
 | 9 | "it is of chain 31337" or "of factory 0x..." | The database was filled from another deployment: `sudo $PWD/infra/shared-host/with-env.sh /etc/closari/indexer.env /opt/closari-mainnet/bin/bun run apps/indexer/src/main.ts --reset`, in the checkout |

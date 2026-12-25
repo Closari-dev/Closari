@@ -105,6 +105,19 @@ export async function tryNode(
       },
     ],
     [
+      // Base's largest public node answers "archive requests require a token" instead, and the keeper could not tell what became of
+      // a transaction that it has just sent. Asked by itself: in a batch that node says null now and then.
+      "it says null for a transaction that nobody has sent",
+      async () => {
+        const hash = `0x${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
+        for (const method of ["eth_getTransactionReceipt", "eth_getTransactionByHash"]) {
+          const r = (await post({ jsonrpc: "2.0", id: 1, method, params: [hash] })) as Reply;
+          if (r.error !== undefined || r.result !== null) return false;
+        }
+        return true;
+      },
+    ],
+    [
       `it answers ${NEEDS.batch} calls in one request`,
       async () => {
         const calls = Array.from({ length: NEEDS.batch }, (_, id) => ({

@@ -116,6 +116,8 @@ for s in "${SERVICES[@]}"; do
     need "$s.env names nodes of Base, none of Robinhood Chain${old:+ (change: $old)}" no_old_node "$s"
     if [ "$s" != mcp ]; then need "$s.env names the deployed factory" same_factory "$s"; fi
     case $s in indexer | keeper) need "$s.env starts at the deployment's block" same_block "$s" ;; esac
+    if [ "$s" = keeper ]; then need "keeper.env sends through a node that knows its transactions (TX_RPC=secondary, not base-rpc.publicnode.com)" keeper_sends_well; fi
+    if [ "$s" = api ]; then need "api.env has such a node for the relayer (RPC_URL, not base-rpc.publicnode.com)" api_sends_well; fi
     if [ "$s" = keeper ]; then need "keeper.env has the views of the record as TOKENS, not the stock tokens themselves" tokens_are_views; fi
   fi
   need "this build's $s has a --check" has_check "$s"

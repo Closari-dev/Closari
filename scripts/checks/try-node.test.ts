@@ -16,6 +16,8 @@ type Provider = {
   /** Answers for logs without an error, and with nothing. */
   silent: boolean;
   oldState: boolean;
+  /** What it says for a transaction that it does not know. */
+  unknown: "null" | "refusal" | "nothing";
   batch: number;
   age: number;
 };
@@ -24,6 +26,7 @@ const good: Provider = {
   logs: { blocks: 10_000, addresses: 10 },
   silent: false,
   oldState: true,
+  unknown: "null",
   batch: 100,
   age: 1,
 };
@@ -48,6 +51,11 @@ function provider(p: Provider, path = "/v2/s3cretKey"): string {
         return no("your plan allows fewer blocks: https://provider.test/v2/s3cretKey");
       const hit = !p.silent && from <= CHANGED && to >= CHANGED;
       return yes(hit ? [{ address: NVDA, blockNumber: `0x${CHANGED.toString(16)}` }] : []);
+    }
+    if (method.startsWith("eth_getTransaction")) {
+      if (!/^0x[0-9a-f]{64}$/.test(params[0] as string)) return no("no hash");
+      if (p.unknown === "refusal") return no("Archive requests require a personal token");
+      return p.unknown === "null" ? yes(null) : { jsonrpc: "2.0", id };
     }
     const at = params[1] as string;
     if (at !== "latest" && !p.oldState) return no("missing trie node");
@@ -83,6 +91,10 @@ test("a node that does all of it passes, and each thing that it lacks is named",
   // One that answers "nothing happened" where something did.
   expect(await lacks({ silent: true })).toEqual(logs);
   expect(await lacks({ oldState: false })).toEqual(["it keeps old state (an archive node)"]);
+  for (const unknown of ["refusal", "nothing"] as const)
+    expect(await lacks({ unknown })).toEqual([
+      "it says null for a transaction that nobody has sent",
+    ]);
   expect(await lacks({ batch: 50 })).toEqual(["it answers 100 calls in one request"]);
 });
 
@@ -103,7 +115,7 @@ test("the program takes the address on stdin, repeats it nowhere, and ends with 
   };
   const fine = await run({});
   expect(fine.code).toBe(0);
-  expect(fine.text.match(/^ {2}ok {7}/gm)?.length).toBe(5);
+  expect(fine.text.match(/^ {2}ok {7}/gm)?.length).toBe(6);
   const poor = await run({ logs: { blocks: 10, addresses: 10 } });
   expect(poor.code).toBe(1);
   expect(poor.text).toContain("MISSING  it gives the event logs");

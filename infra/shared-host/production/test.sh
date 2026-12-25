@@ -280,6 +280,7 @@ run_script prepare-mainnet.sh ''
 [ "$(stat -c %a /etc/closari/backup.env)" = 600 ] && [ -e "/etc/systemd/system/closari-backup@.service" ]
 ok "the backup's settings are root's alone, and its unit is there" $?
 
+grep -qx TX_RPC=secondary $E/keeper.env; ok "the keeper sends through its second node" $?
 k=$(sed -n 's/^KEEPER_PRIVATE_KEY=//p' $E/keeper.env)
 has "the keeper's address is printed" "0xADDRESS${k: -6}"
 hasnt "its key is not" "$k"
@@ -570,6 +571,16 @@ refuses "a deployment of Robinhood Chain" "no deployment of Robinhood Chain" cp 
 refuses "a record that says 4663" "a deployment on Base, with a factory" sed -i 's/"chainId": 8453/"chainId": 4663/' $R/contracts/deployments/8453.json
 refuses "a node of Robinhood Chain" "keeper.env names nodes of Base, none of Robinhood Chain (change: RPC_URL_SECONDARY )" sed -i 's|^RPC_URL_SECONDARY=.*|RPC_URL_SECONDARY=https://rpc.mainnet.chain.robinhood.com|' $E/keeper.env
 refuses "the API's node of Robinhood Chain" "api.env names nodes of Base" sed -i 's|^RPC_URL=.*|RPC_URL=https://robinhood-mainnet.g.test/v2/k|' $E/api.env
+refuses "a keeper that sends through publicnode" "keeper.env sends through a node that knows its transactions (TX_RPC=secondary" sed -i '/^TX_RPC=/d; s|^RPC_URL=.*|RPC_URL=https://base-rpc.publicnode.com|' $E/keeper.env
+refuses "publicnode as the second one" "keeper.env sends through a node" sed -i 's|^RPC_URL_SECONDARY=.*|RPC_URL_SECONDARY=https://BASE-RPC.publicnode.com/|' $E/keeper.env
+refuses "a TX_RPC that means nothing" "keeper.env sends through a node" sed -i 's/^TX_RPC=.*/TX_RPC=both/' $E/keeper.env
+refuses "a relayer that sends through publicnode" "api.env has such a node for the relayer" sed -i 's|^RPC_URL=.*|RPC_URL=https://base-rpc.publicnode.com|' $E/api.env
+# The two nodes the other way round are fine, and so is an API that sends nothing.
+ready_host
+sed -i 's|^TX_RPC=.*|TX_RPC=primary|; s|^RPC_URL=.*|RPC_URL=https://node-a.test|; s|^RPC_URL_SECONDARY=.*|RPC_URL_SECONDARY=https://base-rpc.publicnode.com|' $E/keeper.env
+sed -i 's|^RELAY_ENABLED=.*|RELAY_ENABLED=false|; s|^RPC_URL=.*|RPC_URL=https://base-rpc.publicnode.com|' $E/api.env
+run_script switch-to-mainnet.sh '' --dry-run
+hasnt "neither is refused" "MISSING"
 refuses "Coinbase's tokens as TOKENS" "keeper.env has the views of the record as TOKENS" sed -i 's/^TOKENS=.*/TOKENS=0xb20000000000000000000078ee7ce2fE4908108C/' $E/keeper.env
 refuses "core's list without a view" "packages/core/src/chain.ts" sed -i "s/\"$VIEW3\"/null/" $R/packages/core/src/chain.ts
 refuses "a keeper without the rule for left-out days" "keeper leaves out dividend payment days" rm $R/apps/keeper/src/keeper.ts
