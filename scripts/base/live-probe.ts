@@ -249,7 +249,8 @@ export async function probe(rpc = process.env.BASE_RPC ?? "https://mainnet.base.
     const view = getCreate2Address({ from: hub, salt: pad("0x00"), bytecode: viewCode(b20) });
     views[s] = view;
     call(
-      ...([`${s}: view`, hub, "StockViews", "create", [b20]] as const),
+      ...([`${s}: view`, hub, "StockViews", "create"] as const),
+      [b20],
       equals("StockViews", "create", view),
       true,
     );
