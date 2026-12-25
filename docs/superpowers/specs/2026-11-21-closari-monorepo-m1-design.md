@@ -496,7 +496,8 @@ The indexer, API and monitor (M5a) read the frozen interfaces and the full contr
 
 - Change: two new contracts in `contracts/src/base/`. A `StockView` answers the four reads of `IStockToken` for
   one B20 stock token on Base: `uiMultiplier`, `newUIMultiplier` and `effectiveAt` from the token, `oraclePaused` from
-  Coinbase's oracle registry. `StockViews` makes the views and stands where `StockTokenAllowList` expects its beacon. No
+  Coinbase's oracle registry. `StockViews` makes the views and stands where `StockTokenAllowList` expects its beacon. A view
+  answers only when `StockViews.viewOf` names it, else it reverts `NotFromHub` (review of 2026-12-25). No
   existing contract, interface or signature changes, and the code hashes of the eleven contracts that a deploy creates stay.
 - Why: Closari moves to Base (user decision of 2026-12-25). The stock tokens there have no `oraclePaused()` and no beacon
   proxy, so the existing reads would revert (Chainlink settlement spec §8.5, C45).

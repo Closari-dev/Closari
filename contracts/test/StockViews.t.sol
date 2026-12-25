@@ -189,6 +189,21 @@ contract StockViewsTest is BaseStockFixture {
     }
 }
 
+/// @dev A forged view: its constructor writes any two values into its storage and leaves a copy of the genuine code behind.
+///      So it has the genuine code hash and the genuine HUB().
+contract ForgedView {
+    address internal _token;
+    address internal _registry;
+
+    constructor(address genuine, address token_, address registry_) {
+        (_token, _registry) = (token_, registry_);
+        bytes memory code = genuine.code;
+        assembly ("memory-safe") {
+            return(add(code, 0x20), mload(code))
+        }
+    }
+}
+
 /// @dev A B20 look-alike that writes and calls back when it is read.
 contract WritingToken {
     IMarketFactory internal immutable FACTORY;
@@ -396,15 +411,127 @@ contract StockViewsDayTest is BaseStockFixture {
         assertFalse(ok);
     }
 
+    function _forged() internal returns (address forged, MockOracleRegistry own) {
+        own = new MockOracleRegistry();
+        forged = address(new ForgedView(address(nvda), address(b20), address(own)));
+    }
+
+    function _refusesEveryRead(address v) internal view {
+        bytes[4] memory reads = [
+            abi.encodeCall(IStockToken.uiMultiplier, ()),
+            abi.encodeCall(IStockToken.newUIMultiplier, ()),
+            abi.encodeCall(IStockToken.effectiveAt, ()),
+            abi.encodeCall(IStockToken.oraclePaused, ())
+        ];
+        for (uint256 i; i < 4; ++i) {
+            (bool ok, bytes memory ret) = v.staticcall(reads[i]);
+            assertFalse(ok, "a forged view answered");
+            assertEq(ret, abi.encodeWithSelector(StockView.NotFromHub.selector));
+        }
+    }
+
+    /// Found by the review of 2026-12-25. A forged view with the real token and its maker's own registry passes the code
+    /// hash, HUB() and token(). It must not answer, so no day can be listed with it.
+    function test_forgedView_answersNothing_andCannotBeListed() public {
+        (address forged, MockOracleRegistry own) = _forged();
+        assertTrue(allowList.isGenuine(forged), "the code hash cannot tell");
+        assertEq(StockView(forged).HUB(), address(hub));
+        assertEq(StockView(forged).token(), address(b20));
+        _refusesEveryRead(forged);
+        own.setOraclePaused(address(b20), true);
+        _refusesEveryRead(forged);
+
+        // KNOWN: setAsset reads nothing of the token, so it takes the forged view. `viewOf` is what tells them apart.
+        assertTrue(hub.viewOf(address(b20), address(own)) != forged);
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        vm.prank(timelock);
+        allowList.setAsset(forged, a);
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(NVDA_PRICE);
+        vm.prank(lister);
+        vm.expectRevert(StockView.NotFromHub.selector);
+        factory.listDay(forged, FRI);
+    }
+
+    /// The same copy with the genuine registry, and the hub's own view without a token.
+    function test_onlyTheViewThatTheHubNamesAnswers() public {
+        _refusesEveryRead(address(new ForgedView(address(nvda), address(b20), address(registry))));
+        _refusesEveryRead(vm.computeCreateAddress(address(hub), 1));
+        assertEq(StockView(address(nvda)).uiMultiplier(), b20.uiMultiplier());
+    }
+
+    /// Even if a day were listed with one (here the hub is made to say yes for a moment), nobody could trade on it or decide
+    /// it by a pause in their own registry. It ends like any day without a price.
+    function test_forgedView_onAListedDay_neitherTradesNorSettles() public {
+        (address forged, MockOracleRegistry own) = _forged();
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        vm.prank(timelock);
+        allowList.setAsset(forged, a);
+        bytes memory ask = abi.encodeCall(hub.viewOf, (address(b20), address(own)));
+        vm.mockCall(address(hub), ask, abi.encode(forged));
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(NVDA_PRICE);
+        vm.prank(lister);
+        LMSRMarket m = LMSRMarket(factory.listDay(forged, FRI)[0]);
+        vm.clearMockedCalls();
+
+        vm.prank(alice);
+        vm.expectRevert(StockView.NotFromHub.selector);
+        m.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
+        own.setOraclePaused(address(b20), true);
+        uint80 rid = _roundAt(NVDA_PRICE, FC - 60);
+        vm.warp(FS);
+        vm.expectRevert(StockView.NotFromHub.selector);
+        so.settleClose(forged, FRI, rid);
+        vm.warp(FC + so.SETTLE_WINDOW() + 1);
+        so.voidExpired(forged, FRI);
+        so.settleMarkets(forged, FRI, 0, 7);
+        assertEq(_reason(m), uint8(ISettlementOracle.VoidReason.NO_PRICE));
+    }
+
+    /// After a halt of Base's sequencer the chain's clock can be behind the real one. Trades count by the chain's clock, so
+    /// somebody can buy with knowledge of the open (KNOWN). By the same clock the guardian can still void.
+    function test_chainClockBehind_theGuardianCanStillVoid() public {
+        LMSRMarket m = _day();
+        vm.warp(FRI_OPEN - 10 minutes); // the real time may already be after the open
+        _buy(m);
+        address[] memory mk = factory.marketsOf(address(nvda), FRI);
+        vm.warp(FRI_OPEN - 1);
+        for (uint256 i; i < mk.length; ++i) {
+            vm.prank(guardian);
+            factory.guardianVoid(mk[i], keccak256("sequencer halt"));
+        }
+        vm.prank(alice);
+        vm.expectRevert(ILMSRMarket.NotTrading.selector);
+        m.buy(1, 1e6, type(uint256).max, type(uint64).max, address(0));
+        assertEq(_reason(m), uint8(ISettlementOracle.VoidReason.GUARDIAN));
+        _paidOut(m);
+    }
+
+    /// From the chain's own halt time on it is too late for that.
+    function test_chainClockAtTheHalt_theGuardianIsTooLate() public {
+        LMSRMarket m = _day();
+        vm.warp(FRI_OPEN);
+        vm.prank(guardian);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.PastHalt.selector, address(m)));
+        factory.guardianVoid(address(m), keccak256("sequencer halt"));
+    }
+
     /// Coinbase moves to another registry while a day is live. The day keeps its own; a new view is listed afterwards.
     function test_newRegistry_aLiveDayKeepsItsOwn() public {
         LMSRMarket m = _day();
         MockOracleRegistry next = new MockOracleRegistry();
-        vm.prank(timelock);
+        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
+        IStockTokenAllowList.Asset memory off = _asset(false, BUDGET);
+        // One batch of the timelock.
+        vm.startPrank(timelock);
         hub.setRegistry(IOracleRegistry(address(next)));
-        next.setOraclePaused(address(b20), true);
-        _buy(m); // what the new one says does not reach the day
         address v = hub.create(address(b20));
+        allowList.setAsset(address(nvda), off);
+        allowList.setAsset(v, a);
+        vm.stopPrank();
+        next.setOraclePaused(address(b20), true);
+        _buy(m); // what the new one says does not reach the day, and neither does the old view's leaving the list
         assertTrue(v != address(nvda));
         assertEq(StockView(v).token(), address(b20));
         assertEq(address(StockView(v).registry()), address(next));
@@ -414,9 +541,9 @@ contract StockViewsDayTest is BaseStockFixture {
         _paidOut(m);
 
         next.setOraclePaused(address(b20), false);
-        IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
-        vm.prank(timelock);
-        allowList.setAsset(v, a);
+        vm.prank(lister);
+        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.AssetNotListed.selector, address(nvda)));
+        factory.listDay(address(nvda), MON);
         vm.prank(lister);
         assertTrue(factory.listDay(v, MON)[0] != address(0));
     }
