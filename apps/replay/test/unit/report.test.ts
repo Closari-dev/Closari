@@ -239,7 +239,7 @@ describe("a gate passes only on data", () => {
       others: [day(21, -1.334), day(18, -1.245), day(21, -1.214)],
     };
     const text = renderReport(r);
-    // Word for word what the site, the API and the MCP server show.
+    // The old chain keeps its coin. The site shows the figures of Base's dataset.
     expect(text).toContain(
       "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.",
     );

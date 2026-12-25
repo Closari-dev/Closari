@@ -1,5 +1,6 @@
 // The chains whose feeds a dataset can come from. A dataset of Robinhood Chain names none in its manifest: it is older
 // than this file, and its hash must not change.
+import { chain } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
 
 type Address = `0x${string}`;
@@ -26,29 +27,18 @@ export const ROBINHOOD: ChainInfo = {
   assets: config.assets,
 };
 
-/** Read on the chain on 2026-12-25. The feeds are Chainlink's proxies: the share's price times the token's multiplier, 8
- *  decimals. An aggregator behind a proxy answers no contract, so nothing here reads one. */
+/** The feeds are Chainlink's proxies: the share's price times the token's multiplier, 8 decimals. An aggregator behind a
+ *  proxy answers no contract, so nothing here reads one. */
 export const BASE: ChainInfo = {
-  id: 8453,
-  name: "Base",
-  coin: "USDC",
-  publicRpc: "https://mainnet.base.org",
+  id: chain.BASE.id,
+  name: chain.BASE.name,
+  coin: chain.COIN.symbol,
+  publicRpc: chain.BASE.publicRpcUrl,
   blocksPerSecond: 5,
   registry: "0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD",
-  assets: {
-    NVDA: {
-      token: "0xb20000000000000000000078ee7ce2fE4908108C",
-      clFeed: "0x04689a41629776563E6822F76f2e57D148d28513",
-    },
-    TSLA: {
-      token: "0xb2000000000000000000001e800a7f5189430cD0",
-      clFeed: "0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",
-    },
-    PLTR: {
-      token: "0xb2000000000000000000007d16372840dF4dAbbe",
-      clFeed: "0xe4A7ae370fbaed5B05F9bA1af56D2B5E10c8A0a5",
-    },
-  },
+  assets: Object.fromEntries(
+    chain.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, { token, clFeed: feed }]),
+  ),
 };
 
 const CHAINS = [ROBINHOOD, BASE];

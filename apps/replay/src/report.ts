@@ -537,8 +537,8 @@ function voidSentence({ voids: { markets, voided } }: Section): string | null {
 const cents = (x: number) => Math.abs(x).toFixed(2);
 const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
 
-/** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
- *  and the MCP server show the same sentence. */
+/** Others than the team may deposit, so the report says what the simulation of the launch profile found. What the site, the
+ *  API and the MCP server show has to come from here. */
 function poolText({ simulated, stocks, budget }: Section, r: Report): string[] {
   if (!simulated) return [];
   const { atStake, base, others } = simulated;
