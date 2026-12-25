@@ -11,7 +11,7 @@ describe("kill criteria (D43)", () => {
     );
   });
 
-  test("a market is active in a day from 10 trades or 1,000 USDG of volume", () => {
+  test("a market is active in a day from 10 trades or 1,000 USDC of volume", () => {
     expect(KILL_CRITERIA.activeMarket).toEqual({ minTrades: 10, minGross: "1000000000" });
   });
 

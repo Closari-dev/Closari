@@ -4,6 +4,12 @@ import type { StateName, VoidReasonName } from "./enums.ts";
 
 export const SETTLEMENT_RULE =
   "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
+/** Said wherever a price could be taken for the share's. */
+export const TOKEN_PRICE =
+  "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
+/** Which days are left out (calendar/left-out.ts). The keeper's rule and the guardian's, not one of the contracts. */
+export const LEFT_OUT_DAYS =
+  "Closari's keeper lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the trading day before a split, and the guardian blocks such a day. If somebody else lists it before the block, the day voids when the change or the pause is there at its settlement.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =

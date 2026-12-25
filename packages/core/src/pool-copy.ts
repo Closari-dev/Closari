@@ -17,33 +17,33 @@ export const LOSE_ALL =
   "You can lose money, up to all of it. The pool takes the other side of every trade.";
 /** The public form of the simulation's result. Never shorten or soften it. */
 export const SIMULATION =
-  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.";
-/** `dayBudget`: what the markets of a day can use by the settings in force, in USDG base units; null when not known. */
+  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDC a day. It used prices from another chain, not from Base.";
+/** `dayBudget`: what the markets of a day can use by the settings in force, in USDC base units; null when not known. */
 export function dailyUse(dayBudget: bigint | string | null): string {
   const amount =
     dayBudget === null
       ? "The markets use a part of the pool every trading day, whatever its size; how much could not be read now."
-      : `The markets use up to ${usdgText(BigInt(dayBudget))} USDG a day of the pool, whatever its size.`;
+      : `The markets use up to ${usdgText(BigInt(dayBudget))} USDC a day of the pool, whatever its size.`;
   return `${amount} The rest lies unused in the contracts and brings in nothing.`;
 }
 /** What the guardian can move without a notice (docs/guardian-voids.md). */
 export const GUARDIAN_VOID =
   "The guardian, also the team, can void a market before trading ends; that can move money between traders and the pool.";
-/** Not "nobody can stop withdrawals": free cash, the settlement and the issuer of USDG can. */
+/** Not "nobody can stop withdrawals": free cash, the settlement and the issuer of USDC can. */
 export const CLOSING =
-  "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.";
+  "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of USDC, can freeze the pool's address, pause USDC for everybody and replace USDC's contract code.";
 /** Deposits are priced at the open markets' best case, withdrawals at their worst (poolMath.depositQuote). */
 export const ENTRY_COST =
   "A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time is after the day's settlement and before the next day's opening trade.";
-/** For one amount: what its shares are worth right after the deposit, in USDG base units. */
+/** For one amount: what its shares are worth right after the deposit, in USDC base units. */
 export const entryText = (worth: bigint | string): string =>
-  `Right after the deposit your shares would be worth ${usdgText(BigInt(worth))} USDG.`;
+  `Right after the deposit your shares would be worth ${usdgText(BigInt(worth))} USDC.`;
 /** The same with what it costs, for a deposit that costs more than its limit. */
 export const entryCostText = (q: { worth: bigint; cost: bigint; costBps: number }): string =>
-  `${entryText(q.worth)} That is ${usdgText(q.cost)} USDG (${(q.costBps / 100).toFixed(2)}%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.`;
+  `${entryText(q.worth)} That is ${usdgText(q.cost)} USDC (${(q.costBps / 100).toFixed(2)}%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.`;
 /** Before a deposit that costs more than 1% at once and at most 3%: the depositor has to agree to it. */
 export const confirmEntryText = (q: { worth: bigint; cost: bigint }): string =>
-  `${entryText(q.worth)} ${usdgText(q.cost)} USDG go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.`;
+  `${entryText(q.worth)} ${usdgText(q.cost)} USDC go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.`;
 /** Above 3%. `reopensAt`: when the day is settled, in words, for example "16:05 ET"; null when not known. */
 export const refusedEntryText = (reopensAt: string | null): string =>
   `Open trades stretch the pool's price: this deposit would cost more than 3% at once. Try again after ${reopensAt ?? "the day's settlement"}${reopensAt ? ", when the day is settled" : ""}.`;
@@ -51,9 +51,9 @@ export const FREEZE_RULE =
   "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.";
 export const QUEUE_RULE =
   "A queued withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.";
-/** `minRequest`: the pool's MIN_REQUEST in USDG base units; null when not read. */
+/** `minRequest`: the pool's MIN_REQUEST in USDC base units; null when not read. */
 export function smallHolding(minRequest: bigint | string | null): string {
-  const less = minRequest === null ? "a small amount" : `${usdgText(BigInt(minRequest))} USDG`;
+  const less = minRequest === null ? "a small amount" : `${usdgText(BigInt(minRequest))} USDC`;
   return `Shares worth less than ${less} cannot be queued. When others have queued so much that the queue takes all of the free cash, whoever holds less has to wait until the evening's last settlement.`;
 }
 /** Beside the tick. */
@@ -87,7 +87,7 @@ export function changesText(
   return `${when} the team can raise the budgets, choose another price source and ${fee}. If the team's keys were stolen, ${part} could be at risk in one day.`;
 }
 
-/** The least deposit of anybody but the team, in USDG base units: somewhat more than the 10 USDG from which on shares can be
+/** The least deposit of anybody but the team, in USDC base units: somewhat more than the 10 USDC from which on shares can be
  *  queued, so that a small loss does not take a depositor below that at once. A rule of the API and the site, not of the contract; the
  *  API's POOL_MIN_DEPOSIT can set another one, which `/v1/pool` names. */
 export const MIN_DEPOSIT = 12_000_000n;
@@ -101,12 +101,12 @@ export function minimumsText(
   const least =
     minRequest === null
       ? "A queued withdrawal has a least worth too, which could not be read now"
-      : `A queued withdrawal must be worth at least ${usdgText(BigInt(minRequest))} USDG at the current value`;
-  return `A deposit is at least ${usdgText(BigInt(minDeposit))} USDG. ${least}; whoever holds less leaves by the instant withdrawal, with ${fee}.`;
+      : `A queued withdrawal must be worth at least ${usdgText(BigInt(minRequest))} USDC at the current value`;
+  return `A deposit is at least ${usdgText(BigInt(minDeposit))} USDC. ${least}; whoever holds less leaves by the instant withdrawal, with ${fee}.`;
 }
 
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
-export const DISCLOSURE_VERSION = "2026-12-24.3";
+export const DISCLOSURE_VERSION = "2026-12-25.1";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
 /** The figures in force; null for each one that could not be read, and then the text says so. */
 export type DisclosureFigures = {

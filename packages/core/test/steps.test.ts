@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { calendar, steps } from "../src/index.ts";
+import { calendar, chain, steps } from "../src/index.ts";
 
 const ROOT = join(import.meta.dir, "../../..");
 const E18 = 10n ** 18n;
@@ -37,7 +37,7 @@ describe("the list of known ex-days", () => {
     const { assets } = JSON.parse(
       readFileSync(join(ROOT, "contracts/config/assets.4663.json"), "utf8"),
     ) as { assets: Record<string, { token: string }> };
-    for (const e of steps.EX_DAYS) {
+    for (const e of steps.exDaysOf(4663)) {
       expect(calendar.sessionFor(e.day)).not.toBeNull();
       expect(e.token.toLowerCase()).toBe(assets[e.ticker]?.token.toLowerCase() as string);
       expect(e.source).toStartWith("https://");
@@ -70,6 +70,22 @@ describe("how far the list was checked", () => {
     const tokens = steps.STEP_CHECKS.map((c) => c.token.toLowerCase());
     expect(new Set(tokens).size).toBe(tokens.length);
     for (const e of steps.EX_DAYS) expect(tokens).toContain(e.token.toLowerCase());
+  });
+  test("each chain has its own tokens; a test network and a local node get all", () => {
+    const base = steps.stepChecksOf(chain.BASE.id);
+    expect(base.map((c) => [c.ticker, c.token])).toEqual(
+      chain.LAUNCH_STOCKS.map((s) => [s.ticker, s.token]),
+    );
+    // The company's dates hold for any token; they do not cover payment days, and each entry says so.
+    for (const c of base) expect(c.open).toContain("on its payment day, not on the ex-day");
+    expect(steps.exDaysOf(chain.BASE.id)).toEqual([]);
+    expect(steps.exDaysOf(4663)).toEqual([ex]);
+    for (const c of steps.stepChecksOf(4663))
+      expect(base.map((b) => b.token)).not.toContain(c.token);
+    for (const id of [46630, 31337]) {
+      expect(steps.stepChecksOf(id)).toBe(steps.STEP_CHECKS);
+      expect(steps.exDaysOf(id)).toBe(steps.EX_DAYS);
+    }
   });
   test("the days left: 0 on the last day, then below", () => {
     const c = { ...(steps.STEP_CHECKS[0] as steps.StepCheck), checkedUntil: "2027-02-26" };

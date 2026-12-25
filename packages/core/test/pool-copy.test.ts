@@ -41,17 +41,17 @@ describe("pool copy", () => {
     const d = C.poolDisclosure(TODAY);
     expect(d.points).toEqual([
       "You can lose money, up to all of it. The pool takes the other side of every trade.",
-      "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDG a day.",
-      "The markets use up to 9 USDG a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.",
+      "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDC a day. It used prices from another chain, not from Base.",
+      "The markets use up to 9 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.",
       "The open markets together can use at most 20% of the pool.",
       "With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If the team's keys were stolen, up to 50% of the pool could be at risk in one day.",
       "The guardian, also the team, can void a market before trading ends; that can move money between traders and the pool.",
       "A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time is after the day's settlement and before the next day's opening trade.",
       "The contracts have not had an external review yet.",
-      "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. The issuer of USDG can freeze the pool's address.",
+      "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of USDC, can freeze the pool's address, pause USDC for everybody and replace USDC's contract code.",
       "Once a market of the day has traded, deposits pause from 9:00 ET until the day's traded markets are settled.",
       "A queued withdrawal has no fee and cannot be cancelled. It is paid, oldest first, when the day's traded markets are settled, or once 24 hours have passed and no traded market is open, as far as the pool's free cash covers it.",
-      "Shares worth less than 10 USDG cannot be queued. When others have queued so much that the queue takes all of the free cash, whoever holds less has to wait until the evening's last settlement.",
+      "Shares worth less than 10 USDC cannot be queued. When others have queued so much that the queue takes all of the free cash, whoever holds less has to wait until the evening's last settlement.",
     ]);
     expect(d.accept).toBe("I have read this. I can lose all of the money that I deposit.");
     expect(d.version).toMatch(/^\d{4}-\d{2}-\d{2}\.\d+$/);
@@ -59,7 +59,7 @@ describe("pool copy", () => {
 
   test("the day's use of the pool names the amount in force, and none when it is not known", () => {
     const amounts = [9_000_000n, "10500000", 1_260_000_000n].map((x) => C.dailyUse(x));
-    expect(amounts.map((t) => /up to ([\d.,]+) USDG a day/.exec(t)?.[1])).toEqual([
+    expect(amounts.map((t) => /up to ([\d.,]+) USDC a day/.exec(t)?.[1])).toEqual([
       "9",
       "10.5",
       "1,260",
@@ -76,17 +76,17 @@ describe("pool copy", () => {
       "At once, for there is no delay now, the team can",
     );
     expect(C.entryText("944270000")).toBe(
-      "Right after the deposit your shares would be worth 944.27 USDG.",
+      "Right after the deposit your shares would be worth 944.27 USDC.",
     );
     expect(C.confirmEntryText({ worth: 97_600_000n, cost: 2_400_000n })).toBe(
-      "Right after the deposit your shares would be worth 97.6 USDG. 2.4 USDG go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.",
+      "Right after the deposit your shares would be worth 97.6 USDC. 2.4 USDC go to those who are in the pool already. If you wait until after the day's settlement, a deposit does not have this cost.",
     );
     expect(C.refusedEntryText("16:05 ET")).toEndWith(
       "Try again after 16:05 ET, when the day is settled.",
     );
     expect(C.refusedEntryText(null)).toEndWith("Try again after the day's settlement.");
     expect(C.entryCostText({ worth: 944_270_000n, cost: 55_730_000n, costBps: 558 })).toBe(
-      "Right after the deposit your shares would be worth 944.27 USDG. That is 55.73 USDG (5.58%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.",
+      "Right after the deposit your shares would be worth 944.27 USDC. That is 55.73 USDC (5.58%) less than you pay, because open trades stretch the pool's price. It settles minutes after the bell.",
     );
     expect(C.dayLimit(1_250)).toContain("at most 12.5% of the pool");
     const none = C.poolDisclosure({
@@ -104,7 +104,7 @@ describe("pool copy", () => {
   test("the minimums", () => {
     expect(C.MIN_DEPOSIT).toBe(12_000_000n);
     expect(C.minimumsText(C.MIN_DEPOSIT, "10000000", 25)).toBe(
-      "A deposit is at least 12 USDG. A queued withdrawal must be worth at least 10 USDG at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
+      "A deposit is at least 12 USDC. A queued withdrawal must be worth at least 10 USDC at the current value; whoever holds less leaves by the instant withdrawal, with its 0.25% fee.",
     );
     expect(C.minimumsText("5000000", null, null)).toContain("could not be read now; whoever");
   });

@@ -1,5 +1,5 @@
 // The growth targets and safety stops of Backend §12 (M8 spec D43, §10.3), in one table: /v1/stats evaluates them and
-// the site's stats page words them. Days count from the launch date D. Volumes are USDG base units as decimal strings,
+// the site's stats page words them. Days count from the launch date D. Volumes are USDC base units as decimal strings,
 // the form the API sends.
 
 /** Below the threshold on day D + offsetDays: the pivot decided in advance. */
@@ -8,7 +8,7 @@ export type Threshold =
   | { metric: "cumulativeVolume"; offsetDays: number; threshold: string }
   | { metric: "activeMarkets7dAvg"; offsetDays: number; threshold: number };
 
-/** None for the small launch of 2026-12-28 (user decision, 2026-12-24): with three markets a day and a pool of 100 USDG the
+/** None for the small launch of 2026-12-28 (user decision, 2026-12-24): with three markets a day and a pool of 100 USDC the
  *  figures of the large launch say nothing. Those stay on record in the M8 spec, §10.3. */
 const thresholds: readonly Threshold[] = [];
 /** Shown while there are none. */
