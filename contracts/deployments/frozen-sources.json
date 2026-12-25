@@ -1,7 +1,7 @@
 {
   "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
   "reviewedTree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
-  "review": "pending: a fresh reader approved StockView and StockViews on 2026-12-25 with conditions, one of them a change of StockView, and has not read the changed tree yet. The eleven other contracts were approved in two internal reviews on 2026-12-24 and have the same code (reviewed-code-hashes.json). Internal reviews do not replace an outside audit",
+  "review": "two internal readings of 2026-12-25 by a reader who had not written it: approved with conditions outside the source. They cover StockView and StockViews. The eleven other contracts were approved in two internal reviews on 2026-12-24 and have the same code (reviewed-code-hashes.json). An internal review does not replace an outside audit",
   "sourcesSha256": "a1719bc1e8ba04931ef0fbb6b8574463ef8be4d982ab7dd000c57243ce3d5817",
   "history": [
     {
