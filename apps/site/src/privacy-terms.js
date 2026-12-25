@@ -28,7 +28,7 @@ export const privacy = (site) => ({
     ],
     [
       "Your IP address and your country",
-      "The API uses your IP address to limit how many requests one connection can make. It holds the address in memory only; the database has no place for it. The web server works out your country from the address with a list of its own and asks nobody else. The country decides whether buying and pool deposits are open to you, and it is not stored in the database. The web server can write requests to its log, with your IP address, the time and the address of the page or of the API call, which can contain your wallet’s address. The API’s own log can hold the address of a call that failed, without your IP address." +
+      "The API uses your IP address to limit how many requests one connection can make. It holds the address in memory only; the database has no place for it. The web server works out your country from the address with a list of its own and asks nobody else. The country decides whether buying and pool deposits are open to you, and it is not stored in the database. The web server logs requests for the site’s pages, with your IP address, the time and the page, and keeps that log for about two weeks. Requests to the API are left out of it, because their address can contain your wallet’s address. Only when such a request fails there, the error log can hold both. The API’s own log can hold the address of a call that failed, without your IP address." +
         (site === "mainnet"
           ? ""
           : " The faucet of the test network keeps, for a day, fingerprints of the accounts and connections that got test money, and never the addresses themselves."),

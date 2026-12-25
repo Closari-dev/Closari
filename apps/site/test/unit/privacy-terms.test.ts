@@ -69,10 +69,13 @@ describe("privacy", () => {
     const nginx = file("infra/shared-host/production/nginx-locations.conf");
     expect(nginx).toContain("proxy_set_header X-Closari-Country $closari_country;");
     expect(nginx).toContain('proxy_set_header X-Closari-Region "";');
-    // Whether and how the server logs is set on the host, not here: the page says only that it can.
-    expect(nginx).not.toMatch(/^\s*access_log/m);
+    // Every call that goes on to the API or the MCP server stays out of the access log: its path can hold a wallet's address.
+    // How long the log of the site's pages is kept is set on the host (logrotate, 14 days on 2026-12-25).
+    const passing = nginx.split(/^location /m).filter((block) => block.includes("proxy_pass "));
+    expect(passing).toHaveLength(3);
+    for (const block of passing) expect(block).toMatch(/^ {4}access_log off;$/m);
     expect(section(page, "Your IP address and your country")).toContain(
-      "The web server can write requests to its log",
+      "Requests to the API are left out of it",
     );
   });
 
