@@ -226,6 +226,7 @@ describe("a gate passes only on data", () => {
     );
     expect(text).toContain("At most 6 USDC a day were at stake");
     expect(text).toContain("the rule for the limit is older than this data");
+    expect(text).toContain("with the real feeds and mock tokens that give the recorded states");
     expect(text).not.toContain("The limit of one gate was set after its result was seen");
     expect(text).not.toContain("was set after the result was known");
     expect(text).not.toMatch(/USDG|NaN|undefined|null|Infinity|production/);

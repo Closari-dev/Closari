@@ -324,7 +324,8 @@ function section(
     }),
     gate({
       id: "fork-mismatches",
-      name: "The same on a fork of the chain, with the real feeds and tokens",
+      // forge does not have the stock tokens of a chain with a registry: mocks say there what the real ones said.
+      name: `The same on a fork of the chain, with the real feeds and ${chainOf(d.manifest.chain).registry === null ? "tokens" : "mock tokens that give the recorded states"}`,
       rule: "at most",
       unit: "count",
       limit: 0,
