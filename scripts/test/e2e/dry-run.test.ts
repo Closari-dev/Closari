@@ -15,6 +15,8 @@ import { built, type Local, startLocalBase } from "./chain.ts";
 
 const MINUTES = 60_000;
 const PRICE = 18_812_000_000n;
+/** NVDAc's on 2026-12-25. */
+const MULTIPLIER = 1_001_250_567_336_180_055n;
 const manifest = syntheticManifest() as CompleteManifest;
 let upstream: Local;
 beforeAll(async () => {
@@ -28,6 +30,15 @@ async function rehearse(more: Partial<DryRun> = {}) {
   const lines: string[] = [];
   const failed = await dryRun({
     upstream: upstream.rpc,
+    // The stand-in has no software of Base: what the real tokens would say is written here.
+    real: {
+      outside: async () => [{ item: "USDC", problem: null }],
+      stocks: async (_, m) =>
+        Object.entries(m.assets).map(([ticker, { token }]) => ({
+          ...{ token, symbol: `${ticker}c`, uiMultiplier: MULTIPLIER },
+          ...{ newUIMultiplier: MULTIPLIER, effectiveAt: 0n },
+        })),
+    },
     print: (line) => lines.push(line),
     writeRound: async (node, feed, at, bps) => {
       await node.send(feed as Address, built("MockProxy").abi, "push", [moved(PRICE, bps), at]);
@@ -48,8 +59,15 @@ test(
     const { lines, failed, log } = await rehearse();
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(26);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(29);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
+    // It says what was not real, and what the accounts spend.
+    const said = lines.join("\n");
+    expect(said).toContain(
+      "MOCKED, not real: the stock tokens NVDAc, TSLAc, PLTRc and the factory",
+    );
+    expect(said).toMatch(/ {2}deployer {2}15 transactions, \d+ gas, /);
+    expect(said).toMatch(/ {2}keeper {4}\d+ transactions, \d+ gas, /);
     // The launch's own plan: three markets of 3 USDC, a pool of 100, and the marks of 69 and 60.
     for (const words of [
       "if all 3 traded markets go against it",
@@ -158,7 +176,7 @@ test(
     });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(25);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(28);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
     expect(log).toContain("if all 9 traded markets go against it");
     expect(log).toContain("$ bun run launch:batch --budgets launch");

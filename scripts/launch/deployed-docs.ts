@@ -1,5 +1,6 @@
 // README, CHANGELOG and AGENTS on the day of the deploy: the status, and the table of the contracts' addresses, taken from the
-// record that launch:deploy writes. Nobody types an address.
+// record that launch:deploy writes. The views of the stocks also go into core's list (packages/core/src/chain.ts), from which
+// the site and the services know which stock a market is on. Nobody types an address.
 //
 //   bun run launch:docs [--date YYYY-MM-DD]       from contracts/deployments/8453.json
 //   bun run launch:docs --predicted [--date ...]  before the deploy, from the first entry of 8453.predicted.json
@@ -7,7 +8,8 @@
 // Run again after the deploy: when the spare deployer was used, or a date moved, the texts follow.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAddress } from "viem";
+import { chain } from "@closari/core";
+import { getAddress, isAddressEqual } from "viem";
 import example from "../../infra/launch/manifest.example.json";
 import { CHAIN_ID, CHAIN_NAME, EXPLORER } from "./chain.ts";
 import { readDeployment } from "./deploy.ts";
@@ -137,6 +139,34 @@ export const agents = (text: string): string =>
       )
     : text;
 
+/** Core's list of stocks with the view of each one. Every stock of the list gets its view, or nothing is written. */
+export function coreViews(text: string, views: Views): string {
+  let t = text;
+  for (const { ticker } of chain.LAUNCH_STOCKS) {
+    const view = views[ticker];
+    if (!view) throw new Error(`the record has no view for ${ticker}: bun run launch:views`);
+    const place = new RegExp(
+      `(\\n    ticker: "${ticker}",\\n(?:    \\w+: [^\\n]*\\n)*?    view: )(?:null|"0x[0-9a-fA-F]{40}")`,
+    );
+    if (!place.test(t)) throw new Error(`the view of ${ticker} is not found in core's list`);
+    t = t.replace(place, (_, before: string) => `${before}"${getAddress(view)}"`);
+  }
+  return t;
+}
+/** Whether core's list has the views of the deploy. A build with another list cannot tell which stock a market is on. */
+export function coreViewsProblem(
+  views: Views,
+  stocks: readonly Pick<chain.LaunchStock, "ticker" | "view">[] = chain.LAUNCH_STOCKS,
+): string | null {
+  const wrong = stocks.filter(({ ticker, view }) => {
+    const own = views[ticker];
+    return !own || !view || !isAddressEqual(own, view);
+  });
+  return wrong.length
+    ? `packages/core/src/chain.ts has not the deploy's views of ${wrong.map(({ ticker }) => ticker).join(", ")}: bun run launch:docs, commit it, and build the site and the services again`
+    : null;
+}
+
 /** The record of the deploy; before it, the first prediction. */
 export function sourceOf(predicted: boolean): {
   addresses: Addresses;
@@ -175,6 +205,7 @@ if (import.meta.main) {
       "README.md": readme(read("README.md"), addresses, date, hasStaking, views),
       "CHANGELOG.md": changelog(read("CHANGELOG.md"), date),
       "AGENTS.md": agents(read("AGENTS.md")),
+      "packages/core/src/chain.ts": coreViews(read("packages/core/src/chain.ts"), views),
     };
     for (const [f, text] of Object.entries(next)) writeFileSync(join(ROOT, f), text);
     say(`wrote ${Object.keys(next).join(", ")} with the addresses of ${from}`);

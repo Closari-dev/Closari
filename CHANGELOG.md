@@ -4,7 +4,7 @@ A version is the state of the whole repository from which the contracts were dep
 
 ## 1.0.0 (deploy planned for 2026-12-25, first trading day 2026-12-28)
 
-The launch version, on Robinhood Chain (4663).
+The launch version, on Base (8453).
 
 **Markets**
 

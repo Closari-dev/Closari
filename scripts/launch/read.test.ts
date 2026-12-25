@@ -102,8 +102,8 @@ describe("the title of a file", () => {
     for (const title of ["constructor", "toString"])
       expect(messageOf(textOf(`Closari ${title}`, TREASURY, []))).toContain("title");
     expect([...TITLES.live]).toContain("Closari final-delay execute");
-    expect(TITLES.live.size).toBe(20 + 5 + 1);
-    expect(TITLES.local.size).toBe(20 + 5);
+    expect(TITLES.live.size).toBe(21 + 5 + 1);
+    expect(TITLES.local.size).toBe(21 + 5);
     for (const title of TITLES.local) expect(title).toStartWith("REHEARSAL Closari ");
   });
 });

@@ -13,6 +13,7 @@ import { createPublicClient, http, isAddressEqual, type PublicClient } from "vie
 import { CHAIN_ID, SECOND_RPC } from "./chain.ts";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
+import { coreViewsProblem } from "./deployed-docs.ts";
 import {
   apiOf,
   capProblem,
@@ -341,6 +342,32 @@ const feedAbi = [
     ],
   },
 ] as const;
+/**
+ * This build's contracts against the real chain in one read-only call: the factory, the views, the list, a listing and a trade
+ * (scripts/base/live-probe.ts). `run` gives its output and exit code; its errors can have the RPC's URL and are never shown.
+ */
+export async function liveProbeProblem(
+  url: string,
+  run: (url: string) => Promise<{ code: number; text: string }> = runProbe,
+): Promise<string | null> {
+  const { code, text } = await run(url);
+  const lines = text.split("\n");
+  const bad = lines.filter((l) => l.startsWith("BAD "));
+  if (bad.length) return bad.slice(0, 3).join("; ");
+  const good = lines.filter((l) => l.startsWith("ok ")).length;
+  return code === 0 && good > 0
+    ? null
+    : "the probe did not run: it needs `forge build`, and an RPC that takes state overrides in eth_call";
+}
+async function runProbe(url: string): Promise<{ code: number; text: string }> {
+  const p = Bun.spawn(["bun", "run", "scripts/base/live-probe.ts"], {
+    ...{ cwd: ROOT, stdout: "pipe", stderr: "ignore" },
+    env: { ...process.env, BASE_RPC: url },
+  });
+  const text = await new Response(p.stdout).text();
+  return { code: await p.exited, text };
+}
+
 /** At today's prices every strike and every range edge of the template must stand apart, or a market does not open. */
 export async function marketsProblem(
   client: Pick<PublicClient, "readContract">,
@@ -550,6 +577,12 @@ if (import.meta.main) {
             }),
           ),
           ...(await chainFindings(open, path, say)),
+          await measure("the contracts on the real chain", "tooling", () =>
+            liveProbeProblem(open.url),
+          ),
+          await measure("core's list of stocks", "tooling", async () =>
+            coreViewsProblem(deployment.views),
+          ),
           await measure("second RPC", "team", async () =>
             second
               ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))

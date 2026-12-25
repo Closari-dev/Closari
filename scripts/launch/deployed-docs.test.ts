@@ -1,10 +1,21 @@
 // The texts of the day of the deploy: made from a record, the same on a second run, and never out of step with the record that
 // is in the repository.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { chain } from "@closari/core";
 import { type Address, getAddress } from "viem";
-import { addressTable, agents, changelog, FIRST_DAY, readme, sourceOf } from "./deployed-docs.ts";
+import {
+  addressTable,
+  agents,
+  changelog,
+  coreViews,
+  coreViewsProblem,
+  FIRST_DAY,
+  readme,
+  sourceOf,
+} from "./deployed-docs.ts";
 import { DEPLOYED_PATH } from "./files.ts";
 import { predict } from "./predict.ts";
 import { synthetic } from "./testing.ts";
@@ -65,6 +76,42 @@ describe("the texts of the deploy", () => {
     expect(log).toContain(`## 1.0.0 (deployed on 2026-12-25, first trading day ${FIRST_DAY})`);
     expect(changelog(log, "2026-12-25")).toBe(log);
     expect(agents(file("AGENTS.md"))).not.toContain("undeployed");
+  });
+
+  const VIEWS = {
+    NVDA: getAddress(synthetic(0xe1)),
+    TSLA: getAddress(synthetic(0xe2)),
+    PLTR: getAddress(synthetic(0xe3)),
+  };
+  test("the table says which of Coinbase's tokens each view answers for", () => {
+    const rows = addressTable(addresses, false, VIEWS).split("\n");
+    const row = rows.find((r) => r.startsWith("| `StockView` of NVDA"));
+    expect(row).toContain(VIEWS.NVDA);
+    expect(row).toContain("0xb20000000000000000000078ee7ce2fE4908108C");
+  });
+
+  test("core's list gets the views, each at its own stock, and a second run changes nothing", async () => {
+    const before = file("packages/core/src/chain.ts");
+    const after = coreViews(before, VIEWS);
+    expect(coreViews(after, VIEWS)).toBe(after);
+    const path = join(mkdtempSync(join(tmpdir(), "closari-core-")), "chain.ts");
+    writeFileSync(path, after);
+    const { LAUNCH_STOCKS } = (await import(path)) as typeof chain;
+    expect(Object.fromEntries(LAUNCH_STOCKS.map(({ ticker, view }) => [ticker, view]))).toEqual(
+      VIEWS,
+    );
+    // Nothing else is touched.
+    const without = (s: string) => s.replace(/view: (null|"0x\w{40}"),/g, "");
+    expect(without(after)).toBe(without(before));
+    expect(coreViewsProblem(VIEWS, LAUNCH_STOCKS)).toBeNull();
+    expect(coreViewsProblem({ ...VIEWS, TSLA: VIEWS.NVDA }, LAUNCH_STOCKS)).toContain("of TSLA:");
+    const { PLTR: _, ...two } = VIEWS;
+    expect(() => coreViews(before, two)).toThrow("no view for PLTR");
+    expect(() => coreViews("export {};", VIEWS)).toThrow("is not found");
+  });
+
+  test("core's list in this repository has the views of the record, once there is one", () => {
+    if (existsSync(DEPLOYED_PATH)) expect(coreViewsProblem(sourceOf(false).views)).toBeNull();
   });
 
   test("a README without the places is refused", () => {

@@ -7,6 +7,7 @@ import {
   exDaysProblem,
   type Finding,
   leftOutFindings,
+  liveProbeProblem,
   marketsProblem,
   type Offline,
   offlineFindings,
@@ -148,7 +149,11 @@ describe("before the deploy", () => {
     const { lines, passed } = report(findings);
     expect(passed).toBe(true);
     const notices = lines.filter((l) => l.startsWith("NOTICE"));
-    expect(notices).toEqual([expect.stringMatching(/^NOTICE spare keeper: .*Accepted by Example/)]);
+    expect(notices).toEqual([
+      expect.stringMatching(/^NOTICE spare keeper: .*Accepted by Example/),
+      // Nothing that the team goes without, but something that nobody knows yet.
+      expect.stringMatching(/^NOTICE days to leave out, NVDA: OPEN, dividend payment: /),
+    ]);
     expect(lines).not.toContain("ok   spare keeper");
     const raw = manifest((m) => {
       delete m.signoffs.reducedOperations;
@@ -331,6 +336,21 @@ describe("before listing starts", () => {
     const small = syntheticManifest() as CompleteManifest;
     for (const price of [18_812_000_000n, 1_200_000_000n, 5_012_345_678n])
       expect(await marketsProblem(feed(price), small)).toBeNull();
+  });
+
+  test("the probe of the real chain counts only when it ran, and shows no URL", async () => {
+    const says = (text: string, code = 0) => liveProbeProblem("x", async () => ({ code, text }));
+    expect(await says("ok  create PriorMath\nok  NVDA: view\n")).toBeNull();
+    expect(await says("ok  create\nBAD NVDA: view gas 1 FAILED 0x\n", 1)).toContain("NVDA: view");
+    for (const [text, code] of [
+      ["", 0],
+      ["ok  create\n", 1],
+      ["error at https://rpc.example.org/key", 1],
+    ] as const) {
+      const problem = await says(text, code);
+      expect(problem).toContain("did not run");
+      expect(problem).not.toContain("https");
+    }
   });
 
   test("the second provider has the same chain", async () => {

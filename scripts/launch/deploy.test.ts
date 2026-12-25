@@ -1,7 +1,7 @@
 // The deploy tools without a chain. scripts/test/e2e/deploy.test.ts runs them against a node.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chain as core } from "@closari/core";
@@ -406,7 +406,7 @@ describe("deploy", () => {
       delete process.env.RPC_OF_THIS_TEST;
       await other.stop(true);
     }
-  });
+  }, 60_000); // it asks git, which takes seconds on a slow disk
 
   test("prints forge's lines without the RPC URL", async () => {
     const url = "https://rpc.example.org/v2/notakey";
@@ -468,7 +468,18 @@ function fakeChain(txs: Tx[], waiting = 0) {
     },
   };
 }
-const STEPS_OF = mainSteps(PREDICTED.addresses, VALUES);
+/** A build that has only a view, for the code hash that the hub and the list keep: this file runs without `forge build`. */
+const BUILT = mkdtempSync(join(tmpdir(), "closari-built-"));
+const viewArtifact = {
+  deployedBytecode: {
+    ...{ object: `0x60${"00".repeat(32)}`, linkReferences: {} },
+    immutableReferences: { "1": [{ start: 1, length: 32 }] },
+  },
+};
+mkdirSync(join(BUILT, "StockView.sol"), { recursive: true });
+writeFileSync(join(BUILT, "StockView.sol/StockView.json"), JSON.stringify(viewArtifact));
+afterAll(() => rmSync(BUILT, { recursive: true, force: true }));
+const STEPS_OF = mainSteps(PREDICTED.addresses, VALUES, BUILT);
 /** The opening `count` transactions as the deploy sends them, one per block. */
 const sentWell = (count: number, change: Record<number, Partial<Tx>> = {}): Tx[] =>
   STEPS_OF.slice(0, count).map(({ creates, call }, nonce) => ({
@@ -488,11 +499,11 @@ describe("how far a deploy has come", () => {
   test("is read from the chain, at one block", async () => {
     expect(STEPS_OF.map(({ key }) => key)).toEqual([...STEPS]);
     expect(STEPS_OF.map(({ creates }) => creates === null)).toEqual(STEPS.map((_, i) => i === 4));
-    for (const n of [0, 1, 4, 5, 7, 11])
+    for (const n of [0, 1, 4, 5, 7, 12])
       expect(await read(fakeChain(sentWell(n)))).toEqual(sent(n));
     // It sent its ETH on.
-    const later = [...sentWell(11), { nonce: 11, block: 4_900, to: HOLDER }];
-    expect(await read(fakeChain(later))).toEqual(sent(11));
+    const later = [...sentWell(12), { nonce: 12, block: 4_900, to: HOLDER }];
+    expect(await read(fakeChain(later))).toEqual(sent(12));
     expect(await read(fakeChain(sentWell(3), 1))).toEqual({ state: "pending" });
     const asked: unknown[] = [];
     const client = fakeChain(sentWell(6));
@@ -521,16 +532,16 @@ describe("how far a deploy has come", () => {
 
   test("a node that is behind never makes a good deploy a failed one", async () => {
     // The nonce comes from a node that has all of it, the code from one that does not.
-    const behind = { ...fakeChain(sentWell(11)), getCode: async () => undefined };
+    const behind = { ...fakeChain(sentWell(12)), getCode: async () => undefined };
     const unclear = { state: "unclear", step: 0 } as const;
     expect(await read(behind)).toEqual(unclear);
     const said = nextAction(unclear, STEPS_OF, { goesOn: true, staking: false });
     expect(said).toContain("does not show the result of transaction 0 (priorMath) yet");
     expect(said).not.toContain("new account");
     // The same when it has no history to look the transaction up in.
-    const good = fakeChain(sentWell(11));
+    const good = fakeChain(sentWell(12));
     const noHistory = async (q: { blockNumber?: bigint; blockTag?: string }) => {
-      if (q.blockTag || q.blockNumber === BigInt(HEAD)) return 11;
+      if (q.blockTag || q.blockNumber === BigInt(HEAD)) return 12;
       throw new Error("missing trie node");
     };
     expect(await read({ ...behind, getTransactionCount: noHistory })).toEqual(unclear);
@@ -545,7 +556,7 @@ describe("how far a deploy has come", () => {
         return calls < 4 ? undefined : good.getCode(q);
       },
     };
-    expect(await read(slow, 11, { tries: 6, waitMs: 0 })).toEqual(sent(11));
+    expect(await read(slow, 12, { tries: 6, waitMs: 0 })).toEqual(sent(12));
     const always = { ...good, getCode: () => Promise.reject(new Error("header not found")) };
     await expect(read(always, 0, { tries: 3, waitMs: 0 })).rejects.toThrow("header not found");
   });
@@ -556,11 +567,11 @@ describe("how far a deploy has come", () => {
     const client = new Proxy(growing(9), {
       get: (_, name: keyof ReturnType<typeof growing>) => {
         if (name === "getBlockNumber") calls++;
-        return growing(calls < 3 ? 9 : 11)[name];
+        return growing(calls < 3 ? 9 : 12)[name];
       },
     });
-    expect(await read(client, 11, { tries: 6, waitMs: 0 })).toEqual(sent(11));
-    expect(await read(growing(9), 11, { tries: 2, waitMs: 0 })).toEqual(sent(9));
+    expect(await read(client, 12, { tries: 6, waitMs: 0 })).toEqual(sent(12));
+    expect(await read(growing(9), 12, { tries: 2, waitMs: 0 })).toEqual(sent(9));
   });
 
   test("says what to do", () => {
@@ -570,9 +581,9 @@ describe("how far a deploy has come", () => {
       nextAction(progress, STEPS_OF, run);
     expect(next(sent(0))).toBeNull();
     expect(next(sent(0), goesOn)).toContain("nothing was sent yet");
-    expect(next(sent(3))).toContain("3 of 11");
+    expect(next(sent(3))).toContain("3 of 12");
     expect(next(sent(3), goesOn)).toBeNull();
-    expect(next(sent(11), goesOn)).toBeNull();
+    expect(next(sent(12), goesOn)).toBeNull();
     expect(next({ state: "pending" }, goesOn)).toContain("still waiting");
     const failed = next({ state: "failed", step: 2, reason: "failed" }, goesOn);
     expect(failed).toContain("transaction 2 (marketImpl) failed");
@@ -909,7 +920,7 @@ describe("the code of a contract", () => {
   });
 
   test("is read from the chain, and so is each getter", async () => {
-    const contracts = deployedContracts(PREDICTED.addresses, VALUES);
+    const contracts = deployedContracts(PREDICTED.addresses, VALUES, BUILT);
     const calendar = contracts.filter(({ name }) => name === "ExchangeCalendar");
     const out = join(folder, "out");
     const two = { "7": [{ start: 0, length: 32 }], "8": [{ start: 32, length: 32 }] };

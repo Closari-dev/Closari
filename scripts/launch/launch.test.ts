@@ -1313,7 +1313,7 @@ describe("rules", () => {
       "another feed than the pinned one",
       (m) => (m.assets.NVDA.clFeed = m.assets.TSLA.clFeed),
       "assets.NVDA.clFeed",
-      /0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15/i,
+      /0x04689a41629776563E6822F76f2e57D148d28513/i,
       tooling,
     ],
     [
@@ -1690,7 +1690,11 @@ describe("rules", () => {
         [["AMD"], 4_620_000_000n],
         [["AMD", "MU"], 5_880_000_000n],
       ] as [string[], bigint][]) {
-        const at = (n: bigint) => opening(String(n), add(...stocks)).filter((p) => !p.later);
+        // The two are in no pinned file of Base: only the pool's amount counts here.
+        const at = (n: bigint) =>
+          opening(String(n), add(...stocks)).filter(
+            (p) => !p.later && !p.item.startsWith("assets."),
+          );
         expect(at(amount)).toEqual([]);
         const problems = at(amount - 1n);
         expect(problems.map((p) => [p.item, p.owner])).toEqual([["pool.openingAmount", team]]);

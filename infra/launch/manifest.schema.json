@@ -15,14 +15,14 @@
           "anyOf": [
             {
               "type": "number",
-              "const": 4663
+              "const": 8453
             },
             {
               "type": "string",
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "the chain to launch on"
+          "description": "the chain to launch on: Base"
         },
         "rpcEnv": {
           "anyOf": [
@@ -137,7 +137,7 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "the owner multisig on chain 4663"
+              "description": "the owner multisig on chain 8453"
             },
             "owners": {
               "anyOf": [
@@ -199,7 +199,7 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "the guardian multisig on chain 4663"
+              "description": "the guardian multisig on chain 8453"
             },
             "owners": {
               "anyOf": [
@@ -261,7 +261,7 @@
                   "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
                 }
               ],
-              "description": "the treasury multisig on chain 4663"
+              "description": "the treasury multisig on chain 8453"
             },
             "owners": {
               "anyOf": [
@@ -623,7 +623,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "bounty for the call that settles a day, USDG base units"
+          "description": "bounty for the call that settles a day, USDC base units"
         },
         "batch": {
           "anyOf": [
@@ -636,7 +636,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "bounty for the call that settles a day's last market, USDG base units"
+          "description": "bounty for the call that settles a day's last market, USDC base units"
         },
         "listing": {
           "anyOf": [
@@ -649,7 +649,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "bounty for the call that lists a day, USDG base units"
+          "description": "bounty for the call that lists a day, USDC base units"
         }
       },
       "required": [
@@ -752,7 +752,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "everybody can deposit while the pool is worth this much at most, the team's part included, USDG base units; 0 when only the team can"
+          "description": "everybody can deposit while the pool is worth this much at most, the team's part included, USDC base units; 0 when only the team can"
         },
         "bountyFund": {
           "anyOf": [
@@ -856,7 +856,7 @@
                 "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
               }
             ],
-            "description": "the stock token"
+            "description": "Coinbase's token of the stock, as in its public list; never a view"
           },
           "clFeed": {
             "anyOf": [
@@ -869,7 +869,7 @@
                 "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
               }
             ],
-            "description": "its Chainlink proxy on chain 4663"
+            "description": "its Chainlink proxy on chain 8453"
           },
           "tickPrice8": {
             "anyOf": [
@@ -924,7 +924,7 @@
                 "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
               }
             ],
-            "description": "launch budget of each ABOVE market, USDG base units"
+            "description": "launch budget of each ABOVE market, USDC base units"
           },
           "budgetRange": {
             "anyOf": [
@@ -937,7 +937,7 @@
                 "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
               }
             ],
-            "description": "launch budget of the RANGE market, USDG base units"
+            "description": "launch budget of the RANGE market, USDC base units"
           }
         },
         "required": [
@@ -951,7 +951,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "the listed assets by ticker, as pinned in contracts/config/assets.4663.json"
+      "description": "the listed assets by ticker, as pinned in contracts/config/assets.8453.json"
     },
     "calendar": {
       "type": "object",
@@ -1000,7 +1000,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "budget of each ABOVE market on the launch day, USDG base units"
+          "description": "budget of each ABOVE market on the launch day, USDC base units"
         },
         "budgetRange": {
           "anyOf": [
@@ -1013,7 +1013,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "budget of the RANGE market on the launch day, USDG base units"
+          "description": "budget of the RANGE market on the launch day, USDC base units"
         }
       },
       "required": [

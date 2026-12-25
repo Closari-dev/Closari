@@ -91,11 +91,15 @@ export type StakingRecord = {
   commit: string;
   manifestHash: Hex;
 };
+const TOKEN_IN_EVENTS =
+  "the address in `views`, not Coinbase's token; StockView.token() at that address names it";
 /** Whoever signs a file of launch:batch. */
 export type Role = "owner" | "guardian" | "treasury";
 export type Deployment = Prediction & {
   /** Where launch:views makes the view of each stock, after the deploy and before the setup. */
   views: Views;
+  /** For whoever reads the record without this repository: what our events and calls name "token". */
+  tokenInEvents: typeof TOKEN_IN_EVENTS;
   /** launch:read takes a file for one of these and for no other Safe. */
   multisigs: Record<Role, Address>;
   /** It decides through which contract Safe's app makes several calls, and so what the signers see. */
@@ -522,6 +526,7 @@ export async function deploy(
       (await readSafe(client, address)).version;
     const record: Deployment = {
       ...prediction,
+      tokenInEvents: TOKEN_IN_EVENTS,
       multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
       safeVersions: {
         owner: await versionOf(owner),
