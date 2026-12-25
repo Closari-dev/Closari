@@ -8,9 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { calendar } from "@closari/core";
 import { type Address, getAddress, type Hex, zeroAddress } from "viem";
-import pinnedAssets from "../../contracts/config/assets.4663.json";
-import chain from "../../contracts/config/chain.4663.json";
-import scanned from "../../contracts/deployments/4663-assets.json";
+import chain from "../../contracts/config/chain.8453.json";
 import {
   type Complete,
   completeManifest,
@@ -28,17 +26,18 @@ const pinned = ({ address, codeHash }: { address: string; codeHash: string }): P
   address: getAddress(address),
   codeHash: codeHash as Hex,
 });
-/** The outside contracts of chain 4663 that a deploy builds on, with the hash of the code that must be there. */
+/** The outside contracts of Base that a deploy builds on, with the hash of the code that must be there. */
 export const PINNED = {
+  /** USDC. The key is older than the coin, as the getter `USDG()` of the contracts is. */
   usdg: pinned(chain.usdg),
   permit2: pinned(chain.permit2),
-  beacon: pinned(chain.beacon),
-  /** NVDA stands for all stock tokens: every genuine one has the same proxy code. */
-  stockToken: pinned({
-    address: pinnedAssets.assets.NVDA.token,
-    codeHash: scanned.proxyCodehash,
-  }),
-  /** The Safe contracts, versions 1.3.0 and 1.4.1, that a multisig may be made of. */
+  /** Coinbase's registry, which says whether a stock's price is paused. */
+  oracleRegistry: pinned(chain.oracleRegistry),
+  /** A part of the chain's software, without code: only its answers can be checked (outside.ts). */
+  b20Factory: getAddress(chain.b20Factory),
+  /** NVDAc stands for all stock tokens: each has the same single byte of code. It says nothing about who made one. */
+  stockToken: pinned(chain.stockToken),
+  /** The Safe contracts, versions 1.3.0, 1.4.1 and 1.5.0, that a multisig may be made of. */
   safe: chain.safe,
 } as const;
 

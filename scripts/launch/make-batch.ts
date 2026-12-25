@@ -3,7 +3,7 @@
 // Transaction Builder, compare it with the printed lines (launch:read says them again from the file) and sign.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { calendar, lMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
+import { calendar, type leftOut, lMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
 import { type Address, type Hex, isAddressEqual } from "viem";
 import {
   BATCH_USAGE,
@@ -20,10 +20,12 @@ import {
   parseBatchArgs,
   TEST_DEPOSIT,
 } from "./batch.ts";
+import { CHAIN_ID, RPC } from "./chain.ts";
 import { confirm, type Role } from "./deploy.ts";
 import { type CapProposal, disclosureProblem, GET, type Get } from "./deposit-cap.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
+import { leftOutAhead, leftOutLines } from "./left-out-days.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { capProposals } from "./pool-level.ts";
@@ -31,17 +33,23 @@ import { delayLine, noteProposal, pendingLine } from "./post-config.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
+import { viewFaults } from "./stock-views.ts";
 import { ask, complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
-import { amount, inWords, usdg } from "./words.ts";
+import { amount, inWords, usdc } from "./words.ts";
 
 /**
  * These have to work also when a value is wrong, a proposal is pending or the RPC refuses a search through old blocks: they
  * read only the newest state, and only the calls themselves are tried.
  */
 const ALWAYS: ReadonlySet<Kind["name"]> = new Set([
-  ...(["pause", "close-deposits", "cancel", "withdraw", "skip", "unskip", "void"] as const),
+  ...(["pause", "close-deposits", "cancel", "withdraw", "skip", "skip-next"] as const),
+  ...(["unskip", "void"] as const),
+]);
+/** These put stocks on the list or let a day be listed: every stock needs its view, and the right one. */
+const NEEDS_VIEWS: ReadonlySet<Kind["name"]> = new Set([
+  ...(["setup", "budgets", "correct", "deposit-cap", "resume"] as const),
 ]);
 const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
   ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers"] as const),
@@ -113,9 +121,44 @@ async function readMarkets(
   return { markets: markets as VoidMarket[], now };
 }
 
-/** A skip changes nothing for a day that is listed. */
+/** The known days ahead of the manifest's stocks on which they must not be listed, without those that the chain has already. */
+async function daysToSkip(
+  { client, manifest, deployment, block: blockNumber }: Open,
+  print: (line: string) => void,
+): Promise<leftOut.LeftOutDay[]> {
+  const { timestamp } = await client.getBlock({ blockNumber });
+  const today = Math.floor(Number(timestamp) / 86_400);
+  for (const line of leftOutLines(Object.keys(manifest.assets), today)) print(line);
+  const ahead = Object.keys(manifest.assets).flatMap((ticker) => leftOutAhead(ticker, today));
+  const isSet = await Promise.all(
+    ahead.map(({ ticker, day }) =>
+      client.readContract({
+        ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+        functionName: "isSkipped",
+        args: [manifest.assets[ticker]?.token as Address, calendar.dayIdOf(day)],
+      }),
+    ),
+  );
+  const open = ahead.filter((_, i) => !isSet[i]).sort((a, b) => a.day.localeCompare(b.day));
+  if (open.length === 0)
+    throw new Error(
+      `there is nothing to sign: ${ahead.length ? "every known day ahead is left out on the chain already" : "no such day ahead is known"}`,
+    );
+  return open;
+}
+
+/** A skip changes nothing for a day that is listed or over. */
 async function checkNotListed(open: Open, ticker: string, days: number[]): Promise<void> {
   const { client, manifest, deployment, block: blockNumber } = open;
+  const { timestamp: now } = await client.getBlock({ blockNumber });
+  const past = days.find((day) => {
+    const session = calendar.sessionFor(calendar.isoOf(day));
+    return session ? BigInt(session.openTs) <= now : BigInt((day + 1) * 86_400) <= now;
+  });
+  if (past !== undefined)
+    throw new Error(
+      `${calendar.isoOf(past)} lies in the past or has begun: a skip changes nothing for it`,
+    );
   for (const [name, { token }] of Object.entries(manifest.assets)) {
     if (ticker !== "all" && ticker !== name) continue;
     const infos = await Promise.all(
@@ -250,7 +293,11 @@ export async function makeBatch(
       ? closing(chain.pool.cap, await capProposals(open, print), timestamp)
       : null;
   const kind: Kind =
-    stops && asked.name === "close-deposits" ? { ...asked, cancel: stops.cancel } : asked;
+    stops && asked.name === "close-deposits"
+      ? { ...asked, cancel: stops.cancel }
+      : asked.name === "skip-next"
+        ? { ...asked, days: await daysToSkip(open, print) }
+        : asked;
   // An emergency waits for no search through the timelock's history, and does not fail with it.
   const pending =
     kind.name === "cancel"
@@ -264,6 +311,17 @@ export async function makeBatch(
   if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
+  if (kind.name === "skip-next")
+    for (const { ticker, day } of kind.days)
+      await checkNotListed(open, ticker, [calendar.dayIdOf(day)]);
+  if (NEEDS_VIEWS.has(kind.name)) {
+    const faults = await viewFaults(open);
+    if (faults.length)
+      throw new Error(`${faults.join("\n")}\nthe ${kind.name} batch waits for that`);
+  }
+  if (kind.name === "setup" || kind.name === "resume")
+    for (const line of leftOutLines(Object.keys(manifest.assets), Math.floor(now / 86_400_000)))
+      print(line);
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   const batch = buildBatch(kind, manifest, addresses, hash, chain);
   const { from } = batch;
@@ -334,14 +392,14 @@ export async function makeBatch(
       `then            ${wait} after the proposal, anybody with a little ETH, in Git Bash${which}:`,
     );
     print(
-      `                cast send ${execute.to} "$(cat contracts/${folder}/${kind.name}${second(i)}.hex)" --rpc-url "$RPC_4663" --ledger --hd-path "<path>"`,
+      `                cast send ${execute.to} "$(cat contracts/${folder}/${kind.name}${second(i)}.hex)" --chain ${CHAIN_ID} --rpc-url "$${RPC}" --ledger --hd-path "<path>"`,
     );
     print(
       `                or a multisig with ${files[i + 1]}, calls hash ${callsHash(from.address, [execute])}`,
     );
   }
   if (batch.ids.length)
-    print("commit          contracts/deployments/4663-proposals.json, which has the proposal's id");
+    print("commit          contracts/deployments/8453-proposals.json, which has the proposal's id");
   if (kind.name === "setup")
     print("If it fails when it is signed, nothing is left behind: make a new file and sign that.");
   if (voided && kind.name === "void") {
@@ -350,7 +408,7 @@ export async function makeBatch(
   }
   if (["test-deposit", "fund", "top-up", "book", "resume"].includes(kind.name))
     print(
-      `the pool        is worth ${usdg(chain.pool.navInstant)} now, for ${amount(chain.pool.supply)} shares`,
+      `the pool        is worth ${usdc(chain.pool.navInstant)} now, for ${amount(chain.pool.supply)} shares`,
     );
   print(
     "Use the file once, then delete it. Look at the Safe's history before anybody signs it again.",

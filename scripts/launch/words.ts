@@ -21,17 +21,20 @@ import {
   keccak256,
 } from "viem";
 import { PINNED } from "./input.ts";
-import { amount, usdg } from "./pool.ts";
+import { amount, usdc } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 
 export type Transaction = { to: Address; data: Hex };
-/** `addresses` is null before the deploy. `stocks` names each stock token and its feed. */
+/**
+ * `addresses` is null before the deploy. `stocks` names each stock and its feed: `token` is the stock's view, as our contracts
+ * have it, and `b20` the token of Coinbase that the view answers for.
+ */
 export type Known = {
   addresses: Addresses | null;
-  stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
+  stocks: Readonly<Record<string, { token: Address; clFeed: Address; b20?: Address }>>;
 };
 
-export { amount, usdg };
+export { amount, usdc };
 
 const TWO_WORDS = [{ type: "bytes32" }, { type: "bytes32" }] as const;
 /** The name that the timelock gives a proposal. */
@@ -49,7 +52,7 @@ const NAMES: [keyof Addresses, string][] = [
   ["staking", "the staking contract"],
 ];
 
-/** The interface of the contract at `to`; null for one that is not ours and not USDG. */
+/** The interface of the contract at `to`; null for one that is not ours and not USDC. */
 export function abiOf(to: Address, a: Addresses | null): Abi | null {
   const ours: [keyof Addresses, Abi][] = [
     ["pool", housePoolAbi],
@@ -96,13 +99,13 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
   const [x, y, z] = args as [never, never, never];
   switch (call.functionName) {
     case "approve":
-      return [`${capital(nameOf(x))} may take up to ${usdg(y)} from this Safe.`];
+      return [`${capital(nameOf(x))} may take up to ${usdc(y)} from this Safe.`];
     case "transfer":
-      return [`A PLAIN TRANSFER of ${usdg(y)} to ${nameOf(x)}. A contract does not count it.`];
+      return [`A PLAIN TRANSFER of ${usdc(y)} to ${nameOf(x)}. A contract does not count it.`];
     case "deposit":
-      return [`${usdg(x)} go into the pool. At least ${amount(z)} pool shares go to ${nameOf(y)}.`];
+      return [`${usdc(x)} go into the pool. At least ${amount(z)} pool shares go to ${nameOf(y)}.`];
     case "withdrawInstant":
-      return [`${amount(x)} pool shares are given back. At least ${usdg(z)} go to ${nameOf(y)}.`];
+      return [`${amount(x)} pool shares are given back. At least ${usdc(z)} go to ${nameOf(y)}.`];
     case "requestWithdraw":
       return [
         `${amount(x)} pool shares go into the queue for withdrawals. Their value will go to ${nameOf(y)}. This cannot be cancelled.`,
@@ -117,7 +120,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       ];
     case "fundBounty":
       return [
-        `${usdg(x)} go into the fund that pays the bounties. They cannot be taken out again.`,
+        `${usdc(x)} go into the fund that pays the bounties. They cannot be taken out again.`,
       ];
     case "setListingPaused":
       return [
@@ -170,9 +173,24 @@ function callsIn(
 ): string[] {
   const calls = timelock.callsOf(executionData);
   const words = calls
-    ? [...calls.map(inWords), ...budgetLine(calls, known)]
+    ? [...calls.map(inWords), ...budgetLine(calls, known), ...tokenLines(calls, known)]
     : ["CALLS THAT CANNOT BE READ"];
   return words.map((line) => `   - ${line}`);
+}
+/** Whose token stands behind each stock that a proposal puts on the list: the signers compare it with Coinbase's own list. */
+function tokenLines(
+  calls: readonly timelock.TimelockCall[],
+  { addresses: a, stocks }: Known,
+): string[] {
+  return Object.entries(stocks).flatMap(([ticker, { token, b20 }]) => {
+    const word = token.slice(2).toLowerCase();
+    const isSet = calls.some(
+      ({ to, data }) => a && isAddressEqual(to, a.allowList) && data.toLowerCase().includes(word),
+    );
+    return isSet && b20
+      ? [`${ticker} is ${getAddress(token)} here, our view of Coinbase's token ${getAddress(b20)}.`]
+      : [];
+  });
 }
 /**
  * What the budgets in a proposal add up to: a budget with two zeros too many or too few is a valid one, and has to show (review
@@ -204,12 +222,12 @@ function budgetLine(
   const each = new Map<string, string[]>();
   for (const { ticker, budgetAbove: above, budgetRange: range } of own) {
     const text =
-      above === range ? usdg(above) : `${usdg(above)} (above) and ${usdg(range)} (range)`;
+      above === range ? usdc(above) : `${usdc(above)} (above) and ${usdc(range)} (range)`;
     each.set(text, [...(each.get(text) ?? []), ticker]);
   }
   const budgets = [...each].map(([text, of]) => `${text} for each market of ${of.join(", ")}`);
   const day = (strikes: number, ranges: number) =>
-    usdg(
+    usdc(
       own.reduce(
         (sum, x) => sum + BigInt(strikes) * x.budgetAbove + BigInt(ranges) * x.budgetRange,
         0n,

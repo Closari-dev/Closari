@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { calendar, lmsr, strikes } from "@closari/core";
 import { type Address, getAddress } from "viem";
-import PINNED_FILE from "../../contracts/config/assets.4663.json";
+import PINNED_FILE from "../../contracts/config/assets.8453.json";
 import { CAPS } from "./caps.ts";
 import {
   completeManifest,
@@ -32,7 +32,7 @@ import {
   MIN_BUDGET,
   poolCarries,
   poolNeeded,
-  usdg,
+  usdc,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 import {
@@ -93,7 +93,7 @@ describe("numbers copied from the contracts", () => {
     expect(b(MIN_BUDGET - 1n) >= CAPS["lib/Constants.sol"].B_MIN).toBe(false);
   });
 
-  test("the largest budget: b = budget / ln 2 stays within B_MAX, and 0.01 USDG more does not", () => {
+  test("the largest budget: b = budget / ln 2 stays within B_MAX, and 0.01 USDC more does not", () => {
     expect(MAX_BUDGET).toBe(693_147_180_559n);
     // The cheapest outcome of a market opens at 50% at most: lnWad(2e18) = 0.693147180559945309e18.
     const b = (budget: bigint) => (budget * 10n ** 18n) / (693_147_180_559_945_309n + 1n);
@@ -178,11 +178,11 @@ const SECRETS: [string, string][] = [
 const PLAIN = [
   "sha256:".concat(KEY),
   synthetic(0x11),
-  "RPC_4663",
-  "https://explorer.example.org/v2/api?chainid=4663",
+  "RPC_8453",
+  "https://explorer.example.org/v2/api?chainid=8453",
   "https://example.org/reports/2027-02-01-closari-external-review-final",
   `https://explorer.example.org/address/${getAddress(`0x${"ab".repeat(20)}`)}`,
-  "the seed multisig's own USDG, moved from the treasury in one transfer after the vote",
+  "the seed multisig's own USDC, moved from the treasury in one transfer after the vote",
   LOWER,
   CHECKSUMMED,
   `${LOWER}, ${CHECKSUMMED}`,
@@ -192,7 +192,7 @@ const PLAIN = [
   "100000000000000000000000",
   "RPC_URL_SECONDARY",
   "VITE_WALLETCONNECT_PROJECT_ID",
-  "CLOSARI_RPC_4663_ARCHIVE_URL",
+  "CLOSARI_RPC_8453_ARCHIVE_URL",
   "WALLETCONNECTPROJECTID",
   "Alchemy",
   "QuickNode, archive plan",
@@ -268,7 +268,7 @@ describe("shape", () => {
     ["a missing section", (m) => delete m.timelock, "timelock: is missing"],
     ["a missing field", (m) => delete m.deployer, "deployer: is missing"],
     ["a section of the wrong kind", (m) => (m.pool = []), "pool: must be an object"],
-    ["another chain", (m) => (m.chain.id = 1), "chain.id: must be 4663"],
+    ["another chain", (m) => (m.chain.id = 1), "chain.id: must be 8453"],
     [
       "no Sourcify",
       (m) => (m.chain.verification.sourcify = false),
@@ -400,15 +400,15 @@ describe("shape", () => {
   });
 
   test("a variable's name may be long, with digits or without", () => {
-    for (const name of ["CLOSARI_RPC_4663_ARCHIVE_URL", "WALLETCONNECTPROJECTID"])
+    for (const name of ["CLOSARI_RPC_8453_ARCHIVE_URL", "WALLETCONNECTPROJECTID"])
       expect(faultsOf((m) => (m.chain.rpcEnv = name))).toBe("");
   });
 
   test("a variable's name with an underscore is not taken for a key in its field, nor in the file's text", () => {
     for (const name of [
       "WALLETCONNECT_V2PROJECTID",
-      "CLOSARI_RPC4663ARCHIVE_URL",
-      "RPC_4663_2ND_PROVIDER_1ST_KEY",
+      "CLOSARI_RPC8453ARCHIVE_URL",
+      "RPC_8453_2ND_PROVIDER_1ST_KEY",
     ]) {
       const raw = completeJson();
       raw.chain.rpcEnv = name;
@@ -624,7 +624,7 @@ describe("reading the file", () => {
 
   test("a byte-order mark, as Windows editors add it, is accepted", () => {
     const text = `\uFEFF${JSON.stringify(completeJson())}`;
-    expect(withFile(text, loadManifest).chain.id).toBe(4663);
+    expect(withFile(text, loadManifest).chain.id).toBe(8453);
   });
 });
 
@@ -709,7 +709,7 @@ describe("the example", () => {
       expect([row, wanted.filter((w) => !items.includes(w))]).toEqual([row, []]);
   });
 
-  test("is the launch of 2026-12-28: three stocks, one market each, 3 USDG a market, 100 USDG from the team", () => {
+  test("is the launch of 2026-12-28: three stocks, one market each, 3 USDC a market, 100 USDC from the team", () => {
     const m = loadManifest(EXAMPLE_PATH);
     expect(Object.keys(m.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
     expect(m.template).toEqual({ strikeBps: [0], edgeBps: [] });
@@ -718,7 +718,7 @@ describe("the example", () => {
     expect(m.bounties).toEqual({ close: "20000", batch: "10000", listing: "10000" });
     expect(m.pool.bountyFund).toBe("5000000");
     expect(m.pool.limits).toMatchObject({ maxBudgetBps: 500, maxReservedBps: 2_000 });
-    expect(m.pool.depositCap).toBe("10000000000"); // 10,000 USDG, the team's 100 included
+    expect(m.pool.depositCap).toBe("10000000000"); // 10,000 USDC, the team's 100 included
     expect(m.pool.openingAmount).toBe("100000000");
     expect(m.pool.depositor).toBeUndefined(); // the treasury multisig
     expect(m.timelock.setupDate).toBe("2026-12-27");
@@ -1130,21 +1130,21 @@ describe("rules", () => {
       team,
     ],
     [
-      "a close bounty above 5 USDG",
+      "a close bounty above 5 USDC",
       (m) => (m.bounties.close = "5000001"),
       "bounties.close",
       /5000000/,
       team,
     ],
     [
-      "a batch bounty above 5 USDG",
+      "a batch bounty above 5 USDC",
       (m) => (m.bounties.batch = "5000001"),
       "bounties.batch",
       /5000000/,
       team,
     ],
     [
-      "a listing bounty above 5 USDG",
+      "a listing bounty above 5 USDC",
       (m) => (m.bounties.listing = "5000001"),
       "bounties.listing",
       /5000000/,
@@ -1173,7 +1173,7 @@ describe("rules", () => {
       team,
     ],
     [
-      "an opening amount above 10,000,000 USDG, as an amount with 18 decimals is",
+      "an opening amount above 10,000,000 USDC, as an amount with 18 decimals is",
       (m) => Object.assign(m.pool, { openingAmount: "10000000000001", depositCap: "0" }),
       "pool.openingAmount",
       /10000000000000/,
@@ -1187,17 +1187,17 @@ describe("rules", () => {
       team,
     ],
     [
-      "a deposit cap above 10,000,000 USDG",
+      "a deposit cap above 10,000,000 USDC",
       (m) => (m.pool.depositCap = "10000001000000"),
       "pool.depositCap",
-      /10,000,000 USDG/,
+      /10,000,000 USDC/,
       team,
     ],
     [
-      "a deposit cap with a part of a USDG",
+      "a deposit cap with a part of a USDC",
       (m) => (m.pool.depositCap = "5000000000001"),
       "pool.depositCap",
-      /whole number of USDG/,
+      /whole number of USDC/,
       team,
     ],
     [
@@ -1299,14 +1299,14 @@ describe("rules", () => {
       "a ticker the pinned file does not have",
       (m) => (m.assets.ZZZZ = { ...m.assets.NVDA }),
       "assets.ZZZZ",
-      /assets\.4663\.json/,
+      /assets\.8453\.json/,
       tooling,
     ],
     [
       "another token than the pinned one",
       (m) => (m.assets.NVDA.token = synthetic(0x73)),
       "assets.NVDA.token",
-      /0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec/i,
+      /0xb20000000000000000000078ee7ce2fE4908108C/i,
       tooling,
     ],
     [
@@ -1463,7 +1463,7 @@ describe("rules", () => {
     expect(small.map((p) => p.item)).toEqual(both);
     for (const p of small) expect(p.what).toMatch(/ is too small: .*NVDA, TSLA, PLTR$/);
     expect(small[0]?.what).toContain("under 1400000 the factory skips markets at some prices");
-    expect(small[0]?.what).toContain("under 1 USDG a market has hardly any depth");
+    expect(small[0]?.what).toContain("under 1 USDC a market has hardly any depth");
   });
 
   describe("the least budget of each stock", () => {
@@ -1524,14 +1524,14 @@ describe("rules", () => {
             expect([bps, price, sharesAt(price, bps, vol, least) >= 1]).toEqual([bps, price, true]);
           }
         }
-      // What the review measured: 0.70 USDG list PLTR near 170 USD at some prices only.
+      // What the review measured: 0.70 USDC list PLTR near 170 USD at some prices only.
       const near = Array.from({ length: 60 }, (_, i) => 17_000_000_000n + BigInt(i) * 10_000_003n);
       const lists = near.filter((price) => sharesAt(price, [0], 410, 700_000n) >= 1).length;
       expect(lists).toBeGreaterThan(5);
       expect(lists).toBeLessThan(55);
     });
 
-    test("is 1 USDG at least for a strike at the price, and 1.40 for the 1.5% template", () => {
+    test("is 1 USDC at least for a strike at the price, and 1.40 for the 1.5% template", () => {
       for (const vol of [100, 300, 380, 410])
         expect(leastBudget([0], vol)).toBeGreaterThanOrEqual(1_000_000n);
       expect(leastBudget([0], 300)).toBe(LEAST_MARKET);
@@ -1655,8 +1655,8 @@ describe("rules", () => {
         }),
       );
 
-    test("carries the launch day at 140 USDG a market, also after a day that cost it all it can: 4,060 USDG", () => {
-      // One market under 5%: 2,800 USDG, and the 1,260 USDG of a day. For the last stock: 2,800, and two stocks' 840.
+    test("carries the launch day at 140 USDC a market, also after a day that cost it all it can: 4,060 USDC", () => {
+      // One market under 5%: 2,800 USDC, and the 1,260 USDC of a day. For the last stock: 2,800, and two stocks' 840.
       expect(opening("4060000000").map((p) => p.later)).toEqual([true]);
       const problems = opening("4059999999");
       expect(problems.map((p) => [p.item, p.owner, p.later])).toEqual([
@@ -1665,21 +1665,21 @@ describe("rules", () => {
       ]);
       const what = problems[0]?.what;
       expect(what).toStartWith("needed at launch, for the canary budgets: ");
-      expect(what).toMatch(/9 markets needs a pool of 4,060 USDG, .* and of 3,640 USDG, /);
+      expect(what).toMatch(/9 markets needs a pool of 4,060 USDC, .* and of 3,640 USDC, /);
       // Both limits stand at the contract's caps: neither is a way out.
       expect(what).not.toContain("less with a higher");
     });
 
-    test("for the budgets after the launch day is needed later: 7,250 USDG for 250 USDG a market", () => {
+    test("for the budgets after the launch day is needed later: 7,250 USDC for 250 USDC a market", () => {
       expect(opening("7250000000")).toEqual([]);
       const problems = opening("7249999999");
       expect(problems.map((p) => p.later)).toEqual([true]);
       expect(problems[0]?.what).toStartWith("needed before the budgets are raised: ");
-      expect(problems[0]?.what).toMatch(/a pool of 7,250 USDG, .* and of 6,500 USDG, /);
+      expect(problems[0]?.what).toMatch(/a pool of 7,250 USDC, .* and of 6,500 USDC, /);
     });
 
-    test("covers the marks of all stocks but the last: a fourth needs 4,620 USDG, a fifth 5,880", () => {
-      // Five stocks: a day of 2,100 USDG under 50% is 4,200, and the budgets of four stocks 1,680 (M9 H12).
+    test("covers the marks of all stocks but the last: a fourth needs 4,620 USDC, a fifth 5,880", () => {
+      // Five stocks: a day of 2,100 USDC under 50% is 4,200, and the budgets of four stocks 1,680 (M9 H12).
       const add =
         (...tickers: string[]) =>
         (m: RawManifest) => {
@@ -1694,7 +1694,7 @@ describe("rules", () => {
         expect(at(amount)).toEqual([]);
         const problems = at(amount - 1n);
         expect(problems.map((p) => [p.item, p.owner])).toEqual([["pool.openingAmount", team]]);
-        expect(problems[0]?.what).toContain(` and of ${usdg(amount)}, so that trades cannot keep`);
+        expect(problems[0]?.what).toContain(` and of ${usdc(amount)}, so that trades cannot keep`);
       }
     });
 
@@ -1703,7 +1703,7 @@ describe("rules", () => {
         m.pool.limits.maxBudgetBps = 150;
         m.pool.limits.maxReservedBps = 1_000;
       };
-      // 9 × 140 USDG under 10%: 12,600 USDG, and the 840 of two stocks.
+      // 9 × 140 USDC under 10%: 12,600 USDC, and the 840 of two stocks.
       expect(opening("13440000000", tight).map((p) => p.later)).toEqual([true]);
       const [canary] = opening("13439999999", tight);
       expect(canary?.later).toBeUndefined();
@@ -1712,7 +1712,7 @@ describe("rules", () => {
     });
 
     test("counts only the markets the template opens", () => {
-      // Two markets a stock: a day costs 840 USDG.
+      // Two markets a stock: a day costs 840 USDC.
       const noRange = (m: RawManifest) => (m.template.edgeBps = []);
       expect(opening("3640000000", noRange).map((p) => p.later)).toEqual([true]);
       expect(opening("3639999999", noRange)).toHaveLength(2);
@@ -1745,8 +1745,8 @@ describe("rules", () => {
       ...{ NVDA: 300, TSLA: 380, PLTR: 410, AMD: 320, MU: 320, META: 220, AMZN: 190 },
       ...{ GOOGL: 175, AAPL: 160, MSFT: 140, QQQ: 125, SPY: 100 },
     };
-    const carries = (usdg: number, over: object = {}) => {
-      const c = poolCarries(BigInt(usdg) * 1_000_000n, { template, limits, vols, ...over });
+    const carries = (usdc: number, over: object = {}) => {
+      const c = poolCarries(BigInt(usdc) * 1_000_000n, { template, limits, vols, ...over });
       return [Number(c.budget) / 1e6, c.stocks.length, Number(c.cost) / 1e6];
     };
     const at = (budget: number) => ({ budget: BigInt(budget) * 1_000_000n });
@@ -1756,7 +1756,7 @@ describe("rules", () => {
         join(ROOT, "docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md"),
         "utf8",
       );
-      const usdg = (n: number) => n.toLocaleString("en-US");
+      const usdc = (n: number) => n.toLocaleString("en-US");
       for (const [pool, budget] of [
         [4_060, 140],
         [5_880, 140],
@@ -1770,14 +1770,14 @@ describe("rules", () => {
         const [, stocks = 0, cost = 0] = carries(pool, at(budget));
         const share = `${Math.round((100 * cost) / pool)}%`;
         expect(spec).toContain(
-          `| ${usdg(pool)} | ${usdg(budget)} | ${stocks} | ${usdg(cost)} | ${share} |`,
+          `| ${usdc(pool)} | ${usdc(budget)} | ${stocks} | ${usdc(cost)} | ${share} |`,
         );
       }
     });
 
-    test("the launch profile: the larger plan: 140 USDG a market for three stocks, 1,260 USDG a day at most; others join later", () => {
-      const stocks = (usdg: bigint) =>
-        poolCarries(usdg * 1_000_000n, { template, limits, vols, ...at(140) }).stocks;
+    test("the launch profile: the larger plan: 140 USDC a market for three stocks, 1,260 USDC a day at most; others join later", () => {
+      const stocks = (usdc: bigint) =>
+        poolCarries(usdc * 1_000_000n, { template, limits, vols, ...at(140) }).stocks;
       expect(carries(4_060, { least: 3 })).toEqual([140, 3, 1_260]);
       expect(stocks(4_060n)).toEqual(["NVDA", "TSLA", "PLTR"]);
       expect(stocks(4_059n)).toEqual(["NVDA", "TSLA"]);
@@ -1785,7 +1785,7 @@ describe("rules", () => {
       expect(stocks(4_620n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD"]);
       expect(stocks(5_879n)).toHaveLength(4);
       expect(stocks(5_880n)).toEqual(["NVDA", "TSLA", "PLTR", "AMD", "MU"]);
-      // The smallest market has 1 share, so 140 USDG open the markets of every stock.
+      // The smallest market has 1 share, so 140 USDC open the markets of every stock.
       expect(stocks(100_000n)).toHaveLength(Object.keys(vols).length);
     });
 
@@ -1793,7 +1793,7 @@ describe("rules", () => {
       expect(carries(4_059, { least: 3 })).toEqual([130, 3, 1_170]);
       expect(carries(3_219)).toEqual([130, 1, 390]); // 140 needs 3,220 for one stock
       expect(carries(3_220)).toEqual([140, 1, 420]);
-      expect(carries(1_200)).toEqual([52, 1, 156]); // steps of 1 USDG under 100
+      expect(carries(1_200)).toEqual([52, 1, 156]); // steps of 1 USDC under 100
       expect(carries(0)).toEqual([0, 0, 0]);
       expect(carries(3_449, at(150))).toEqual([150, 0, 0]);
     });
@@ -1824,7 +1824,7 @@ describe("rules", () => {
           }
     });
 
-    test("the launch: 3 USDG a market, 9 USDG a day at most, and up to 4.3 USDG a market", () => {
+    test("the launch: 3 USDC a market, 9 USDC a day at most, and up to 4.3 USDC a market", () => {
       const one = { strikeBps: [0], edgeBps: [] };
       const launch = (pool: bigint, budget?: bigint) =>
         poolCarries(pool, {
@@ -1851,7 +1851,7 @@ describe("rules", () => {
       expect(poolNeeded(template, [all(140n), all(250n)], limits).forLastStock).toBe(
         5_750_000_000n,
       );
-      // An amount that does not come out even is rounded up: 130 USDG under 0.75%, and 130 USDG.
+      // An amount that does not come out even is rounded up: 130 USDC under 0.75%, and 130 USDC.
       const one = { strikeBps: [0], edgeBps: [] };
       const narrow = { ...limits, maxBudgetBps: 75 };
       expect(poolNeeded(one, [all(130n)], narrow).afterWorstDay).toBe(17_463_333_334n);
@@ -2314,9 +2314,9 @@ describe("the schema file and the command", () => {
     expect(example.text).toContain(`${problems.length} problems`);
     expect(example.text).not.toContain("needed later");
     for (const line of [
-      "A pool of 100 USDG takes budgets of up to 4.3 USDG a market with 3 stocks.",
-      "The launch day, 3 markets at the canary budgets, can cost the pool 9 USDG at most: 9% of the opening amount.",
-      "The launch budgets need a pool of 69 USDG, and a day at them can cost it 9 USDG at most.",
+      "A pool of 100 USDC takes budgets of up to 4.3 USDC a market with 3 stocks.",
+      "The launch day, 3 markets at the canary budgets, can cost the pool 9 USDC at most: 9% of the opening amount.",
+      "The launch budgets need a pool of 69 USDC, and a day at them can cost it 9 USDC at most.",
     ])
       expect(example.text.split("\n")).toContain(line);
 
@@ -2336,9 +2336,9 @@ describe("the schema file and the command", () => {
       );
       expect(complete.text).toContain("\nneeded later, not for the launch day:\n");
       for (const line of [
-        "A pool of 5,000 USDG takes budgets of up to 170 USDG a market with 3 stocks.",
-        "The launch day, 9 markets at the canary budgets, can cost the pool 1,260 USDG at most: 25.2% of the opening amount.",
-        "The launch budgets need a pool of 7,250 USDG, and a day at them can cost it 2,250 USDG at most.",
+        "A pool of 5,000 USDC takes budgets of up to 170 USDC a market with 3 stocks.",
+        "The launch day, 9 markets at the canary budgets, can cost the pool 1,260 USDC at most: 25.2% of the opening amount.",
+        "The launch budgets need a pool of 7,250 USDC, and a day at them can cost it 2,250 USDC at most.",
       ])
         expect(complete.text.split("\n")).toContain(line);
       writeFileSync(path, JSON.stringify({ ...completeJson(), pool: roomyPool() }));
@@ -2360,7 +2360,7 @@ describe("the schema file and the command", () => {
     }
   });
 
-  test("--check prints every amount in whole USDG, CLSR or ETH next to its field", () => {
+  test("--check prints every amount in whole USDC, CLSR or ETH next to its field", () => {
     const amounts = (v: unknown, at = ""): string[] => {
       if (typeof v === "string") return /^[0-9]+$/.test(v) ? [at] : [];
       if (typeof v !== "object" || v === null) return [];
@@ -2376,21 +2376,21 @@ describe("the schema file and the command", () => {
       const path = join(dir, "manifest.json");
       writeFileSync(path, JSON.stringify(raw));
       const lines = call("--check", path).text.split("\n");
-      const printed = lines.filter((l) => / (USDG|CLSR|ETH)$/.test(l));
+      const printed = lines.filter((l) => / (USDC|CLSR|ETH)$/.test(l));
       expect(printed.map((l) => l.trim().split(": ")[0]).sort()).toEqual(amounts(raw).sort());
       for (const line of [
         "  staking.tiers[0]: 1,000 CLSR",
-        "  bounties.close: 1.5 USDG",
-        "  pool.openingAmount: 50,000,000,000,000,000 USDG",
-        "  assets.NVDA.budgetAbove: 250 USDG",
-        "  canary.budgetRange: 140 USDG",
+        "  bounties.close: 1.5 USDC",
+        "  pool.openingAmount: 50,000,000,000,000,000 USDC",
+        "  assets.NVDA.budgetAbove: 250 USDC",
+        "  canary.budgetRange: 140 USDC",
         "  service.relayer.dailyGasWei: 0.0005 ETH",
         "  service.keeper.fundingWei: 0.003 ETH",
       ])
         expect(printed).toContain(line);
       // The example's placeholders are listed as problems, not as amounts.
       const example = call("--check", EXAMPLE_PATH).text;
-      expect(example).toContain("  bounties.close: 0.02 USDG\n");
+      expect(example).toContain("  bounties.close: 0.02 USDC\n");
       expect(example).not.toMatch(/^ {2}service\.keeper\.spareFundingWei/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });

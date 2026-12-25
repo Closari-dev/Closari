@@ -67,7 +67,7 @@ export const exampleJson = (): RawManifest => JSON.parse(readFileSync(EXAMPLE_PA
 export const completeJson = (): RawManifest => merge(exampleJson(), FILLED);
 
 /**
- * The larger plan that a growing pool can come to: 5,000 USDG, two strikes and three buckets a stock, 140 USDG a market and
+ * The larger plan that a growing pool can come to: 5,000 USDC, two strikes and three buckets a stock, 140 USDC a market and
  * 250 later. The tools read the sizes from the manifest and the chain, so everything has to work with both plans.
  */
 export function larger(raw: RawManifest): RawManifest {

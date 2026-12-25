@@ -1,21 +1,21 @@
 // README, CHANGELOG and AGENTS on the day of the deploy: the status, and the table of the contracts' addresses, taken from the
 // record that launch:deploy writes. Nobody types an address.
 //
-//   bun run launch:docs [--date YYYY-MM-DD]       from contracts/deployments/4663.json
-//   bun run launch:docs --predicted [--date ...]  before the deploy, from the first entry of 4663.predicted.json
+//   bun run launch:docs [--date YYYY-MM-DD]       from contracts/deployments/8453.json
+//   bun run launch:docs --predicted [--date ...]  before the deploy, from the first entry of 8453.predicted.json
 //
 // Run again after the deploy: when the spare deployer was used, or a date moved, the texts follow.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAddress } from "viem";
 import example from "../../infra/launch/manifest.example.json";
+import { CHAIN_ID, CHAIN_NAME, EXPLORER } from "./chain.ts";
 import { readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH } from "./files.ts";
-import { type Addresses, readPredictions } from "./predict.ts";
+import { type Addresses, readPredictions, type Views } from "./predict.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
 const ROOT = join(import.meta.dir, "../..");
-export const EXPLORER = "https://robinhoodchain.blockscout.com";
 /** The first trading day, as in the launch manifest. */
 export const FIRST_DAY = example.launchDate;
 
@@ -31,7 +31,8 @@ const NAMES: readonly (readonly [keyof Addresses, string, string])[] = [
   ["pool", "`HousePool`", "The pool behind the markets, and its shares"],
   ["router", "`FeeRouter`", "Splits the fees and pays the bounties"],
   ["calendar", "`ExchangeCalendar`", "Trading days and bell times"],
-  ["allowList", "`StockTokenAllowList`", "Which tokens are genuine stock tokens"],
+  ["allowList", "`StockTokenAllowList`", "Which stocks can be listed, and from which price feed"],
+  ["stockViews", "`StockViews`", "Makes the view of each stock token"],
   ["timelock", "`Timelock`", "Every change of a setting waits here"],
   ["marketSettlement", "`MarketSettlement`", "Library of the markets"],
   ["priorMath", "`PriorMath`", "Library of the factory"],
@@ -39,12 +40,22 @@ const NAMES: readonly (readonly [keyof Addresses, string, string])[] = [
 ];
 
 /** `hasStaking`: launch:deploy --staking has put the contract there. */
-export function addressTable(addresses: Addresses, hasStaking: boolean): string {
+export function addressTable(addresses: Addresses, hasStaking: boolean, views: Views = {}): string {
   const rows = NAMES.map(([key, name, what]) => {
     const a = getAddress(addresses[key]);
     return `| ${name} | [\`${a}\`](${EXPLORER}/address/${a}) | ${what === RESERVED && hasStaking ? "Stakes of $CLSR" : what} |`;
   });
-  return ["| Contract | Address | |", "|---|---|---|", ...rows].join("\n");
+  const stocks = Object.entries(views).map(([ticker, view]) => {
+    const [a, token] = [
+      getAddress(view),
+      example.assets[ticker as keyof typeof example.assets]?.token,
+    ];
+    const of = token
+      ? `Coinbase's token [\`${getAddress(token)}\`](${EXPLORER}/address/${getAddress(token)})`
+      : "Coinbase's token";
+    return `| \`StockView\` of ${ticker} | [\`${a}\`](${EXPLORER}/address/${a}) | What the contracts and their events call the token of ${ticker}. It holds nothing, and answers for ${of} |`;
+  });
+  return ["| Contract | Address | |", "|---|---|---|", ...rows, ...stocks].join("\n");
 }
 
 function swap(text: string, from: RegExp, to: string, what: string): string {
@@ -59,6 +70,7 @@ export function readme(
   addresses: Addresses,
   deployed: string,
   hasStaking = false,
+  views: Views = {},
 ): string {
   const badge = (label: string, value: string, color: string, alt: string) =>
     `<img src="https://img.shields.io/badge/${label}-${value.replaceAll("-", "--").replaceAll(" ", "%20")}-${color}" alt="${alt}">`;
@@ -78,7 +90,7 @@ export function readme(
     t,
     /> \[!IMPORTANT\]\n(?:>[^\n]*\n)+/,
     `> [!IMPORTANT]
-> **Deployed on Robinhood Chain on ${deployed}, first trading day ${FIRST_DAY}.** The contracts have not had an external
+> **Deployed on ${CHAIN_NAME} on ${deployed}, first trading day ${FIRST_DAY}.** The contracts have not had an external
 > review yet, and you can lose everything that you put in. The website in this repo is a paper-trading terminal with
 > illustrative prices by default; a separate build connects a wallet to the network it is configured for. The fees, sizes
 > and strikes below can change for new markets.
@@ -86,12 +98,12 @@ export function readme(
     "the README's notice",
   );
   const section = `${START}
-## Contracts on Robinhood Chain (4663)
+## Contracts on ${CHAIN_NAME} (${CHAIN_ID})
 
-${addressTable(addresses, hasStaking)}
+${addressTable(addresses, hasStaking, views)}
 
 The record of the deploy, with the transactions and the commit, is
-[\`contracts/deployments/4663.json\`](contracts/deployments/4663.json).
+[\`contracts/deployments/8453.json\`](contracts/deployments/8453.json).
 ${END}
 `;
   const [i, j] = [t.indexOf(START), t.indexOf(END)];
@@ -121,31 +133,33 @@ export const agents = (text: string): string =>
   text.includes("The protocol is undeployed.")
     ? text.replace(
         "The protocol is undeployed.",
-        "The contracts are on Robinhood Chain (`contracts/deployments/4663.json`).",
+        "The contracts are on Base (`contracts/deployments/8453.json`).",
       )
     : text;
 
 /** The record of the deploy; before it, the first prediction. */
 export function sourceOf(predicted: boolean): {
   addresses: Addresses;
+  views: Views;
   hasStaking: boolean;
   from: string;
 } {
   if (predicted) {
     const [first] = readPredictions();
-    if (!first) throw new Error("4663.predicted.json is empty");
+    if (!first) throw new Error("8453.predicted.json is empty");
     return {
       addresses: first.addresses,
+      views: first.views ?? {},
       hasStaking: false,
-      from: "4663.predicted.json, the first entry",
+      from: "8453.predicted.json, the first entry",
     };
   }
   if (!existsSync(DEPLOYED_PATH))
     throw new Error(
-      "contracts/deployments/4663.json is missing: nothing is deployed yet (--predicted?)",
+      "contracts/deployments/8453.json is missing: nothing is deployed yet (--predicted?)",
     );
-  const { addresses, staking } = readDeployment(DEPLOYED_PATH);
-  return { addresses, hasStaking: staking !== null, from: "4663.json" };
+  const { addresses, views, staking } = readDeployment(DEPLOYED_PATH);
+  return { addresses, views, hasStaking: staking !== null, from: "8453.json" };
 }
 
 if (import.meta.main) {
@@ -155,10 +169,10 @@ if (import.meta.main) {
     const date = at < 0 ? new Date().toISOString().slice(0, 10) : (argv.splice(at, 2)[1] ?? "");
     if (!/^20\d\d-\d\d-\d\d$/.test(date) || argv.some((a) => a !== "--predicted"))
       throw new Error("usage: bun run launch:docs [--predicted] [--date YYYY-MM-DD]");
-    const { addresses, hasStaking, from } = sourceOf(argv.includes("--predicted"));
+    const { addresses, views, hasStaking, from } = sourceOf(argv.includes("--predicted"));
     const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
     const next = {
-      "README.md": readme(read("README.md"), addresses, date, hasStaking),
+      "README.md": readme(read("README.md"), addresses, date, hasStaking, views),
       "CHANGELOG.md": changelog(read("CHANGELOG.md"), date),
       "AGENTS.md": agents(read("AGENTS.md")),
     };

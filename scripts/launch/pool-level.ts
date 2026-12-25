@@ -12,7 +12,7 @@ import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { largest, poolNeeded } from "./pool.ts";
 import { operations, stillPending } from "./proposals.ts";
 import { complain, say } from "./terminal.ts";
-import { usdg } from "./words.ts";
+import { usdc } from "./words.ts";
 
 const ONE = 1_000_000n;
 
@@ -45,27 +45,27 @@ export function poolAdvice(level: Level, { needed, least }: Needs, opening: bigi
   const { freeCash, reserved, waits, queued, paused } = level;
   // What waits in the queue belongs to those who leave, and the pool cannot count on it.
   const [holds, worst] = [freeCash + reserved - queued, level.worst - queued];
-  const besides = queued > 0n ? `, without the ${usdg(queued)} that wait in the queue` : "";
+  const besides = queued > 0n ? `, without the ${usdc(queued)} that wait in the queue` : "";
   if (queued > 0n && paused)
-    return `money is on its way out: ${usdg(queued)} of it wait in the queue, and no new day is funded until they are paid`;
+    return `money is on its way out: ${usdc(queued)} of it wait in the queue, and no new day is funded until they are paid`;
   if (waits) {
     // What these markets cost shows with their sweeps: an amount would be a guess now.
     const ready =
       worst < least
-        ? ` Be ready to top up: if every open market goes against the pool, it holds ${usdg(worst)}, and no day can be listed below ${usdg(least)}.`
+        ? ` Be ready to top up: if every open market goes against the pool, it holds ${usdc(worst)}, and no day can be listed below ${usdc(least)}.`
         : "";
     return `look again after tonight's last sweep: until then the pool takes no deposit.${ready}`;
   }
   if (holds >= needed)
-    return `nothing to do: the pool holds ${usdg(holds)}${besides}, and ${usdg(needed)} are enough`;
+    return `nothing to do: the pool holds ${usdc(holds)}${besides}, and ${usdc(needed)} are enough`;
   if (paused)
-    return `listing is paused, so nothing is needed now. Before it goes on, the pool has to hold ${usdg(needed)}, and it holds ${usdg(holds)}`;
+    return `listing is paused, so nothing is needed now. Before it goes on, the pool has to hold ${usdc(needed)}, and it holds ${usdc(holds)}`;
   const missing = (largest([opening, needed]) - holds + ONE - 1n) / ONE;
   const closed =
-    reserved === 0n && holds < least ? `NO DAY CAN BE LISTED below ${usdg(least)}. ` : "";
+    reserved === 0n && holds < least ? `NO DAY CAN BE LISTED below ${usdc(least)}. ` : "";
   return (
-    `${closed}Top up ${missing.toLocaleString("en-US")} USDG: the pool holds ${usdg(holds)}${besides}, less than the ` +
-    `${usdg(needed)} with which it goes on after a day that costs all it can. bun run launch:batch --top-up ${missing}`
+    `${closed}Top up ${missing.toLocaleString("en-US")} USDC: the pool holds ${usdc(holds)}${besides}, less than the ` +
+    `${usdc(needed)} with which it goes on after a day that costs all it can. bun run launch:batch --top-up ${missing}`
   );
 }
 
@@ -125,27 +125,27 @@ export async function poolLines(open: Open, state: ChainState): Promise<string[]
   const waits = traded > 0n && timestamp >= freezeFrom;
   const level = { freeCash, reserved, worst, waits, queued, paused };
   return [
-    `the pool holds  ${usdg(pool.freeCash + pool.reserved)}: ${usdg(pool.freeCash)} are free, ${usdg(pool.reserved)} are in open markets`,
+    `the pool holds  ${usdc(pool.freeCash + pool.reserved)}: ${usdc(pool.freeCash)} are free, ${usdc(pool.reserved)} are in open markets`,
     ...(traded > 0n
       ? [
-          `at worst        ${usdg(pool.navInstant)} with the trades so far, if ${tradedMarkets(traded)} against it. More trades can lower it`,
+          `at worst        ${usdc(pool.navInstant)} with the trades so far, if ${tradedMarkets(traded)} against it. More trades can lower it`,
         ]
       : []),
     ...(pool.queued > 0n
       ? [
-          `on its way out  ${usdg(pool.queued)}: this money waits in the queue and is still counted above`,
+          `on its way out  ${usdc(pool.queued)}: this money waits in the queue and is still counted above`,
         ]
       : []),
     ...(pool.unbooked > 0n
       ? [
-          `not counted     ${usdg(pool.unbooked)} came by a plain transfer: ${
+          `not counted     ${usdc(pool.unbooked)} came by a plain transfer: ${
             pool.cap > 0n
               ? "bun run launch:batch --close-deposits FIRST, then --book. Until then whoever deposits takes a part of it"
               : "bun run launch:batch --book"
           }`,
         ]
       : []),
-    `bounty fund     ${usdg(bountyFund)}`,
+    `bounty fund     ${usdc(bountyFund)}`,
     `listing         ${paused ? "is PAUSED" : "is open"}`,
     `days left out   ${skipped.join(", ") || "none"}`,
     ...depositLines(pool, dayNeeds(config).needed, await capProposals(open)),

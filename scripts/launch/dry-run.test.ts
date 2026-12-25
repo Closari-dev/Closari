@@ -157,13 +157,13 @@ describe("the RPC behind a rehearsal", () => {
 
 test("the rehearsal's command line", () => {
   expect(parseDryRun([])).toEqual({});
-  const all = ["--manifest", "m.json", "--stop-after", "10", "--archive-limit", "500"];
+  const all = ["--manifest", "m.json", "--stop-after", "11", "--archive-limit", "500"];
   expect(parseDryRun([...all, "--port", "18700"])).toEqual({
-    ...{ manifest: "m.json", stopAfter: 10, archiveLimit: 500, port: 18_700 },
+    ...{ manifest: "m.json", stopAfter: 11, archiveLimit: 500, port: 18_700 },
   });
   for (const finalDelay of ["with-opening", "later"] as const)
     expect(parseDryRun(["--final-delay", finalDelay])).toEqual({ finalDelay });
   expect(parseDryRun(["--final-delay", "never"])).toContain("usage");
-  for (const wrong of [["--stop-after", "0"], ["--stop-after", "11"], ["--manifest"], ["--x", "1"]])
+  for (const wrong of [["--stop-after", "0"], ["--stop-after", "12"], ["--manifest"], ["--x", "1"]])
     expect(parseDryRun(wrong)).toContain("usage");
 });

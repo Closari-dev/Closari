@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chain as core } from "@closari/core";
 import {
   type Address,
   encodeAbiParameters,
@@ -14,7 +15,7 @@ import {
   toEventSelector,
   zeroAddress,
 } from "viem";
-import scanned from "../../contracts/deployments/4663-assets.json";
+import pinnedAssets from "../../contracts/config/assets.8453.json";
 import { ciProblem, repositoryOf, runsProblem, type WorkflowRun } from "./ci.ts";
 import { type Contract, checkCode, compareCode, deployedContracts, expectedCode } from "./code.ts";
 import {
@@ -48,6 +49,7 @@ import {
   predictionsProblem,
   readPredictions,
   STEPS,
+  sameAddresses,
   samePrediction,
 } from "./predict.ts";
 import {
@@ -95,7 +97,7 @@ describe("predict", () => {
     const { staking, ...created } = PREDICTED.addresses;
     const all = [...Object.values(created), staking].join("");
     expect(keccak256(stringToHex(all))).toBe(
-      "0xfde9ac4180f3a54a9de221305c580b7a44a14fa803432498be55b7f9f2e7c6fa",
+      "0xa9123c502d6e368558713113080ca2c0868dad6c4808242b4b1d7b191f0185f1",
     );
   });
 
@@ -111,6 +113,12 @@ describe("predict", () => {
     expect(samePrediction(predict(DEPLOYER, DEPLOYER), PREDICTED)).toBe(false);
     expect(samePrediction({ ...PREDICTED, stakingDeployer: DEPLOYER }, PREDICTED)).toBe(false);
     expect(samePrediction({ ...PREDICTED, deployer: STAKER }, PREDICTED)).toBe(false);
+    // The views count as well: another one means other code or another token.
+    const withView = (view: Address) => ({ ...PREDICTED, views: { NVDA: view } });
+    expect(samePrediction(withView(TOKEN), withView(TOKEN))).toBe(true);
+    expect(samePrediction(withView(TOKEN), withView(HOLDER))).toBe(false);
+    expect(samePrediction(withView(TOKEN), PREDICTED)).toBe(false);
+    expect(sameAddresses(withView(TOKEN), PREDICTED)).toBe(true);
   });
 });
 
@@ -177,11 +185,11 @@ describe("the command line", () => {
 
 describe("a rehearsal's prediction", () => {
   test("lies beside its record, and only the rehearsal's own mark moves it there", () => {
-    const local = predictedPath({ DEPLOYMENT_FILE: "deployments/local/4663.json" });
+    const local = predictedPath({ DEPLOYMENT_FILE: "deployments/local/8453.json" });
     expect(local.replaceAll("\\", "/")).toEndWith(
-      "contracts/deployments/local/4663.predicted.json",
+      "contracts/deployments/local/8453.predicted.json",
     );
-    for (const other of [undefined, "", "deployments/4663.json", "deployments/local/other.json"])
+    for (const other of [undefined, "", "deployments/8453.json", "deployments/local/other.json"])
       expect(predictedPath({ DEPLOYMENT_FILE: other })).toBe(PREDICTED_PATH);
   });
 
@@ -235,12 +243,14 @@ describe("a broadcast to the live chain", () => {
     const other = predict(oracle, pool);
     expect(problem({ predictions: [other] })).toContain("other deployers");
     expect(problem({ predictions: [other, real] })).toBeNull();
+    const otherView = { ...real, views: { NVDA: TOKEN } };
+    expect(problem({ predictions: [otherView] })).toContain("other views of the stocks");
     const changed = "M packages/core/src/index.ts";
     expect(problem({ changed })).toContain(changed);
     // The staking deploy may follow before the record of the main one is committed.
-    for (const name of ["4663", "4663-proposals"])
+    for (const name of ["8453", "8453-proposals"])
       expect(problem({ changed: `?? contracts/deployments/${name}.json` })).toBeNull();
-    const predicted = "?? contracts/deployments/4663.predicted.json";
+    const predicted = "?? contracts/deployments/8453.predicted.json";
     expect(problem({ changed: predicted })).toContain("commit this");
   });
 
@@ -268,17 +278,26 @@ describe("a broadcast to the live chain", () => {
       expect(() => confirm(phrase, answer(wrong))).toThrow("nothing was sent");
   });
 
-  test("needs twice the gas of the simulation", async () => {
-    const client = (balance: bigint) =>
-      ({ getGasPrice: async () => 5n, getBalance: async () => balance }) as never;
-    await checkFunds(client(1_000n), DEPLOYER, 100n);
-    await expect(checkFunds(client(999n), DEPLOYER, 100n)).rejects.toThrow("run dry");
+  test("needs twice the gas of the simulation, and twice what posting the data costs", async () => {
+    const client = (balance: bigint, perByte?: bigint) =>
+      ({
+        getGasPrice: async () => 5n,
+        getBalance: async () => balance,
+        getCode: async () => (perByte ? "0x60" : undefined),
+        readContract: async ({ args: [size] }: { args: [bigint] }) => size * (perByte ?? 0n),
+      }) as never;
+    const cost = { gas: 100n, data: ["0x1234", "0x"] as Hex[] };
+    await checkFunds(client(1_000n), DEPLOYER, cost);
+    await expect(checkFunds(client(999n), DEPLOYER, cost)).rejects.toThrow("run dry");
+    // 2 + 100 bytes and 100 bytes, at 3 for each.
+    await checkFunds(client(2_212n, 3n), DEPLOYER, cost);
+    await expect(checkFunds(client(2_211n, 3n), DEPLOYER, cost)).rejects.toThrow("run dry");
   });
 });
 
 describe("forge", () => {
   test("builds with the settings of foundry.toml alone", () => {
-    expect(environmentProblem({ PATH: "x", RPC_4663: "x" }, false)).toBeNull();
+    expect(environmentProblem({ PATH: "x", RPC_8453: "x" }, false)).toBeNull();
     expect(environmentProblem({ FOUNDRY_OPTIMIZER_RUNS: "1" }, false)).toContain("FOUNDRY_OPT");
     // Windows does not tell the cases apart.
     expect(environmentProblem({ foundry_profile: "x" }, false)).toContain("foundry_profile");
@@ -381,7 +400,7 @@ describe("deploy", () => {
     });
     process.env.RPC_OF_THIS_TEST = `http://127.0.0.1:${other.port}`;
     try {
-      await expect(run(path)).rejects.toThrow("the RPC is of chain 1, not 4663");
+      await expect(run(path)).rejects.toThrow("the RPC is of chain 1, not 8453");
       await expect(run(path, "--staking")).rejects.toThrow("not launched yet");
     } finally {
       delete process.env.RPC_OF_THIS_TEST;
@@ -917,13 +936,17 @@ describe("the code of a contract", () => {
   });
 });
 
-test("the pinned beacon is the one that the token scan found", () => {
-  expect(PINNED.beacon.address.toLowerCase()).toBe(scanned.beacon);
+test("the coin, the tokens and the feeds are the same in core and in the pinned files", () => {
+  expect(PINNED.usdg.address).toBe(core.COIN.address);
+  const stocks = core.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, token, feed]);
+  const own = Object.entries(pinnedAssets.assets).map(([t, a]) => [t, a.token, a.clFeed]);
+  expect(own).toEqual(stocks);
 });
 
-test("the steps are the eleven transactions of the design", () => {
-  expect(STEPS).toHaveLength(11);
+test("the steps are the twelve transactions of the design, and the views are none of them", () => {
+  expect(STEPS).toHaveLength(12);
   expect(STEPS[4]).toBe("timelockInitialize");
+  expect(STEPS.indexOf("stockViews") + 1).toBe(STEPS.indexOf("allowList"));
 });
 
 test("forge's advice to add --broadcast to its own command is not passed on", () => {

@@ -10,7 +10,7 @@ const EVENTS = [
 
 type Reader = Pick<PublicClient, "getLogs" | "readContract">;
 export type Operation = { id: Hex; executionData: Hex };
-/** The blocks of one request. 4663 has about 800,000 blocks a day: eight requests for each day since the deploy. */
+/** The blocks of one request. Base has 432,000 blocks a day: about four requests for each day since the deploy. */
 export const LOG_SPAN = 100_000n;
 /** Every proposal made and every one executed between two blocks. A provider that takes fewer blocks at once gets fewer. */
 export async function operations(

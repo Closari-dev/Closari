@@ -1,7 +1,9 @@
-// Chain 4663 on this computer, without an RPC of it: an anvil node with that chain id. USDG, Permit2, the beacon and the stock
-// tokens have their real runtime code at their real addresses (contracts/test/fixtures), in front of mocks that hold the
-// state. The multisigs are Safes, made by the real factories as Safe's app makes them. The feeds are mocks at the manifest's
-// addresses.
+// Base on this computer, without an RPC of it: an anvil node with that chain id. USDC, Permit2 and Coinbase's registry have
+// their real runtime code at their real addresses (contracts/test/fixtures), USDC in front of a mock that holds the state. The
+// multisigs are Safes, made by the real factories as Safe's app makes them. The feeds are mocks at the manifest's addresses.
+//
+// The stock tokens and their factory are a part of Base's software, which anvil does not have. At first the tokens have only
+// their real single byte of code, which is all that a deploy looks at. `mockStocks` then puts mocks in their places.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -27,6 +29,7 @@ import {
   zeroAddress,
   zeroHash,
 } from "viem";
+import { TRANSACTION_GAS } from "../../launch/chain.ts";
 import { copyLines } from "../../launch/forge.ts";
 import { type CompleteManifest, PINNED } from "../../launch/input.ts";
 import {
@@ -40,16 +43,13 @@ import type { Transaction } from "../../launch/words.ts";
 
 const CONTRACTS = join(import.meta.dir, "../../../contracts");
 const FIXTURES = join(CONTRACTS, "test/fixtures");
-const real = JSON.parse(readFileSync(join(FIXTURES, "chain-4663.runtime.json"), "utf8")) as Record<
-  "usdg" | "beacon" | "stockToken",
-  Hex
->;
-const permit2 = readFileSync(join(FIXTURES, "permit2.runtime.hex"), "utf8").trim() as Hex;
-export const REAL_CODE = { ...real, permit2 };
+export const REAL_CODE = JSON.parse(
+  readFileSync(join(FIXTURES, "chain-8453.runtime.json"), "utf8"),
+) as Record<"usdg" | "permit2" | "oracleRegistry" | "stockToken", Hex>;
 export const SAFE_CODE = JSON.parse(
   readFileSync(join(FIXTURES, "safe.runtime.json"), "utf8"),
 ) as Record<string, Hex>;
-/** Safe's contracts by version, at their addresses on 4663 (contracts/config/chain.4663.json pins their code). */
+/** Safe's contracts by version, at their addresses on 8453 (contracts/config/chain.8453.json pins their code). */
 const SAFES = {
   "1.3.0": {
     factory: ["0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2", "factory130"],
@@ -86,10 +86,20 @@ export const safeAbi = parseAbi([
 /** Where the app sends a payment of 0: its mark. */
 const APP_MARK = "0x5afe7A11E7000000000000000000000000000000" as Address;
 
-/** ERC-1967: where a proxy keeps the address of its implementation. */
-const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
-/** The beacon keeps the stock tokens' implementation in its slot 1. */
-const BEACON_SLOT = toHex(1, { size: 32 });
+/** Where USDC's proxy, which is older than ERC-1967, keeps the address of its implementation. */
+const IMPLEMENTATION_SLOT = "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3";
+
+/** What a stock token answers, as it was read on the chain. */
+export type StockValues = {
+  token: Address;
+  symbol: string;
+  uiMultiplier: bigint;
+  newUIMultiplier: bigint;
+  effectiveAt: bigint;
+};
+/** A text of up to 31 bytes as Solidity stores it. */
+const shortText = (text: string): Hex =>
+  `${stringToHex(text, { size: 31 })}${toHex(2 * text.length, { size: 1 }).slice(2)}` as Hex;
 
 type Built = { abi: Abi; bytecode: { object: Hex }; deployedBytecode: { object: Hex } };
 export const built = (name: string, file = name): Built =>
@@ -198,12 +208,18 @@ const OPERATOR = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" as Address;
  * ET, so the same trade can need 37% more in the next block than in the one of the estimate: 193,131 and 265,046 gas in the
  * audit of 2026-12-23 (L-4, L-9). A share of the estimate alone is too little for a small one.
  */
-export const withMargin = (estimate: bigint): bigint => (estimate * 5n) / 4n + 80_000n;
+export function withMargin(estimate: bigint): bigint {
+  const gas = (estimate * 5n) / 4n + 80_000n;
+  // Anvil would take it, and Base does not.
+  if (gas > TRANSACTION_GAS)
+    throw new Error(`a transaction needs ${gas} gas, and Base takes ${TRANSACTION_GAS} at most`);
+  return gas;
+}
 
-export type Local = Awaited<ReturnType<typeof startLocal4663>>;
+export type Local = Awaited<ReturnType<typeof startLocalBase>>;
 
 /** With `fork` the node starts as a copy of another chain at its newest block, and only reads from it. */
-export async function startLocal4663(
+export async function startLocalBase(
   port: number,
   fork?: { url: string; print: (line: string) => void },
 ) {
@@ -213,11 +229,10 @@ export async function startLocal4663(
     () => false,
   );
   if (taken) throw new Error(`port ${port} is taken: another run may be using it`);
-  const args = ["--port", String(port), "--chain-id", "4663", "--auto-impersonate", "--silent"];
-  // A chain of the Arbitrum kind has no real limit for a block's gas, and a node of this kind needs one.
+  const args = ["--port", String(port), "--chain-id", "8453", "--auto-impersonate", "--silent"];
   if (fork)
     args.push(
-      ...["--fork-url", fork.url, "--no-storage-caching", "--gas-limit", "100000000"],
+      ...["--fork-url", fork.url, "--no-storage-caching", "--gas-limit", "40000000"],
       ...["--retries", "10", "--fork-retry-backoff", "1000", "--timeout", "60000"],
     );
   const node = Bun.spawn(["anvil", ...args], {
@@ -226,8 +241,8 @@ export async function startLocal4663(
   });
   if (fork && node.stderr) void copyLines(node.stderr, fork.url, fork.print);
   const chain = defineChain({
-    id: 4663,
-    name: "local 4663",
+    id: 8453,
+    name: "local Base",
     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
     rpcUrls: { default: { http: [rpc] } },
   });
@@ -450,23 +465,52 @@ export async function startLocal4663(
   const setSafeNonce = (address: Address, n: number) =>
     slot(address, toHex(5, { size: 32 }), toHex(n));
 
+  /**
+   * Puts mocks in the places of the stock tokens and of their factory, with these answers. Everything that reads a token after
+   * this reads a mock; Coinbase's registry stays what it is, and asks the mock for the multiplier as it asks the real token.
+   */
+  const mockStocks = async (stocks: readonly StockValues[]) => {
+    const copyCode = async (name: string, args: readonly unknown[], to: Address) => {
+      const made = await create(name, args, "MockB20");
+      await test.setCode({
+        address: to,
+        bytecode: (await client.getCode({ address: made })) as Hex,
+      });
+    };
+    await copyCode("MockB20Factory", [], PINNED.b20Factory);
+    for (const { token, symbol, uiMultiplier, newUIMultiplier, effectiveAt } of stocks) {
+      await copyCode("MockB20", [symbol, uiMultiplier], token);
+      const isAhead = newUIMultiplier !== uiMultiplier;
+      const words = [uiMultiplier, isAhead ? newUIMultiplier : 0n, isAhead ? effectiveAt : 0n];
+      for (const [i, word] of words.entries())
+        await slot(token, toHex(i, { size: 32 }), toHex(word, { size: 32 }));
+      await slot(token, toHex(words.length, { size: 32 }), shortText(symbol));
+      const factory = built("MockB20Factory", "MockB20").abi;
+      await send(PINNED.b20Factory, factory, "setInitialized", [token, true]);
+      const said = await Promise.all(
+        ["symbol", "uiMultiplier", "newUIMultiplier"].map((functionName) =>
+          client.readContract({ address: token, abi: built("MockB20").abi, functionName }),
+        ),
+      );
+      if (said.join() !== [symbol, uiMultiplier, newUIMultiplier].join())
+        throw new Error(`the mock of ${symbol} answers ${said.join()}`);
+    }
+  };
+
   /** Puts everything that a deploy with this manifest needs on the chain. */
   const prepare = async (m: CompleteManifest, price8: bigint) => {
     await test.setCode({ address: PINNED.permit2.address, bytecode: REAL_CODE.permit2 });
     await test.setCode({ address: PINNED.usdg.address, bytecode: REAL_CODE.usdg });
     await slot(PINNED.usdg.address, IMPLEMENTATION_SLOT, await create("MockUSDG"));
-    await test.setCode({ address: PINNED.beacon.address, bytecode: REAL_CODE.beacon });
-    await slot(PINNED.beacon.address, BEACON_SLOT, await create("MockStockToken", [10n ** 18n]));
-
-    const token = built("MockStockToken").abi;
+    await test.setCode({
+      address: PINNED.oracleRegistry.address,
+      bytecode: REAL_CODE.oracleRegistry,
+    });
     const tokens = new Set([
       PINNED.stockToken.address,
       ...Object.values(m.assets).map((a) => a.token),
     ]);
-    for (const address of tokens) {
-      await test.setCode({ address, bytecode: REAL_CODE.stockToken });
-      await send(address, token, "setMultiplier", [10n ** 18n]);
-    }
+    for (const address of tokens) await test.setCode({ address, bytecode: REAL_CODE.stockToken });
     const { timestamp } = await client.getBlock();
     const proxy = built("MockProxy").abi;
     for (const [ticker, { clFeed }] of Object.entries(m.assets)) {
@@ -476,9 +520,7 @@ export async function startLocal4663(
         address: clFeed,
         bytecode: (await client.getCode({ address: made })) as Hex,
       });
-      const name = `RH${ticker} / USD`;
-      const short = stringToHex(name, { size: 31 }) + toHex(2 * name.length, { size: 1 }).slice(2);
-      await slot(clFeed, zeroHash, short as Hex);
+      await slot(clFeed, zeroHash, shortText(`Coinbase ${ticker} / USD`));
       await send(clFeed, proxy, "addPhase");
       await send(clFeed, proxy, "push", [price8, timestamp]);
     }
@@ -492,6 +534,7 @@ export async function startLocal4663(
     test,
     send,
     create,
+    mockStocks,
     prepare,
     sendRaw,
     receiptOf,

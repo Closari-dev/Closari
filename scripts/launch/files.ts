@@ -5,9 +5,9 @@ import type { Kind } from "./batch.ts";
 import type { Mode } from "./forge.ts";
 import { CONTRACTS_DIR } from "./predict.ts";
 
-export const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/4663.json");
+export const DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/8453.json");
 /** What a rehearsal writes: never the file that names the real contracts. */
-export const LOCAL_DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.json");
+export const LOCAL_DEPLOYED_PATH = join(CONTRACTS_DIR, "deployments/local/8453.json");
 /** The proposals that a file of launch:batch has, beside the record of the deploy. */
 export const notedPath = (recordPath: string): string =>
   recordPath.replace(/\.json$/, "-proposals.json");
@@ -40,6 +40,7 @@ const STEPS: Readonly<Record<Kind["name"], boolean>> = {
   "top-up": false,
   withdraw: false,
   skip: false,
+  "skip-next": false,
   unskip: false,
   void: false,
 };

@@ -26,6 +26,8 @@
     "launch:verify": "bun run scripts/launch/verify.ts",
     "launch:hashes": "bun run scripts/launch/hashes.ts",
     "launch:code": "bun run scripts/launch/code.ts",
+    "launch:outside": "bun run scripts/launch/outside.ts",
+    "launch:views": "bun run scripts/launch/stock-views.ts",
     "launch:dry-run": "bun run scripts/launch/dry-run.ts",
     "launch:docs": "bun run scripts/launch/deployed-docs.ts",
     "launch:e2e": "bun test scripts/test/e2e --timeout 900000",

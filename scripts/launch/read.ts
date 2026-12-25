@@ -21,23 +21,29 @@ import {
   fileText,
   send,
 } from "./batch.ts";
+import { CHAIN_ID } from "./chain.ts";
 import { type Deployment, type Role, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
-import { CONTRACTS_DIR } from "./predict.ts";
+import { CONTRACTS_DIR, type Views } from "./predict.ts";
 import { askSafe, hashLines, type SafeVersion } from "./safe-tx.ts";
 import { complain, errorText, say } from "./terminal.ts";
 import { tryCalls } from "./try-safe.ts";
 import { abiOf, inWords, type Known, type Transaction } from "./words.ts";
 
-/** The stocks as they are pinned in contracts/config/assets.4663.json. */
-export const pinnedStocks = (): Known["stocks"] =>
-  (
-    JSON.parse(readFileSync(join(CONTRACTS_DIR, "config/assets.4663.json"), "utf8")) as {
-      assets: Known["stocks"];
-    }
-  ).assets;
+/** The stocks as they are pinned in contracts/config/assets.8453.json, by the views in the record of the deploy. */
+export const pinnedStocks = (views: Views = {}): Known["stocks"] => {
+  const { assets } = JSON.parse(
+    readFileSync(join(CONTRACTS_DIR, "config/assets.8453.json"), "utf8"),
+  ) as { assets: Known["stocks"] };
+  return Object.fromEntries(
+    Object.entries(assets).map(([ticker, asset]) => {
+      const view = views[ticker];
+      return [ticker, view ? { ...asset, token: view, b20: asset.token } : asset];
+    }),
+  );
+};
 
 const DONT = "do not sign it";
 
@@ -67,6 +73,7 @@ export function fileOf(
   calls: readonly Transaction[],
   addresses: Known["addresses"],
   createdAt = 0,
+  views?: Views,
 ): BuilderFile {
   const written = calls.map(({ to, data }): Call => {
     const abi = abiOf(to, addresses);
@@ -78,7 +85,7 @@ export function fileOf(
       return { to, data };
     }
   });
-  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks() });
+  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(views) });
   return builderFile(title, words, safe, written, createdAt);
 }
 
@@ -92,10 +99,11 @@ export type Read = {
   hash: string;
   isRehearsal: boolean;
 };
-type Recorded = Pick<Deployment, "addresses" | "multisigs">;
+type Recorded = Pick<Deployment, "addresses" | "multisigs"> & { views?: Views };
 export function readBatchFile(text: string, record: Recorded | null): Read {
   const { file, title, isRehearsal } = parseBatchFile(text);
-  if (file.chainId !== "4663") throw new Error(`the file is for another chain than 4663: ${DONT}`);
+  if (file.chainId !== String(CHAIN_ID))
+    throw new Error(`the file is for another chain than ${CHAIN_ID}: ${DONT}`);
   const { createdFromSafeAddress: safe } = file.meta;
   if (!isAddress(safe)) throw new Error(`the file names no Safe: ${DONT}`);
   const role =
@@ -106,7 +114,7 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
     if (role) throw new Error(`the trial file is for the real ${role} multisig: ${DONT}`);
   } else if (!record)
     throw new Error(
-      "this checkout has no record of the deploy (contracts/deployments/4663.json), so it knows neither our contracts nor " +
+      "this checkout has no record of the deploy (contracts/deployments/8453.json), so it knows neither our contracts nor " +
         "our multisigs. Pull the newest commit and read the file again",
     );
   else if (!role)
@@ -122,14 +130,14 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
     sendsEth = file.transactions.some(({ value }) => value !== "0");
     calls = file.transactions.map(callOf);
     if (!Number.isSafeInteger(file.createdAt)) throw new Error();
-    written = fileText(fileOf(title, safe, calls, addresses, file.createdAt));
+    written = fileText(fileOf(title, safe, calls, addresses, file.createdAt, record?.views));
   } catch {}
   if (sendsEth) throw new Error(`the file sends ETH, which no file of launch:batch does: ${DONT}`);
   // The app may read a value in another way than this tool, so only the one way of writing it counts. A mail program may
   // have changed the ends of the lines.
   if (!written || text.replaceAll("\r\n", "\n").trim() !== written.trim())
     throw new Error(`the file holds something that launch:batch does not write: ${DONT}`);
-  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks() });
+  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(record?.views) });
 
   const hash = callsHash(safe, calls);
   if (title === TRY_TITLE && hash !== callsHash(safe, tryCalls(safe)))
@@ -164,7 +172,7 @@ export function linesOf(read: Read, { nonce, version, chain, knowsMultisigs }: S
     if (!version && calls.length > 1)
       lines.push("The Safe's version decides which of these hashes the app shows:");
     lines.push(...hashLines(safe, calls, nonce, version));
-    if (!chain) lines.push("NOTICE: the nonce was not compared with the chain (RPC_4663)");
+    if (!chain) lines.push("NOTICE: the nonce was not compared with the chain (RPC_8453)");
     else if (nonce > chain.nonce)
       lines.push(
         `NOTICE: the Safe's next nonce is ${chain.nonce}, not ${nonce}: something else has to be executed first. Do you know what it is?${role === "guardian" ? ` If it is the prepared --close-deposits: do not wait behind it, set the nonce ${chain.nonce} in the app.` : ""}`,
@@ -224,7 +232,7 @@ if (import.meta.main) {
       const at = isRehearsal ? LOCAL_DEPLOYED_PATH : DEPLOYED_PATH;
       const record = existsSync(at) ? readDeployment(at) : null;
       const read = readBatchFile(text, record);
-      const { LAUNCH_MANIFEST: manifest, RPC_4663: rpc } = process.env;
+      const { LAUNCH_MANIFEST: manifest, RPC_8453: rpc } = process.env;
       if (!read.role && manifest) checkTrial(read.safe, manifest);
       const chain = rpc
         ? await askSafe(rpc, read.safe).catch((e) => {

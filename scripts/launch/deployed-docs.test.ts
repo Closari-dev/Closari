@@ -40,14 +40,14 @@ describe("the texts of the deploy", () => {
 
   test("the README says when, names the review, and nothing says any more that it is not deployed", () => {
     expect(next).toContain(
-      `**Deployed on Robinhood Chain on 2026-12-25, first trading day ${FIRST_DAY}.** The contracts have not had an external`,
+      `**Deployed on Base on 2026-12-25, first trading day ${FIRST_DAY}.** The contracts have not had an external`,
     );
     expect(next).toContain('badge/deployed-2026--12--25-2e8b57" alt="Deployed on 2026-12-25"');
     expect(next).toMatch(/^\| \*\*M8\*\* \|[^\n]*\| ✅ deployed on 2026-12-25 \|$/m);
     expect(next).not.toMatch(
       /not deployed|preparing(%20| )the|No Closari contract|public test\s*>? *network/i,
     );
-    expect(next).toContain('alt="Robinhood Chain 4663">');
+    expect(next).toContain('alt="Base 8453">');
   });
 
   test("a second run changes nothing, and another record or day takes the place of the one before", () => {
@@ -76,7 +76,7 @@ test("the README in this repository names the contracts of the record; before th
   const text = file("README.md");
   const got = addressesIn(text).map(([shown]) => shown as string);
   if (got.length === 0) {
-    expect(text).toContain("**No Closari contract is on Robinhood Chain yet.**");
+    expect(text).toContain("**No Closari contract is on Base yet.**");
     return;
   }
   const source = sourceOf(!existsSync(DEPLOYED_PATH));
@@ -85,5 +85,5 @@ test("the README in this repository names the contracts of the record; before th
       .map((a) => getAddress(a))
       .sort(),
   );
-  expect(text).not.toContain("No Closari contract is on Robinhood Chain yet");
+  expect(text).not.toContain("No Closari contract is on Base yet");
 });

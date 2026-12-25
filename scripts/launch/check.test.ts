@@ -6,6 +6,7 @@ import {
   closedFinding,
   exDaysProblem,
   type Finding,
+  leftOutFindings,
   marketsProblem,
   type Offline,
   offlineFindings,
@@ -22,8 +23,8 @@ import {
 import { apiOf, disclosureProblem } from "./deposit-cap.ts";
 import type { CompleteManifest } from "./input.ts";
 import { type LaunchManifest, loadManifest, manifestProblems } from "./manifest.ts";
-import { predict } from "./predict.ts";
-import { EXAMPLE_PATH, larger, type RawManifest, syntheticManifest } from "./testing.ts";
+import { type Prediction, predict, type Views } from "./predict.ts";
+import { EXAMPLE_PATH, larger, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
 
 const HASH = "b2".repeat(32); // the report that the synthetic manifest signs
 const TREE = "7e".repeat(20);
@@ -60,6 +61,7 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
   change(json);
   return { name: "report.json", sha256: HASH, json };
 };
+const VIEWS = { NVDA: synthetic(0xe1), TSLA: synthetic(0xe2), PLTR: synthetic(0xe3) } as Views;
 const world = (change: Partial<Offline> = {}): Offline => ({
   now: Date.UTC(2026, 11, 28) / 1_000,
   ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
@@ -69,7 +71,7 @@ const world = (change: Partial<Offline> = {}): Offline => ({
   ]),
   repository: {
     ...{ changed: "", ci: async () => null },
-    predictions: [predict(m.deployer, m.clsr.stakingDeployer)],
+    predictions: [{ ...predict(m.deployer, m.clsr.stakingDeployer), views: VIEWS }],
   },
   ...change,
 });
@@ -104,6 +106,29 @@ describe("before the deploy", () => {
     expect(lines).not.toContain("needed later, not for the launch day:");
     const other = await offlineFindings(world({ manifest: small }));
     expect(open(other).map((f) => f.item)).toEqual(["replay"]);
+  });
+
+  test("a prediction without the view of a stock is none", async () => {
+    const [own] = world().repository.predictions;
+    const { PLTR: _, ...views } = VIEWS;
+    for (const change of [{ views }, { views: undefined }]) {
+      const predictions = [{ ...own, ...change }] as Prediction[];
+      const repository = { ...world().repository, predictions };
+      expect(open(await offlineFindings(world({ repository }))).map((f) => f.item)).toEqual([
+        "prediction",
+      ]);
+    }
+  });
+
+  test("the next day to leave out is named with its source, and an open question is never called none", () => {
+    const at = (iso: string) => leftOutFindings(["NVDA", "TSLA"], Date.parse(iso) / 1_000);
+    const [ahead] = at("2026-12-20T12:00:00Z");
+    expect(ahead?.notice).toContain("2026-12-23, dividend payment (https://nvidianews.nvidia.com/");
+    expect(ahead?.notice).toContain("--skip-next");
+    const [open, none] = at("2026-12-28T12:00:00Z");
+    expect(open?.notice).toStartWith("OPEN, dividend payment: ");
+    expect(open?.problem).toBeNull();
+    expect(none).toEqual({ item: "days to leave out, TSLA", owner: "team", problem: null });
   });
 
   test("the example is refused with every value that is missing", async () => {
@@ -313,7 +338,7 @@ describe("before listing starts", () => {
       getBlockNumber: async () => 5_000n,
       getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ hash: `0x${blockNumber}` }),
     } as never;
-    const second = (hash: string, chainId = 4663) =>
+    const second = (hash: string, chainId = 8453) =>
       ({ getChainId: async () => chainId, getBlock: async () => ({ hash }) }) as never;
     expect(await secondRpcProblem(primary, second("0x4000"))).toBeNull();
     expect(await secondRpcProblem(primary, second("0xff"))).toContain("disagree about block 4000");
@@ -335,7 +360,7 @@ describe("before listing starts", () => {
     [`https://${domains.api}/v1/stats`]: { from: m.launchDate, phase: "launched" },
     [`https://${domains.mcp}/mcp`]: 405,
   };
-  const services = async (change: Record<string, unknown> = {}, chainId = 4663) => {
+  const services = async (change: Record<string, unknown> = {}, chainId = 8453) => {
     const answers = { ...good, ...change };
     const findings = await serviceFindings(
       m,
@@ -364,9 +389,9 @@ describe("before listing starts", () => {
     const says = (body: unknown, status = 200) =>
       disclosureProblem(domains, depositor, async () => Response.json(body, { status }));
     const data = { funding: { depositor }, disclosure: { version: poolCopy.DISCLOSURE_VERSION } };
-    expect(await says({ data, meta: { chainId: 4663 } })).toBeNull();
+    expect(await says({ data, meta: { chainId: 8453 } })).toBeNull();
     expect(await says({ data, meta: { chainId: 1 } })).toContain("another chain");
-    expect(await says({ data: { ...data, funding: {} }, meta: { chainId: 4663 } })).toContain(
+    expect(await says({ data: { ...data, funding: {} }, meta: { chainId: 8453 } })).toContain(
       "other contracts",
     );
     expect(await says({}, 503)).toContain("answers 503");

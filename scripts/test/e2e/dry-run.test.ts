@@ -1,5 +1,5 @@
 // The rehearsal of the launch (scripts/launch/dry-run.ts) against a stand-in for the live chain: a node with the contracts of
-// chain 4663 that the launch needs. Before the launch it runs against the chain itself. Needs `forge build`.
+// chain 8453 that the launch needs. Before the launch it runs against the chain itself. Needs `forge build`.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,14 +11,14 @@ import type { CompleteManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR } from "../../launch/predict.ts";
 import { completeJson, larger, movedTo, syntheticManifest } from "../../launch/testing.ts";
 import { compileProblem, findSolc, type Request, requestsOf } from "../../launch/verify.ts";
-import { built, type Local, startLocal4663 } from "./chain.ts";
+import { built, type Local, startLocalBase } from "./chain.ts";
 
 const MINUTES = 60_000;
 const PRICE = 18_812_000_000n;
 const manifest = syntheticManifest() as CompleteManifest;
 let upstream: Local;
 beforeAll(async () => {
-  upstream = await startLocal4663(18_618);
+  upstream = await startLocalBase(18_618);
   await upstream.installSafes();
   await upstream.prepare(manifest, PRICE);
 }, 2 * MINUTES);
@@ -50,10 +50,10 @@ test(
     expect(failed).toBeNull();
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(26);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
-    // The launch's own plan: three markets of 3 USDG, a pool of 100, and the marks of 69 and 60.
+    // The launch's own plan: three markets of 3 USDC, a pool of 100, and the marks of 69 and 60.
     for (const words of [
       "if all 3 traded markets go against it",
-      "the pool holds 100 USDG, and 69 USDG are enough",
+      "the pool holds 100 USDC, and 69 USDC are enough",
       "with which it goes on after a day that costs all it can",
       "$ bun run launch:deploy --broadcast --unlocked --continue",
       "$ bun run launch:batch --setup",
@@ -141,7 +141,7 @@ test(
   "with a manifest it takes the accounts and the multisigs that are on the chain already",
   async () => {
     const now = Number((await upstream.client.getBlock()).timestamp);
-    // The larger plan: nine markets of 140 USDG, and larger budgets later.
+    // The larger plan: nine markets of 140 USDC, and larger budgets later.
     const raw = movedTo(larger(completeJson()), nextLaunchDay(now).iso);
     // Made before, by another version than the practice Safes of the rehearsal.
     for (const role of ["owner", "guardian", "treasury"])

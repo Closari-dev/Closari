@@ -1,4 +1,4 @@
-// The RPC behind a rehearsal: the public node of chain 4663 for everything it answers, and an archive node, whose quota is
+// The RPC behind a rehearsal: the public node of chain 8453 for everything it answers, and an archive node, whose quota is
 // shared, only for state that the public one has dropped. It counts those calls and stops at a limit. It also keeps both URLs,
 // which may hold a key, out of the command line of the node that asks here. It passes on nothing that could send a transaction.
 

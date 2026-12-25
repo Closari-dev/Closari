@@ -33,8 +33,8 @@ const TIMELOCK = parseAbi([
 /** Solady takes this holder of the executor role as "anyone". */
 const ANYONE = "0x0303030303030303030303030303030303030303";
 
-export function mainSteps(addresses: Addresses, from: DeployValues): DeployStep[] {
-  const contracts = deployedContracts(addresses, from);
+export function mainSteps(addresses: Addresses, from: DeployValues, out?: string): DeployStep[] {
+  const contracts = deployedContracts(addresses, from, out);
   return STEPS.map((key) => {
     if (isCreated(key)) {
       const creates = contracts.find(({ at }) => at === addresses[key]) as Contract;
@@ -281,5 +281,5 @@ export async function checkHistory(client: History, sender: Address): Promise<vo
     );
   }
 }
-/** Hours on 4663, whose blocks are parts of a second apart: more than a deploy takes. */
+/** More than five hours on Base, which has five blocks a second: more than a deploy takes. */
 const HISTORY_BLOCKS = 100_000n;

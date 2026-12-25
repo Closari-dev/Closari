@@ -8,8 +8,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hideUrl, housePoolAbi, steps, strikes } from "@closari/core";
+import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
+import { CHAIN_ID, SECOND_RPC } from "./chain.ts";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
 import {
@@ -21,7 +22,8 @@ import {
   openingCommand,
 } from "./deposit-cap.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
-import type { CompleteManifest } from "./input.ts";
+import { type CompleteManifest, readManifest } from "./input.ts";
+import { leftOutAhead } from "./left-out-days.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
 import {
   depositorOf,
@@ -32,11 +34,13 @@ import {
   manifestProblems,
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
+import { outsideFindings } from "./outside.ts";
 import { dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
-import { CONTRACTS_DIR, predict, predictionsProblem, samePrediction } from "./predict.ts";
+import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
+import { viewFaults } from "./stock-views.ts";
 import { ask, complain, errorText, oneLine, say } from "./terminal.ts";
-import { usdg } from "./words.ts";
+import { usdc } from "./words.ts";
 
 const ROOT = join(CONTRACTS_DIR, "..");
 
@@ -126,6 +130,28 @@ export function exDaysProblem(m: LaunchManifest, now: number): string | null {
   return wrong.length ? `packages/core/src/calendar/steps.ts: ${wrong.join("; ")}` : null;
 }
 
+/**
+ * The days on which a stock must not be listed: the next known one with its source, or that somebody has to look it up. An open
+ * question holds nothing back, and it is never said to be "none".
+ */
+export function leftOutFindings(tickers: readonly string[], now: number): Finding[] {
+  const today = Math.floor(now / 86_400);
+  const open = leftOut.openQuestions(today);
+  return tickers.map((ticker): Finding => {
+    const [next] = leftOutAhead(ticker, today);
+    const questions = open.filter((q) => q.ticker === ticker);
+    const notice = [
+      ...(next
+        ? [
+            `the next one is ${next.day}, ${next.reason} (${next.source}). Is it left out on the chain? launch:batch --skip-next`,
+          ]
+        : []),
+      ...questions.map((q) => `OPEN, ${q.reason}: ${q.note} (${q.source})`),
+    ].join(". ");
+    return { ...item(`days to leave out, ${ticker}`, "team", null), ...(notice ? { notice } : {}) };
+  });
+}
+
 export type Offline = {
   /** Unix seconds. */
   now: number;
@@ -152,11 +178,14 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
   const isPredicted =
     !accounts.some(isPlaceholder) &&
     repository.predictions.some((p) =>
-      samePrediction(
+      sameAddresses(
         p,
         predict(m.deployer as `0x${string}`, m.clsr.stakingDeployer as `0x${string}`),
       ),
     );
+  const viewless = repository.predictions.some((p) =>
+    Object.keys(m.assets).some((ticker) => !p.views?.[ticker]),
+  );
   return [
     ...(problems.some(({ later }) => !later)
       ? problems
@@ -174,6 +203,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
     item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
     item("licence", "team", licenceOf(m, world)),
     item("ex-days", "tooling", exDaysProblem(m, world.now)),
+    ...leftOutFindings(Object.keys(m.assets), world.now),
     item(
       "external review",
       "team",
@@ -185,7 +215,9 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       "prediction",
       "tooling",
       predictionsProblem(repository.predictions) ??
-        (isPredicted ? null : "bun run launch:predict, review the addresses, commit them"),
+        (isPredicted && !viewless
+          ? null
+          : "bun run launch:predict, review the addresses, commit them"),
     ),
     item(
       "commit",
@@ -257,13 +289,15 @@ export async function chainFindings(
   return [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
-      const contracts = deployedContracts(a, deployValues(m));
+      const out = buildFolder(mode, "plain");
+      const contracts = deployedContracts(a, deployValues(m), out);
       if (staking) contracts.push(stakingContract(a.staking, staking.token, a.timelock));
-      const found = await checkCode(client, contracts, a, buildFolder(mode, "plain"));
+      const found = await checkCode(client, contracts, a, out);
       return found.length
         ? `${found.map((f) => f.contract).join(", ")} differ from this build`
         : null;
     }),
+    await measure("views", "tooling", async () => (await viewFaults(open)).join("; ") || null),
     await measure("settings", "team", async () =>
       (await postConfig(path, { budgets: "canary" }, print))
         ? null
@@ -275,7 +309,7 @@ export async function chainFindings(
       const holds = pool.freeCash + pool.reserved - pool.queued;
       const { needed } = dayNeeds(config);
       if (holds < needed)
-        return `the pool holds ${usdg(holds)} without what waits in the queue, and the launch day needs ${usdg(needed)}`;
+        return `the pool holds ${usdc(holds)} without what waits in the queue, and the launch day needs ${usdc(needed)}`;
       return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
     }),
     {
@@ -332,7 +366,7 @@ export async function secondRpcProblem(
   primary: Pick<PublicClient, "getBlock" | "getBlockNumber">,
   second: Pick<PublicClient, "getBlock" | "getChainId">,
 ): Promise<string | null> {
-  if ((await second.getChainId()) !== 4663) return "it is of another chain";
+  if ((await second.getChainId()) !== CHAIN_ID) return "it is of another chain";
   // Some minutes back, so that both have the block.
   const blockNumber = (await primary.getBlockNumber({ cacheTime: 0 })) - 1_000n;
   const [x, y] = await Promise.all([
@@ -369,7 +403,7 @@ export async function serviceFindings(
     }),
     await measure("API", "tooling", async () => {
       const { data, meta } = await answer("/status");
-      if (meta.chainId !== 4663) return `it serves chain ${meta.chainId}`;
+      if (meta.chainId !== CHAIN_ID) return `it serves chain ${meta.chainId}`;
       if (data.health !== "ok") return `its health is ${data.health}`;
       const caps = (data.relay as { caps?: Json } | undefined)?.caps ?? {};
       const wanted: Json = {
@@ -444,7 +478,7 @@ export const questionsOf = ({ service }: Pick<LaunchManifest, "service">): Quest
           "The spare keeper is ready on other infrastructure, with a key of its own and ETH",
         ] satisfies Question,
       ]),
-  ["wallets", "team", "The keeper and the relayer have their ETH on chain 4663"],
+  ["wallets", "team", "The keeper and the relayer have their ETH on Base, not on another chain"],
 ];
 export const personFindings = (
   m: Pick<LaunchManifest, "service">,
@@ -502,17 +536,24 @@ if (import.meta.main) {
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
       const findings = await offlineFindings(readOffline(loadManifest(path)));
       if (parsed.live) {
-        const second = process.env.RPC_4663_SECOND;
+        const second = process.env[SECOND_RPC];
         if (second) hideUrl(second);
         const open = await openDeployment(path, say);
         const { client, manifest, deployment } = open;
         const pool = { address: deployment.addresses.pool, abi: housePoolAbi } as const;
+        const { manifest: own } = readManifest(path);
         findings.push(
+          ...(await outsideFindings(client, own, { isUnused: false })).map(
+            ({ item: name, problem, notice }): Finding => ({
+              ...item(name, "team", problem),
+              ...(notice ? { notice } : {}),
+            }),
+          ),
           ...(await chainFindings(open, path, say)),
           await measure("second RPC", "team", async () =>
             second
               ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))
-              : "set RPC_4663_SECOND to the second provider's URL",
+              : `set ${SECOND_RPC} to the second provider's URL`,
           ),
           ...(await serviceFindings(manifest, {
             freeCash: () => client.readContract({ ...pool, functionName: "freeCash" }),

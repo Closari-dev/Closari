@@ -3,7 +3,7 @@
 // chain's. Each immutable is then read through its getter as well. It also computes the code hash of ClsrStaking, by which
 // the services know the real staking contract (plan L10).
 //
-// Usage: bun run launch:code [manifest]        after `forge build`; reads contracts/deployments/4663.json
+// Usage: bun run launch:code [manifest]        after `forge build`; reads contracts/deployments/8453.json
 //        bun run launch:code --staking <token> <timelock>        prints the code hash of ClsrStaking
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,11 +19,12 @@ import {
   parseAbi,
   size,
 } from "viem";
+import { checkChain } from "./chain.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
+import { type Addresses, CONTRACTS_DIR, type Views } from "./predict.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
 type Ref = { start: number; length: number };
@@ -61,8 +62,9 @@ export const deployValues = (m: CompleteManifest): DeployValues => ({
  * Every contract of the main deploy, with its immutables in the order in which the source declares them. The compiler
  * numbers them in that order, which is how they are matched. A wrong order here fails the comparison; it cannot pass it.
  */
-export function deployedContracts(a: Addresses, from: DeployValues): Contract[] {
-  const { usdg, permit2, beacon, stockToken } = PINNED;
+export function deployedContracts(a: Addresses, from: DeployValues, out?: string): Contract[] {
+  const { usdg, permit2, oracleRegistry, b20Factory } = PINNED;
+  const viewCode = viewCodeHash(a.stockViews, out);
   /** `args` are the constructor's values; most contracts keep exactly these as their immutables. */
   const contract = (
     name: string,
@@ -102,9 +104,15 @@ export function deployedContracts(a: Addresses, from: DeployValues): Contract[] 
       read("timelock", a.timelock),
       read("factory", a.factory),
     ]),
+    contract(
+      "StockViews",
+      a.stockViews,
+      [read("FACTORY", b20Factory), read("timelock", a.timelock), read("VIEW_CODEHASH", viewCode)],
+      [b20Factory, oracleRegistry.address, a.timelock],
+    ),
     contract("StockTokenAllowList", a.allowList, [
-      read("BEACON", beacon.address),
-      read("PROXY_CODEHASH", stockToken.codeHash),
+      read("BEACON", a.stockViews),
+      read("PROXY_CODEHASH", viewCode),
       read("timelock", a.timelock),
     ]),
     contract("HousePool", a.pool, [
@@ -136,6 +144,20 @@ export function deployedContracts(a: Addresses, from: DeployValues): Contract[] 
       Object.fromEntries(factory.map(({ name, value }) => [name, value])),
     ]),
   ];
+}
+
+/** The view of one stock, made by the hub at `stockViews`. The token and the registry lie in its storage, not in its code. */
+export const viewContract = (at: Address, stockViews: Address, token: Address): Contract => ({
+  name: "StockView",
+  at,
+  args: [token, PINNED.oracleRegistry.address],
+  immutables: [read("HUB", stockViews)],
+});
+/** The code hash that every view of this hub has: what StockViews.VIEW_CODEHASH() must answer. */
+export function viewCodeHash(stockViews: Address, out?: string): Hex {
+  const none = { PriorMath: stockViews, MarketSettlement: stockViews }; // it links no library
+  const contract = viewContract(stockViews, stockViews, stockViews);
+  return keccak256(expectedCode(contract, readArtifact("StockView", out), none).code);
 }
 
 /** ClsrStaking as it must be at `at`, for one token and timelock. */
@@ -275,9 +297,14 @@ async function main(argv: string[]): Promise<number> {
   }
   const { manifest } = readManifest(argv[0]);
   // A rehearsal names its own record.
-  const record = process.env.DEPLOYMENT_FILE ?? "deployments/4663.json";
-  const { addresses, staking } = JSON.parse(readFileSync(join(CONTRACTS_DIR, record), "utf8")) as {
+  const record = process.env.DEPLOYMENT_FILE ?? "deployments/8453.json";
+  const {
+    addresses,
+    views = {},
+    staking,
+  } = JSON.parse(readFileSync(join(CONTRACTS_DIR, record), "utf8")) as {
     addresses: Addresses;
+    views?: Views;
     staking: { token: Address } | null;
   };
   const url = process.env[manifest.chain.rpcEnv];
@@ -285,11 +312,19 @@ async function main(argv: string[]): Promise<number> {
   // The build of the deploy: a clean checkout has no other one.
   const mode = record.includes("/local/") ? "local" : "live";
   await buildPlain(mode, url, () => {});
-  const contracts = deployedContracts(addresses, deployValues(manifest));
+  const out = buildFolder(mode, "plain");
+  const contracts = deployedContracts(addresses, deployValues(manifest), out);
   if (staking)
     contracts.push(stakingContract(addresses.staking, staking.token, addresses.timelock));
   const client = createPublicClient({ transport: http(url) });
-  const found = await checkCode(client, contracts, addresses, buildFolder(mode, "plain"));
+  await checkChain(client);
+  // A view that is not made yet is launch:views' matter: it says so, and so does the setup batch.
+  for (const [ticker, at] of Object.entries(views)) {
+    const token = manifest.assets[ticker]?.token;
+    if (token && (await client.getCode({ address: at })))
+      contracts.push(viewContract(at, addresses.stockViews, token));
+  }
+  const found = await checkCode(client, contracts, addresses, out);
   for (const { contract, what, expected, actual } of found)
     complain(`${contract}: ${what}\n  this build  ${expected}\n  the chain   ${actual}`);
   if (found.length === 0) say(`${contracts.length} contracts have the code of this build`);

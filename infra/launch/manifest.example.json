@@ -1,8 +1,8 @@
 {
   "$schema": "./manifest.schema.json",
   "chain": {
-    "id": 4663,
-    "rpcEnv": "RPC_4663",
+    "id": 8453,
+    "rpcEnv": "RPC_8453",
     "rpcSecondaryEnv": "RPC_URL_SECONDARY",
     "verification": { "sourcify": true }
   },
@@ -30,8 +30,8 @@
   "template": { "strikeBps": [0], "edgeBps": [] },
   "assets": {
     "NVDA": {
-      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
-      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
+      "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "clFeed": "0x04689a41629776563E6822F76f2e57D148d28513",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 300,
@@ -39,8 +39,8 @@
       "budgetRange": "3000000"
     },
     "TSLA": {
-      "token": "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
-      "clFeed": "0x4A1166a659A55625345e9515b32adECea5547C38",
+      "token": "0xb2000000000000000000001e800a7f5189430cD0",
+      "clFeed": "0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 380,
@@ -48,8 +48,8 @@
       "budgetRange": "3000000"
     },
     "PLTR": {
-      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
-      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
+      "token": "0xb2000000000000000000007d16372840dF4dAbbe",
+      "clFeed": "0xe4A7ae370fbaed5B05F9bA1af56D2B5E10c8A0a5",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 410,
