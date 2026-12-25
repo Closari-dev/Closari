@@ -7,9 +7,9 @@ export const SETTLEMENT_RULE =
 /** Said wherever a price could be taken for the share's. */
 export const TOKEN_PRICE =
   "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
-/** Which days are left out (contracts study for Base, 2026-12-25). A habit of the team, not a rule of the contracts. */
+/** Which days are left out (calendar/left-out.ts). The keeper's rule and the guardian's, not one of the contracts. */
 export const LEFT_OUT_DAYS =
-  "The team normally lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the day before a split. If such a day is listed all the same, its markets are expected to void.";
+  "Closari's keeper lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the trading day before a split, and the guardian blocks such a day. If somebody else lists it before the block, the day voids when the change or the pause is there at its settlement.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =

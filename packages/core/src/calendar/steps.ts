@@ -39,8 +39,8 @@ const EX_DAYS_BY_CHAIN: Readonly<Record<number, readonly ExDay[]>> = {
   ],
   // A token of Base takes a dividend in on the day it is PAID, not on the ex-day: NVDAc's multiplier rose on 2026-10-01 at
   // 12:47 ET and on 2026-12-23 at 14:10 ET, NVIDIA's two payment days, each time at once and with no time set on the token
-  // (`effectiveAt` 0). `stepAhead` works with ex-days and with `effectiveAt`, so a payment day does not belong here: it needs
-  // a rule of its own, which leaves that day unlisted. OPEN until the keeper has one.
+  // (`effectiveAt` 0). `stepAhead` works with ex-days and with `effectiveAt`, so payment days do not belong here: they
+  // stand in left-out.ts.
   [BASE.id]: [],
 };
 /** All of them: a token's address says which chain it is on. */
@@ -89,7 +89,7 @@ const CHECKS_4663: readonly StepCheck[] = [
 /** The dates are what the companies' own pages say about their dividends and splits, and so the same for every token of the
  *  stock. They do not cover the day on which a dividend is paid, nor about a change for another reason. */
 const OPEN_ON_BASE =
-  "The token takes a dividend in on its payment day, not on the ex-day, and sets no time for it before; this date does not cover payment days. The issuer also names fees and taxes as reasons for a change.";
+  "The token takes a dividend in on its payment day, not on the ex-day, and sets no time for it before; left-out.ts has those days. The issuer also names fees and taxes as reasons for a change.";
 const CHECKS_BASE: readonly StepCheck[] = LAUNCH_STOCKS.flatMap(({ ticker, token }) => {
   const company = CHECKS_4663.find((c) => c.ticker === ticker);
   return company ? [{ ...company, token, open: OPEN_ON_BASE }] : [];
