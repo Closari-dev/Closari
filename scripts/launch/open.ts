@@ -82,9 +82,10 @@ export async function openDeployment(
 
 /** The timelock, the money and, unless a step has to work whatever they are, the settings. */
 export async function readState(
-  { client, manifest, deployment: { addresses: a, views }, block: blockNumber }: Open,
+  { client, manifest, deployment, block: blockNumber }: Open,
   withConfig: boolean,
 ): Promise<ChainState> {
+  const a = deployment.addresses;
   const code = await client.getCode({ address: a.staking, blockNumber });
   const stakingIsLive = (code ?? "0x") !== "0x";
   const pool = { address: a.pool, abi: housePoolAbi, blockNumber } as const;
@@ -130,7 +131,7 @@ export async function readState(
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
     pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued, cap },
     config: withConfig
-      ? await readConfig(client, manifest, a, views, blockNumber, stakingIsLive)
+      ? await readConfig(client, manifest, a, deployment, blockNumber, stakingIsLive)
       : null,
   };
 }

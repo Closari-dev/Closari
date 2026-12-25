@@ -13,6 +13,7 @@ import {
   poolMath,
   settlementOracleAbi,
   stockTokenAllowListAbi,
+  stockViewsAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -69,6 +70,8 @@ export type Kind =
    * `withFinalDelay`: the same proposal ends the launch delay, so that nobody else's money is ever in the pool without it.
    */
   | { name: "deposit-cap"; cap: bigint; withFinalDelay?: true }
+  /** New views read Coinbase's registry of contracts/config/chain.8453.json. The ones that are there keep theirs. */
+  | { name: "registry" }
   /** `cancel`: the waiting proposals that would open the pool again. */
   | { name: "close-deposits"; cancel: readonly Hex[] }
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
@@ -77,6 +80,8 @@ export type Kind =
   | { name: "skip" | "unskip"; ticker: string; day: string; to?: string }
   /** The known days on which a stock must not be listed, from core's calendar; `days` is filled in from the chain's time. */
   | { name: "skip-next"; days: readonly leftOut.LeftOutDay[] }
+  /** The guardian's opening batch: no listing until the setup is through, and the known days are left out from the start. */
+  | { name: "guardian-start"; days: readonly leftOut.LeftOutDay[] }
   /** With `day`: every open market of that trading day. They are looked up when the batch is made. */
   | { name: "void"; markets: Address[]; reason: string; day?: string };
 
@@ -168,7 +173,7 @@ function assetCalls(
 }
 
 /** What the signers and the second step may take on top of the timelock's delay. */
-const SIGNING = 12n * 3_600n;
+export const SIGNING = 12n * 3_600n;
 /** As in the factory: how far it looks for the trading day before, and when a listing comes too late. */
 const [LOOKBACK, NO_LISTING_BEFORE_HALT] = [10, 3_600n];
 /** From when on anybody can list a day, by the calendar on the chain; null when nobody can, now or later. */
@@ -347,6 +352,8 @@ export function timelockCalls(
       return [[tiersCall(m, a)]];
     case "budgets":
       return [assetCalls(m, a, kind.budgets, config)];
+    case "registry":
+      return [[send(a.stockViews, stockViewsAbi, "setRegistry", [PINNED.oracleRegistry.address])]];
     case "deposit-cap":
       return [
         cap === kind.cap ? [] : [capCall(a, kind.cap), ...(kind.withFinalDelay ? toFinal : [])],
@@ -668,11 +675,17 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
         ]),
       ];
     }
+    case "guardian-start":
     case "skip-next": {
-      if (kind.days.length === 0) throw new Error("there is no day to leave out");
+      const isStart = kind.name === "guardian-start";
+      const pause = isStart ? [factory("setListingPaused", [true])] : [];
+      if (kind.days.length === 0) {
+        if (isStart) return pause;
+        throw new Error("there is no day to leave out");
+      }
       const tokens = kind.days.map(({ ticker }) => m.assets[ticker]?.token);
       const dayIds = kind.days.map(({ day }) => calendar.dayIdOf(day));
-      return [factory("setSkip", [tokens, dayIds, true])];
+      return [...pause, factory("setSkip", [tokens, dayIds, true])];
     }
     default:
       return null;
@@ -690,19 +703,18 @@ function guardianNotes(kind: Kind): string[] {
       "The day was left out for a reason. Make sure that the reason is gone: whoever foresees a void trades on it, against the pool and against other traders.",
       'After a dividend or a split: only when the token shows its new uiMultiplier (runbook, "Days to leave out").',
     ];
-  const [next] = kind.name === "skip-next" ? kind.days : [];
+  const known = kind.name === "skip-next" || kind.name === "guardian-start" ? kind.days : [];
+  const [next] = known;
   if (kind.name !== "skip" && !next) return [];
   const day = calendar.dayIdOf(kind.name === "skip" ? kind.day : (next?.day ?? ""));
   const before = calendar.sessionsBetween(calendar.isoOf(day - 10), calendar.isoOf(day - 1)).at(-1);
   if (!before) return [];
   const utc = new Date(before.closeTs * 1_000).toISOString().slice(11, 16);
   return [
-    ...(kind.name === "skip-next"
-      ? kind.days.map(
-          ({ ticker, day, reason, source, lookedUp }) =>
-            `${ticker} ${day}: ${reason}. Looked up on ${lookedUp}: ${source}`,
-        )
-      : []),
+    ...known.map(
+      ({ ticker, day, reason, source, lookedUp }) =>
+        `${ticker} ${day}: ${reason}. Looked up on ${lookedUp}: ${source}`,
+    ),
     `It has to be executed before the bell on ${before.iso}, ${before.early ? "13:00" : "16:00"} ET (${utc} UTC): the keeper lists the day right after it. If that is too close, --pause first.`,
   ];
 }
@@ -947,6 +959,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --correct <canary|launch>
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
+             --registry           Coinbase has moved to another registry: the views that are made from then on read it
              --only tiers         the staking tiers, once staking is live
              --deposit-cap <USDC> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap.
                                   With --with-final-delay the same proposal sets the timelock's final delay
@@ -960,7 +973,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --withdraw now       as much as the free cash pays at once
              --withdraw all       everything out, through the queue; this is final
   treasury   --bounties           fill the fund that pays for listing and settling
-  guardian   --pause, --resume    no new markets, or new markets again
+  guardian   --guardian-start     the opening one: no new markets, and every known day ahead is left out (as --skip-next)
+             --pause, --resume    no new markets, or new markets again
              --close-deposits     at once, nobody but the treasury can deposit; withdrawals go on
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
@@ -989,6 +1003,7 @@ export function parseBatchArgs(
     const next = () => argv[++i] ?? "";
     const plain = PLAIN.find((name) => arg === `--${name}`);
     if (plain) kinds.push({ name: plain });
+    else if (arg === "--registry") kinds.push({ name: "registry" });
     else if (arg === "--manifest") {
       manifest = next();
       if (!manifest) return "--manifest needs a path";
@@ -1001,6 +1016,7 @@ export function parseBatchArgs(
       kinds.push({ name: "tiers" });
     } else if (arg === "--close-deposits") kinds.push({ name: "close-deposits", cancel: [] });
     else if (arg === "--skip-next") kinds.push({ name: "skip-next", days: [] });
+    else if (arg === "--guardian-start") kinds.push({ name: "guardian-start", days: [] });
     else if (arg === "--deposit-cap") {
       const cap = next();
       if (!/^[1-9][0-9]{0,7}$/.test(cap))

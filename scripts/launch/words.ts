@@ -8,6 +8,7 @@ import {
   iUSDGAbi,
   marketFactoryAbi,
   stockTokenAllowListAbi,
+  stockViewsAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -78,7 +79,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
   );
   const inWords = (call: timelock.TimelockCall): string =>
     a
-      ? timelock.inWords(call, { ...a, assets })
+      ? (registryIn(call, a) ?? timelock.inWords(call, { ...a, assets }))
       : `AN UNKNOWN CALL to ${getAddress(call.to)}, function ${call.data.slice(0, 10)}.`;
 
   if (isAddressEqual(to, safe) && data === "0x")
@@ -161,6 +162,19 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       return [`Proposal ${x} is cancelled: nobody can execute it any more.`];
     default:
       return otherwise;
+  }
+}
+/** Core's sentences do not have this one: `StockViews.setRegistry`. */
+function registryIn({ to, data }: timelock.TimelockCall, a: Addresses): string | null {
+  if (!isAddressEqual(to, a.stockViews)) return null;
+  try {
+    const { functionName, args } = decodeFunctionData({ abi: stockViewsAbi, data });
+    if (functionName !== "setRegistry") return null;
+    const at = getAddress(args[0]);
+    const pinned = isAddressEqual(at, PINNED.oracleRegistry.address);
+    return `Views that are made from then on read Coinbase's registry at ${at}${pinned ? "" : ", WHICH IS NOT THE ONE IN contracts/config/chain.8453.json"}. The views that are there keep theirs.`;
+  } catch {
+    return null;
   }
 }
 function callsIn(

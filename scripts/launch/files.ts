@@ -41,6 +41,8 @@ const STEPS: Readonly<Record<Kind["name"], boolean>> = {
   withdraw: false,
   skip: false,
   "skip-next": false,
+  "guardian-start": false,
+  registry: true,
   unskip: false,
   void: false,
 };

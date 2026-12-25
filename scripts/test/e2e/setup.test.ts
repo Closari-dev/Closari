@@ -6,7 +6,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
+import {
+  calendar,
+  housePoolAbi,
+  marketFactoryAbi,
+  stockTokenAllowListAbi,
+  timelock,
+} from "@closari/core";
 import {
   type Abi,
   type Address,
@@ -815,6 +821,47 @@ describe("after the launch day", () => {
       expect(said()).toContain("   - Bounty for listing: 1 USDC.");
       expect(said()).not.toContain("A VALUE DIFFERS");
       expect(lines.at(-1)).toStartWith("1 PROPOSAL RAN THAT NO FILE OF THIS CHECKOUT HAD");
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "Coinbase moves to another registry: new views, and no day is listed twice",
+    async () => {
+      const correct = { name: "correct", budgets: "launch" } as const;
+      const former = m.assets;
+      const registry = await node.create("MockOracleRegistry", [], "MockB20");
+      const code = (await node.client.getCode({ address: registry })) as Hex;
+      // As when contracts/config/chain.8453.json has the new one.
+      Object.assign(PINNED.oracleRegistry, { address: registry, codeHash: keccak256(code) });
+      await expect(madeViews()).rejects.toThrow("the hub still has the registry");
+      await propose({ name: "registry" }, 172_800);
+      expect(said()).toContain(`read Coinbase's registry at ${registry}. The views that are there`);
+      expect(await madeViews()).toBe(true);
+      const { views, formerViews } = readDeployment(LOCAL_DEPLOYED_PATH);
+      for (const [ticker, { token }] of Object.entries(former)) {
+        expect(formerViews?.[ticker]).toEqual([token]);
+        expect(views[ticker]).not.toBe(token);
+      }
+
+      // The old view can list until the batch is executed, and the new one would list the same days again.
+      const refused = await make(correct).catch((e: Error) => e.message);
+      const [, ticker, day, to] = /--skip (NVDA) (\S{10})\.\.(\S{10})/.exec(String(refused)) ?? [];
+      expect(refused).toContain("the guardian comes first, or a day would be listed twice");
+      expect([ticker, String(refused).split("--skip").length - 1]).toEqual(["NVDA", 3]);
+      await sign({ name: "skip", ticker: "all", day: day as string, to: to as string });
+
+      await propose(correct, 172_800);
+      expect(said()).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);
+      const assetOf = (token: Address) =>
+        node.client.readContract({
+          ...{ address: a.allowList, abi: stockTokenAllowListAbi, functionName: "asset" },
+          args: [token],
+        });
+      for (const [name, { token }] of Object.entries(former)) {
+        expect((await assetOf(token)).listed).toBe(false);
+        expect((await assetOf(views[name] as Address)).listed).toBe(true);
+      }
     },
     5 * MINUTES,
   );

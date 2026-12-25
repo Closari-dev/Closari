@@ -101,6 +101,8 @@ export type Deployment = Prediction & {
   views: Views;
   /** For whoever reads the record without this repository: what our events and calls name "token". */
   tokenInEvents: typeof TOKEN_IN_EVENTS;
+  /** Views that another one has replaced, by ticker, the oldest first: days that were listed with them keep them. */
+  formerViews?: Readonly<Record<string, readonly Address[]>>;
   /** launch:read takes a file for one of these and for no other Safe. */
   multisigs: Record<Role, Address>;
   /** It decides through which contract Safe's app makes several calls, and so what the signers see. */

@@ -30,7 +30,14 @@ import {
   zeroHash,
 } from "viem";
 import { CHAIN_ID, checkChain, dataFee, TRANSACTION_GAS } from "./chain.ts";
-import { confirm, type Io, type Options, parseArgs, signerProblem } from "./deploy.ts";
+import {
+  confirm,
+  type Deployment,
+  type Io,
+  type Options,
+  parseArgs,
+  signerProblem,
+} from "./deploy.ts";
 import { buildFolder, buildPlain, castSend } from "./forge.ts";
 import { codeHashes, committedHashes, hashProblems, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED } from "./input.ts";
@@ -187,14 +194,28 @@ export function stocksIn(calls: readonly Transaction[], a: Addresses): Address[]
  */
 export async function madeByHub(
   client: Reader | null,
-  { addresses, views }: { addresses: Addresses; views: Views },
+  { addresses, views, formerViews = {} }: Pick<Deployment, "addresses" | "views" | "formerViews">,
   tokens: Views,
   calls: readonly Transaction[],
 ): Promise<{ lines: string[]; faults: string[]; isChecked: boolean }> {
   const found = stocksIn(calls, addresses);
   if (found.length === 0) return { lines: [], faults: [], isChecked: true };
   const states = client ? await viewStates(client, addresses.stockViews, tokens, views) : null;
-  const all = found.map((at) => {
+  const isOld = await Promise.all(
+    found.map(async (at) => {
+      const own = Object.entries(formerViews).find(([, old]) =>
+        old.some((view) => isAddressEqual(view, at)),
+      );
+      const token = own && tokens[own[0]];
+      if (!own || !token) return null;
+      const made = client ? await isFormer(client, addresses.stockViews, at, token) : null;
+      const head = `${own[0]}, its FORMER view ${at}`;
+      return { at, head, fault: made === null ? "NOT CHECKED" : made ? null : "NO" };
+    }),
+  );
+  const all = found.map((at, i) => {
+    const old = isOld[i];
+    if (old) return old;
     const ticker = Object.keys(views).find((t) => isAddressEqual(views[t] as Address, at));
     const token = ticker ? tokens[ticker] : undefined;
     if (!ticker || !token) return { at, head: `UNKNOWN STOCK, view ${at}`, fault: "no" };
@@ -229,6 +250,24 @@ export const viewLines = (states: readonly ViewState[]): string[] => [
 export const viewsPhrase = (tickers: readonly string[], sender: Address, isLocal: boolean) =>
   `${isLocal ? "rehearse: " : ""}make the views of ${tickers.join(", ")} on ${CHAIN_ID} from ${sender}`;
 
+/** Whether our hub made this view for the token with a registry that is not the pinned one any more. */
+async function isFormer(
+  client: Reader,
+  stockViews: Address,
+  view: Address,
+  token: Address,
+): Promise<boolean> {
+  if (((await client.getCode({ address: view })) ?? "0x") === "0x") return false;
+  const registry = await client.readContract({
+    ...{ address: view, abi: viewAbi, functionName: "registry" },
+  });
+  if (isAddressEqual(registry, PINNED.oracleRegistry.address)) return false;
+  const made = await client.readContract({
+    ...{ address: stockViews, abi: hubAbi, functionName: "viewOf", args: [token, registry] },
+  });
+  return isAddressEqual(made, view);
+}
+
 const withMargin = (gas: bigint) => (gas * 5n) / 4n + 50_000n;
 const PATIENCE = { tries: 20, waitMs: 1_500 };
 /** Makes the views that are missing. Returns whether all are there and right. */
@@ -248,6 +287,7 @@ export async function makeViews(
   );
   const { stockViews } = deployment.addresses;
   const views: Record<string, Address> = { ...deployment.views };
+  const former = structuredClone(deployment.formerViews ?? {}) as Record<string, Address[]>;
   const read = () => viewStates(client, stockViews, tokens, views);
   const states = await read();
   const missing = states.filter(({ view }) => view === null);
@@ -279,6 +319,14 @@ export async function makeViews(
     throw new Error(
       "a transaction of this account is still waiting: run the same command again when it is through",
     );
+  // With the registry of before, the hub would answer with the view that is there, and nothing would be new.
+  const now = await client.readContract({
+    ...{ address: stockViews, abi: hubAbi, functionName: "registry" },
+  });
+  if (!isAddressEqual(now, PINNED.oracleRegistry.address))
+    throw new Error(
+      `the hub still has the registry ${now}, and ${PINNED.oracleRegistry.address} is pinned: bun run launch:batch --registry, by the owner, comes first`,
+    );
   // Each one is tried on the chain itself before anything is sent.
   const hub = { address: stockViews, abi: hubAbi, functionName: "create" } as const;
   const calls: { ticker: string; token: Address; gas: bigint }[] = [];
@@ -290,7 +338,10 @@ export async function makeViews(
       );
     });
     const expected = views[ticker];
-    if (expected && !isAddressEqual(expected, result))
+    // After a change of the registry a stock gets another view. The one before stays in the record: its days go on with it.
+    if (expected && (await isFormer(client, stockViews, expected, token)))
+      former[ticker] = [...(former[ticker] ?? []), expected];
+    else if (expected && !isAddressEqual(expected, result))
       throw new Error(`the view of ${ticker} would be ${result}, and ${expected} was predicted`);
     views[ticker] = result;
     const gas = withMargin(await client.estimateContractGas(call));
@@ -332,9 +383,10 @@ export async function makeViews(
   const after = await read();
   for (const line of viewLines(after)) print(line);
   if (after.some(({ problem }) => problem !== null)) return false;
-  // A stock that was added after the deploy gets its place in the record.
-  if (Object.keys(views).some((ticker) => !(ticker in deployment.views))) {
-    writeJson(recordPath, { ...deployment, views });
+  // A stock that was added after the deploy, or whose view was replaced, gets its place in the record.
+  if (Object.entries(views).some(([ticker, view]) => deployment.views[ticker] !== view)) {
+    const formerViews = Object.keys(former).length ? { formerViews: former } : {};
+    writeJson(recordPath, { ...deployment, views, ...formerViews });
     print("the record of the deploy has the new view: commit it");
   }
   print("every stock has its view");

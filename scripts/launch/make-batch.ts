@@ -3,7 +3,15 @@
 // Transaction Builder, compare it with the printed lines (launch:read says them again from the file) and sign.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { calendar, type leftOut, lMSRMarketAbi, marketFactoryAbi, timelock } from "@closari/core";
+import {
+  calendar,
+  type leftOut,
+  lMSRMarketAbi,
+  marketFactoryAbi,
+  steps,
+  stockTokenAllowListAbi,
+  timelock,
+} from "@closari/core";
 import { type Address, type Hex, isAddressEqual } from "viem";
 import {
   BATCH_USAGE,
@@ -18,6 +26,7 @@ import {
   daysOf,
   type Kind,
   parseBatchArgs,
+  SIGNING,
   TEST_DEPOSIT,
 } from "./batch.ts";
 import { CHAIN_ID, RPC } from "./chain.ts";
@@ -30,10 +39,11 @@ import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { capProposals } from "./pool-level.ts";
 import { delayLine, noteProposal, pendingLine } from "./post-config.ts";
+import { viewsAreThere } from "./post-deploy.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { operations, type Pending, stillPending } from "./proposals.ts";
 import { hashLines, readSafe } from "./safe-tx.ts";
-import { madeByHub, viewFaults } from "./stock-views.ts";
+import { madeByHub } from "./stock-views.ts";
 import { ask, complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
 import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
@@ -45,6 +55,7 @@ import { amount, inWords, usdc } from "./words.ts";
  */
 const ALWAYS: ReadonlySet<Kind["name"]> = new Set([
   ...(["pause", "close-deposits", "cancel", "withdraw", "skip", "skip-next"] as const),
+  ...(["guardian-start"] as const),
   ...(["unskip", "void"] as const),
 ]);
 /** These put stocks on the list or let a day be listed: every stock needs its view, and the right one. */
@@ -52,7 +63,7 @@ const NEEDS_VIEWS: ReadonlySet<Kind["name"]> = new Set([
   ...(["setup", "budgets", "correct", "deposit-cap", "resume"] as const),
 ]);
 const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
-  ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers"] as const),
+  ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers", "registry"] as const),
 ]);
 
 /** What speaks against this step now; null when nothing does. */
@@ -149,6 +160,7 @@ async function openMarketsOf(
 async function daysToSkip(
   { client, manifest, deployment, block: blockNumber }: Open,
   print: (line: string) => void,
+  mustHaveOne: boolean,
 ): Promise<leftOut.LeftOutDay[]> {
   const { timestamp } = await client.getBlock({ blockNumber });
   const today = Math.floor(Number(timestamp) / 86_400);
@@ -164,11 +176,56 @@ async function daysToSkip(
     ),
   );
   const open = ahead.filter((_, i) => !isSet[i]).sort((a, b) => a.day.localeCompare(b.day));
-  if (open.length === 0)
+  if (open.length === 0 && mustHaveOne)
     throw new Error(
       `there is nothing to sign: ${ahead.length ? "every known day ahead is left out on the chain already" : "no such day ahead is known"}`,
     );
   return open;
+}
+
+/**
+ * A stock whose view is replaced, because Coinbase moved to another registry, is another stock to the factory: it would list a
+ * day for the new view that the old one has already. So before the owner's batch puts the new one on the list, the guardian
+ * leaves out for it every day that the old one has listed or can still list until then. The commands that are missing.
+ */
+async function doubleDays(open: Open, delay: bigint): Promise<string[]> {
+  const { client, manifest, deployment, block: blockNumber } = open;
+  const { timestamp: now } = await client.getBlock({ blockNumber });
+  // The old view goes off the list in the same batch, and until it is executed anybody can list with it.
+  const until = Number(now + delay + SIGNING);
+  const today = Math.floor(Number(now) / 86_400);
+  const ahead = calendar
+    .sessionsBetween(calendar.isoOf(today - 1), calendar.isoOf(Math.ceil(until / 86_400) + 7))
+    .filter((s) => BigInt(s.closeTs) > now && steps.bellBefore(s.dayId) <= until);
+  const found = await Promise.all(
+    Object.entries(deployment.formerViews ?? {}).map(async ([ticker, former]) => {
+      const view = manifest.assets[ticker]?.token;
+      const old = former.at(-1);
+      if (!view || !old || ahead.length === 0) return [];
+      const list = {
+        address: deployment.addresses.allowList,
+        abi: stockTokenAllowListAbi,
+      } as const;
+      const { listed } = await client.readContract({
+        ...{ ...list, functionName: "asset", args: [old], blockNumber },
+      });
+      if (!listed) return []; // it was replaced on the list before
+      const isSkipped = await Promise.all(
+        ahead.map(({ dayId }) =>
+          client.readContract({
+            ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+            functionName: "isSkipped",
+            args: [view, dayId],
+          }),
+        ),
+      );
+      const [first, last] = [ahead[0]?.iso, ahead.at(-1)?.iso];
+      return isSkipped.every(Boolean)
+        ? []
+        : [`bun run launch:batch --skip ${ticker} ${first}${first === last ? "" : `..${last}`}`];
+    }),
+  );
+  return found.flat();
 }
 
 /** A skip changes nothing for a day that is listed or over. */
@@ -320,8 +377,8 @@ export async function makeBatch(
   const kind: Kind =
     stops && asked.name === "close-deposits"
       ? { ...asked, cancel: stops.cancel }
-      : asked.name === "skip-next"
-        ? { ...asked, days: await daysToSkip(open, print) }
+      : asked.name === "skip-next" || asked.name === "guardian-start"
+        ? { ...asked, days: await daysToSkip(open, print, asked.name === "skip-next") }
         : asked.name === "void" && asked.day
           ? { ...asked, markets: await openMarketsOf(open, asked.day) }
           : asked;
@@ -338,17 +395,19 @@ export async function makeBatch(
   if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
-  if (kind.name === "skip-next")
+  if (kind.name === "skip-next" || kind.name === "guardian-start")
     for (const { ticker, day } of kind.days)
       await checkNotListed(open, ticker, [calendar.dayIdOf(day)]);
-  if (NEEDS_VIEWS.has(kind.name)) {
-    const faults = await viewFaults(open);
-    if (faults.length)
-      throw new Error(`${faults.join("\n")}\nthe ${kind.name} batch waits for that`);
-  }
+  if (NEEDS_VIEWS.has(kind.name) && !(await viewsAreThere(open, print)))
+    throw new Error(`the ${kind.name} batch waits for the views: bun run launch:views`);
   if (kind.name === "setup" || kind.name === "resume")
     for (const line of leftOutLines(Object.keys(manifest.assets), Math.floor(now / 86_400_000)))
       print(line);
+  const double = kind.name === "correct" ? await doubleDays(open, chain.delay) : [];
+  if (double.length)
+    throw new Error(
+      `the guardian comes first, or a day would be listed twice, once for each view:\n${double.join("\n")}`,
+    );
   const voided = kind.name === "void" ? await readMarkets(open, kind.markets) : null;
   if (kind.name === "void" && asked.name === "void" && asked.day)
     print(
@@ -376,7 +435,12 @@ export async function makeBatch(
     ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
   });
   const env = { ...phaseAfter(kind, open, chain), LAUNCH_REHEARSAL: rehearsal };
-  const only = alone ? "test_showsThePool" : undefined;
+  // After a change of the registry the stocks' new views are still to be made, so the settings cannot be compared yet.
+  const only = alone
+    ? "test_showsThePool"
+    : kind.name === "registry"
+      ? "test_theDeployIsAsItWas"
+      : undefined;
   if (!(await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print, { only })))
     throw new Error("the batch fails on a copy of the chain, so no file was written: see above");
 

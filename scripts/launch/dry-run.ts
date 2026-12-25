@@ -524,7 +524,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       equal("the transactions of the deployer", await count(m.deployer), STEPS.length);
     });
     await stage("Step 3: what was deployed is what the manifest says", async () => {
-      await bun("post-deploy");
+      const text = await type(["bun", "run", "--silent", "launch:post-deploy"], { code: 1 });
+      expects(text, "STOP: the view of", "is not made yet");
       expects(await bun("code"), "contracts have the code of this build");
       expects(
         await bun("verify"),
@@ -554,6 +555,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       const { views } = readDeployment(LOCAL_DEPLOYED_PATH);
       m = byViews(m, views);
       expects(await bun("code"), `${STEPS.length - 1 + values.length} contracts have the code`);
+      // Once for the views alone, and once for everything.
+      expects(await bun("post-deploy"), "1 checks of the chain passed", "not checked: staking");
     });
     await costs.sentBy(client, "deployer", m.deployer);
 
@@ -637,7 +640,9 @@ export async function dryRun(options: DryRun): Promise<void> {
     const stocks = Object.entries(m.assets);
     const anyToken = Object.values(m.assets)[0]?.token as Address;
 
-    await stage("Step 4: the guardian pauses listing", () => sign("--pause"));
+    await stage("Step 4: the guardian pauses listing, and leaves the known days out", () =>
+      sign("--guardian-start"),
+    );
     await stage("Step 4: the owner sets everything up in one transaction", async () => {
       const { receipt } = await sign("--setup");
       print(`     it used ${receipt.gasUsed} gas`);
@@ -825,6 +830,21 @@ export async function dryRun(options: DryRun): Promise<void> {
         `${signer} signed, another account paid the gas: ${usdc(await copy.usdgOf(signer))} came back`,
       );
     });
+    await stage(
+      "If the chain stands still: one file by the day voids every open market",
+      async () => {
+        const before = await test.snapshot();
+        await clock(session.openTs - 120);
+        const { written } = await sign("--void-day", session.iso);
+        expects(written, "The chain stood still before the end of trading", "TELL NOBODY");
+        for (const address of markets) {
+          const read = { address, abi: lMSRMarketAbi, functionName: "state" } as const;
+          equal(`the state of ${address}`, await client.readContract(read), 2);
+        }
+        await test.revert({ id: before });
+        aside("this was tried only: the copy goes back to before it, and the day goes on");
+      },
+    );
     if (voided)
       await stage(
         "The guardian voids one market, and its reason is published afterwards",

@@ -181,7 +181,7 @@ export function castSend(
 
 /**
  * Runs one of the checks in contracts/test/fork against the chain. True only when every test in it ran and passed: a test
- * that skips has checked nothing, unless `maySkip` says that one is allowed to. When all is well one line says so; when it
+ * that skips has checked nothing, unless `maySkip` says that its reason is allowed. When all is well one line says so; when it
  * is not, everything that forge has said is shown.
  */
 export async function forgeTest(
@@ -190,7 +190,10 @@ export async function forgeTest(
   url: string,
   env: Record<string, string>,
   print: Print,
-  { only, maySkip = false }: { only?: string | undefined; maySkip?: boolean } = {},
+  {
+    only,
+    maySkip = () => false,
+  }: { only?: string | undefined; maySkip?: (why: string) => boolean } = {},
 ): Promise<boolean> {
   const lines: string[] = [];
   print("checking on a copy of the chain ...");
@@ -201,7 +204,7 @@ export async function forgeTest(
     (line) => lines.push(line),
   );
   const { passed, skipped } = testResult(lines);
-  if (ended && passed > 0 && (skipped.length === 0 || maySkip)) {
+  if (ended && passed > 0 && skipped.every(maySkip)) {
     print(
       `${passed} checks of the chain passed${skipped.map((why) => `; not checked: ${why}`).join("")}`,
     );

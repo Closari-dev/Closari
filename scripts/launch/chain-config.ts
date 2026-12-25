@@ -9,6 +9,7 @@ import {
   stockTokenAllowListAbi,
 } from "@closari/core";
 import { type Address, getAddress, isAddressEqual, type PublicClient } from "viem";
+import type { Deployment } from "./deploy.ts";
 import { type CompleteManifest, launchSessions } from "./input.ts";
 import type { Addresses, Views } from "./predict.ts";
 
@@ -49,9 +50,13 @@ export type ChainConfig = {
 export function knownStocks(
   m: Pick<CompleteManifest, "assets">,
   views: Views,
+  former: Readonly<Record<string, readonly Address[]>> = {},
 ): [string, Address][] {
   const own = Object.entries(m.assets).map(([t, { token }]): [string, Address] => [t, token]);
-  const others = Object.entries(views).filter(
+  const replaced = Object.entries(former).flatMap(([ticker, old]) =>
+    old.map((view): [string, Address] => [`${ticker} (former view)`, view]),
+  );
+  const others = [...Object.entries(views), ...replaced].filter(
     ([, view]) => !own.some(([, mine]) => isAddressEqual(mine, view)),
   );
   return [...own, ...others.map(([t, view]): [string, Address] => [t, getAddress(view)])];
@@ -82,7 +87,7 @@ export async function readConfig(
   client: PublicClient,
   m: CompleteManifest,
   a: Addresses,
-  views: Views,
+  { views, formerViews }: Pick<Deployment, "views" | "formerViews">,
   blockNumber: bigint,
   stakingIsLive: boolean,
 ): Promise<ChainConfig> {
@@ -114,7 +119,7 @@ export async function readConfig(
       ),
     ),
     Promise.all(
-      knownStocks(m, views).map(async ([ticker, token]) => ({
+      knownStocks(m, views, formerViews).map(async ([ticker, token]) => ({
         ticker,
         token,
         asset: await client.readContract({

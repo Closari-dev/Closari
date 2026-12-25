@@ -45,7 +45,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` i
 
    | File | Multisig | Who signs |
    | --- | --- | --- |
-   | `--pause` | guardian | its signers 2 and 3 |
+   | `--guardian-start` | guardian | its signers 2 and 3 |
    | `--setup` | owner | its signers 2 and 3 |
    | `--test-deposit` (10 USDC), then `--test-withdrawal` | treasury | two for the one, two for the other, so that all three have signed once |
 
@@ -79,7 +79,7 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` i
 
     *Good:* its last lines are "the whole launch went through on a copy of the live chain". Anything else is cleared up before the addresses are committed.
 11. **Predict, commit, push, and wait for CI:** `bun run launch:predict --spare <spare deployer>` writes `contracts/deployments/8453.predicted.json` with the addresses of both deployers. Commit it. The deploy takes only a commit on which CI is green, and a full CI run takes about half an hour. Nothing may be committed after that until the deploy is done.
-12. **What the contracts build on:** `bun run launch:outside`. It asks Base for USDC, Permit2, Coinbase's registry, the factory of the stock tokens, the three tokens, the three price feeds and the three multisigs, and compares the tokens with Coinbase's public list. *Good:* "everything outside is as it was reviewed". `launch:deploy` runs it again before it sends anything, and right before the phrase it runs the whole launch with the manifest's values on the real chain, in one call that sends nothing: the deploy, the views, the setup, a listing and a trade.
+12. **What the contracts build on:** `bun run launch:outside`. It asks Base for USDC, Permit2, Coinbase's registry, the factory of the stock tokens, the three tokens, the three price feeds and the three multisigs, and compares the tokens with Coinbase's public list. *Good:* "everything outside is as it was reviewed". `launch:deploy` runs it again before it sends anything, and right before the phrase it runs the whole launch with the manifest's values on the real chain, in one request that sends nothing: the deploy, the views, the setup, a listed and a settled day.
 
     **Compare the three token addresses by eye as well,** each signer on their own: the manifest's against `https://api.coinbase.com/v1/tokenized-stocks` or Coinbase's own pages. Nothing on the chain says whose a token is, and anybody can make one with the same name, symbol and code.
 13. `bun run launch:check --offline` ends with "nothing speaks against going on": the manifest, the signed replay, the licence, the prediction and CI. `bun run launch:deploy` without `--broadcast` passes as well: it runs every check against the chain and sends nothing.
@@ -99,7 +99,7 @@ Delete everything in `contracts/launch/`. Then `bun run launch:deploy`.
 
 ## 3. Check what is there
 
-`bun run launch:post-deploy` and `bun run launch:code`. Commit `contracts/deployments/8453.json` and push it, so that every signer has it.
+`bun run launch:code`. Commit `contracts/deployments/8453.json` and push it, so that every signer has it.
 
 Then tag the commit that was deployed. It is the one in the record, not the one that added the record:
 
@@ -108,7 +108,7 @@ Then tag the commit that was deployed. It is the one in the record, not the one 
 
 On GitHub under "Releases" make a release from the tag with the text of `CHANGELOG.md`.
 
-*Good:* both pass. From here on the multisigs may be used. `launch:post-deploy` is for this moment only: it also asks that nobody but the treasury can deposit, which changes in step 6. Later the check is `launch:post-config`.
+*Good:* it passes. From here on the multisigs may be used. `launch:post-deploy` comes after the views, right below, and is for this moment only: it also asks that nobody but the treasury can deposit, which changes in step 6. Later the check is `launch:post-config`.
 
 **At any time from now on**, while the multisigs sign: `bun run launch:verify --send` publishes the sources of the contracts, so that everybody can read them. It runs only in a clean checkout whose `contracts/` is that of the deploy's commit, because the code does not show a comment. Before it sends anything it compiles each request on its own and compares the result with the deployed code. When Sourcify already has sources for one of our addresses, it compares them with ours and names every difference. The sources go to Sourcify, which serves Base and needs no key. It passes a match on to Blockscout, Routescan and Etherscan by itself, to Etherscan only within a daily quota, so **nobody can count on Basescan showing them**. To send them to Basescan directly as well, a free key from etherscan.io is needed: put `"explorerUrl": "https://api.etherscan.io/v2/api?chainid=8453"` and `"explorerApiKeyEnv": "ETHERSCAN_API_KEY"` into the manifest's `chain.verification` before the deploy, and set that variable to the key. It never goes into a file of this repository. Without a key anybody can still do it by hand on basescan.org, "Verify and Publish". Markets need nothing: they are minimal proxies, and an explorer leads from them to `LMSRMarket`.
 
@@ -116,7 +116,7 @@ On GitHub under "Releases" make a release from the tag with the text of `CHANGEL
 
 **Now the views of the stocks**, before the setup. `bun run launch:views` shows that three are missing. Then, from the same deployer:
 
-`bun run launch:views --broadcast --ledger --hd-path "<path>"`. Type the phrase and confirm one transaction for each stock. Then `bun run launch:code` once more: it now has the views too.
+`bun run launch:views --broadcast --ledger --hd-path "<path>"`. Type the phrase and confirm one transaction for each stock. Then `bun run launch:code` once more, which now has the views too, and `bun run launch:post-deploy`. **"STOP" or a check that was skipped: nobody signs the setup.** Only staking may be left out, and it says so. The setup batch makes the same check itself and writes no file without it.
 
 *Good:* "every stock has its view", and each line names the view and Coinbase's token behind it. Compare the token once more with Coinbase's list, by eye; every check compares it too. **Never go by what a view says of itself**, on an explorer or elsewhere: only the hub's answer counts (`viewOf`), and it has to be the address that was predicted. *If the connection breaks:* run the same command again, it makes only what is missing. The setup batch refuses while a view is missing or is another one than the record has. After this the deployer is retired.
 
@@ -135,7 +135,7 @@ Each part is the same movement:
 - **every signer compares what is queued, before signing.** The file is not what they sign: whoever put it into the app could have queued other calls. In the app: open the transaction, tab "Hashes" (part of its details); the nonce and the **safeTxHash** are the ones of `launch:read`, character by character. On the hardware wallet: the **domain hash** and the **message hash** are the ones of `launch:read`. One difference: nobody signs, and the transaction is rejected in the app;
 - they sign. **Whoever executes compares the safeTxHash once more**, right before.
 
-1. `bun run launch:batch --pause`, signed by the **guardian**, signers 2 and 3: no day is listed yet.
+1. `bun run launch:batch --guardian-start`, signed by the **guardian**, signers 2 and 3: no day is listed yet, and every known dividend and split day ahead is left out from the start. It names each day with its source, and what is still open. `launch:read` shows "made by our hub: yes" for every stock in it.
 2. `bun run launch:batch --setup`, signed by the **owner**, signers 2 and 3: two calls, `propose` and `execute`, in one transaction. They must stay in one transaction.
 3. `bun run launch:post-config`, and commit `contracts/deployments/8453-proposals.json`. This file has the ids of our own proposals. The check needs it to tell them from foreign ones.
 
@@ -310,11 +310,22 @@ All of these work at any time, also while a value is wrong, a proposal is pendin
 
 **The chain stood still.** Our contracts go by the chain's time. When Base's sequencer stops and starts again, the chain's time can be behind the real one for a while. Then it is still "before 9:30" on the chain when the session has opened in New York, and whoever has seen the opening can trade with it. So, when blocks stop before the end of trading and come again:
 
-1. Make the file as soon as the RPC answers: `bun run launch:batch --void-day 2026-12-28`. It needs the trading day and nothing else: it looks for the open markets itself and has its reason. It prints the chain's time beside the computer's.
-2. The guardian can void **only while the chain's time is before 9:30 ET**. There can be minutes. All signers on a call, compare, sign, execute.
+1. **Make and sign the file while the chain still stands.** `bun run launch:batch --void-day 2026-12-28` needs the trading day and nothing else: it looks for the open markets itself and has its reason. Nodes go on answering with the last block, and signing in Safe's app needs no block. It prints the chain's time beside the computer's. All signers on a call, compare, sign, and leave the last signature to whoever executes.
+2. **Execute with the first new blocks.** The guardian can void only while the chain's time is before 9:30 ET, and that can be a matter of minutes.
 3. Too late? The chain refuses the file. The markets settle as always. Publish what happened.
 
 A stop that ends well before 9:30 ET, with the chain's time caught up, needs no void. When in doubt before the open: void. It pays averages and gives the fees back, and the pool can lose up to the day's budgets.
+
+**Coinbase moves to another registry.** The registry says whether a stock's price is paused. Our views keep the one that they were made with, so a new one needs new views, and to our contracts a stock with a new view is another stock. Without care one day would be listed twice, once for each view. In this order:
+
+1. Check the new address with Coinbase's own announcement. Put it with its code hash into `contracts/config/chain.8453.json`, commit, and every signer pulls. `bun run launch:outside`.
+2. `bun run launch:batch --registry`, signed by the **owner**; the delay in force; the second step.
+3. `bun run launch:views --from <address> --broadcast ...` makes the new views. The record keeps the old ones as `formerViews`. `bun run launch:docs`, commit, pull.
+4. **The guardian first:** `bun run launch:batch --correct canary` refuses and names the `--skip` commands that are missing. They leave out, for the new views, every day that the old ones have listed or can still list until the owner's batch is executed. Sign and execute them.
+5. `bun run launch:batch --correct canary` again, signed by the **owner**: the new views go on the list and the old ones off it, in one batch. After the delay the second step. **Not before the skips are executed**, and if it is executed later than 12 hours after the delay, look first whether a further day has to be skipped: make the file again, it says so.
+6. `--unskip` for the days that the old views have not listed. Days that they have listed go on with them, settle and pay.
+
+If the old registry stops answering before that, the markets of the old views stop trading, and their days void two hours after the bell.
 
 **Never after a dividend or split step**: see "Days to leave out". If a day has to be paused or left out as well, the void comes first: a pause makes people look for a reason. A `--pause` or a `--skip` by itself can be announced early. It touches no open market, and nobody gains from knowing it. Only do not give a reason that would also end a market which is open now.
 

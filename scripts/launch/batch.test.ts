@@ -1583,9 +1583,36 @@ describe("a stock is known by its view", () => {
     );
     expect(notes[2]).toContain("before the bell on 2027-03-30, 16:00 ET");
     expect(() => make({ name: "skip-next", days: [] }, chain(), byView)).toThrow("no day");
+    // The guardian's opening batch has them too, after the pause; without a known day it only pauses.
+    const start = make({ name: "guardian-start", days }, chain(), byView);
+    expect(names(start.transactions)).toEqual(["setListingPaused", "setSkip"]);
+    expect(start.notes[0]).toStartWith("NVDA 2027-03-31: dividend payment.");
+    const none = make({ name: "guardian-start", days: [] }, chain(), byView);
+    expect(names(none.transactions)).toEqual(["setListingPaused"]);
     const read = parseBatchArgs(["--skip-next"]);
     expect(read).toEqual({ kind: { name: "skip-next", days: [] }, manifest: undefined });
   });
+});
+
+test("a move to Coinbase's next registry is a proposal of the owner that says what it changes", () => {
+  const { from, words, transactions, wait } = make({ name: "registry" });
+  expect([from.role, names(transactions), wait]).toEqual(["owner", ["propose"], 3_600n]);
+  const pinned = PINNED.oracleRegistry.address;
+  expect(words[1]).toBe(
+    `   - Views that are made from then on read Coinbase's registry at ${pinned}. The views that are there keep theirs.`,
+  );
+  // One that is not the pinned one stands out for every signer.
+  const [propose] = transactions as [Transaction];
+  const other = propose.data.replace(pinned.slice(2).toLowerCase(), "66".repeat(20)) as Hex;
+  const made = fileOf(
+    titleOf("registry"),
+    owner.address,
+    [{ ...propose, data: other }],
+    a,
+    0,
+    VIEWS,
+  );
+  expect(readBatchFile(fileText(made), RECORD).words[1]).toContain("WHICH IS NOT THE ONE IN");
 });
 
 describe("the trial file", () => {
