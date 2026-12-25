@@ -72,6 +72,7 @@ export const ERROR_CODES = [
   "STREAM_BACKPRESSURE",
   "UPSTREAM_RPC",
   "INDEXER_BEHIND",
+  "CHAIN_TIME_LATE",
   "INTERNAL",
   "DEPOSITS_CLOSED",
   "DEPOSITS_FROZEN",
@@ -248,12 +249,13 @@ type RawSettlement = Data<Out["settlements"]["get"]>;
 /** procs/settlements.ts: the stored bundle (core's proof.Bundle, which the procedure spreads from jsonb, so the
  *  router types it as unknown fields) plus the indexer's summary row. proof_bundles.recompute_ok is a nullable
  *  column (null when no recompute ran), though the procedure's row type says boolean. */
-export type Settlement = proof.Bundle & {
-  summary: Widen<
-    Narrow<RawSettlement["summary"], { level: 0 | 1 | 2 | 3 }>,
-    { recomputeOk: boolean | null }
-  >;
-};
+export type Settlement = proof.Bundle &
+  Pick<RawSettlement, "tokenIsView" | "stockToken"> & {
+    summary: Widen<
+      Narrow<RawSettlement["summary"], { level: 0 | 1 | 2 | 3 }>,
+      { recomputeOk: boolean | null }
+    >;
+  };
 type RawStatus = Data<Out["status"]["get"]>;
 /** procs/status.ts alerts. first_seen and last_seen are not-null columns. */
 export type AlertRow = Narrow<

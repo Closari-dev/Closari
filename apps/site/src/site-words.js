@@ -9,6 +9,13 @@ const names = list(launch.tickers);
 /** The same words as core's settlement.TOKEN_PRICE, for the pages that do not load core. */
 export const TOKEN_PRICE =
   "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
+/** Core's settlement.COINBASE_TRUST, CHAIN_CLOCK and CLOSE_DISTANCE. */
+export const COINBASE_TRUST =
+  "Whoever controls Coinbase's keys for a stock token could change its share ratio, or pause its price, shortly before the close and undo it again. The day could then settle on a wrong price. The contracts refuse only a price that is more than double or less than half the day's reference price. Closari's monitor raises an alert, but nobody can undo a settled day.";
+export const CHAIN_CLOCK =
+  "If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.";
+export const CLOSE_DISTANCE =
+  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 204 stock days on Base, from August to December 2026, it lay at most 0.76% from the exchange's closing price, and on none of them on the other side of the strike. That does not rule it out: the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
 /** Core's settlement.LEFT_OUT_DAYS. */
 export const LEFT_OUT_DAYS =
   "Closari's keeper lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the trading day before a split, and the guardian blocks such a day. If somebody else lists it before the block, the day voids when the change or the pause is there at its settlement.";
@@ -16,7 +23,7 @@ export const LEFT_OUT_DAYS =
 /** Whose tokens the markets follow, and what Closari has to do with them. */
 export const stockTokens = (site) =>
   (site === "mainnet"
-    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${list(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; when that happens before a day is settled, its markets void. `
+    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${list(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; if such a change or pause is there when a day is settled, its markets void. `
     : "The markets follow the prices of tokenized stocks. ") +
   "Closari reads their price and their multiplier and nothing else: it does not sell, hold or hand out stock tokens. For each stock it has a small reader contract that passes these values on; that contract is not a token, and there is nothing in it to buy. A share of a market is not a share of a company.";
 

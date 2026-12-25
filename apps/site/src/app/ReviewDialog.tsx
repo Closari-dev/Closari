@@ -450,6 +450,7 @@ export default function ReviewDialog({
           </>
         )}
         {(signedState === "expired" ||
+          signedState === "late" ||
           signedState === "reverted" ||
           signedState === "unknown" ||
           signedState === "used") &&

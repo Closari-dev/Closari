@@ -10,6 +10,14 @@ export const TOKEN_PRICE =
 /** Which days are left out (calendar/left-out.ts). The keeper's rule and the guardian's, not one of the contracts. */
 export const LEFT_OUT_DAYS =
   "Closari's keeper lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the trading day before a split, and the guardian blocks such a day. If somebody else lists it before the block, the day voids when the change or the pause is there at its settlement.";
+/** What the contracts cannot see (security/triage.md, Base). The deposit form shows the first two as well. */
+export const COINBASE_TRUST =
+  "Whoever controls Coinbase's keys for a stock token could change its share ratio, or pause its price, shortly before the close and undo it again. The day could then settle on a wrong price. The contracts refuse only a price that is more than double or less than half the day's reference price. Closari's monitor raises an alert, but nobody can undo a settled day.";
+export const CHAIN_CLOCK =
+  "If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.";
+/** docs/measurements/2026-12-25-base-feeds.md: differences and counts only. */
+export const CLOSE_DISTANCE =
+  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 204 stock days on Base, from August to December 2026, it lay at most 0.76% from the exchange's closing price, and on none of them on the other side of the strike. That does not rule it out: the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =
