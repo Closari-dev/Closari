@@ -75,6 +75,8 @@ describe("ALERT_CODES", () => {
         "oraclePausedTrading",
         "stepListEnded",
         "stockMismatch",
+        "stockTwice",
+        "chainVeryLate",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",

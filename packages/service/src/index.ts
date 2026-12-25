@@ -3,6 +3,7 @@ export * from "./alerts.ts";
 export * from "./build-id.ts";
 export * from "./chain.ts";
 export * from "./check.ts";
+export * from "./clock.ts";
 export * from "./concurrency.ts";
 export * from "./env.ts";
 export * from "./errors.ts";

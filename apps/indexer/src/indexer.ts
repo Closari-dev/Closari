@@ -15,6 +15,7 @@ import {
   launchViews,
   probeArchive,
   type ReadClients,
+  RealClock,
   rawGetLogs,
   resolveStocks,
   StockMismatchError,
@@ -31,6 +32,7 @@ import { coreAddresses, logFilters, marketFilter } from "./events.ts";
 import { ingestPage } from "./ingest.ts";
 import { loadKnown } from "./known.ts";
 import { checkMeta, getCursor, isHalted } from "./meta.ts";
+import { chainTimeJob } from "./monitor/chain-time.ts";
 import { rpcMonitorChain } from "./monitor/data.ts";
 import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
 import { multipliersJob } from "./monitor/multipliers.ts";
@@ -188,9 +190,11 @@ export async function openIndexer(
       .where(eq(schema.assets.listed, true));
     const core = launchViews();
     if (rc.chainId === LIVE_CHAIN_ID)
-      await resolveStocks(rc.client, rc.chainId, [...named, ...core]).catch((e) => {
-        throw e instanceof StockMismatchError ? new StartupError(e.message) : e;
-      });
+      await resolveStocks(rc.client, rc.chainId, contracts.allowList, [...named, ...core]).catch(
+        (e) => {
+          throw e instanceof StockMismatchError ? new StartupError(e.message) : e;
+        },
+      );
     const reader = deps.reader ?? chainReader(rc.client, contracts, log);
     const archive = await decideArchive({
       override: cfg.rpcArchive,
@@ -254,12 +258,14 @@ export async function openIndexer(
       },
     });
     installDerived(ctx);
-    const chain = rpcMonitorChain(rc.client, contracts, headsOf(rc));
+    const chain = rpcMonitorChain(rc.client, contracts, headsOf(rc), rc.chainId);
+    const urls = [cfg.rpcUrl, ...(cfg.rpcUrl2 ? [cfg.rpcUrl2] : [])];
     const monitor = [
       ...monitorJobs(chain, cfg.monitorEveryMs),
       nextListingJob(chain),
       pausesJob(chain),
       multipliersJob(chain),
+      chainTimeJob(rc, new RealClock({ urls })),
     ];
     const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());
     built.startMonitor = () => startMonitor(ctx, monitor);

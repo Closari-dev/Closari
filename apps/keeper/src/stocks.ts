@@ -18,6 +18,7 @@ export class Stocks {
     private readonly o: {
       client: PublicClient;
       chainId: number;
+      allowList: Address;
       log: Logger;
       alerts: AlertSink;
     },
@@ -28,6 +29,7 @@ export class Stocks {
     const found = await resolveStocks(
       this.o.client,
       this.o.chainId,
+      this.o.allowList,
       tokens.map((address) => ({ address })),
     );
     for (const [view, token] of found) this.known.set(view, token);
@@ -40,7 +42,9 @@ export class Stocks {
       if (this.known.has(t) || this.strange.has(t)) continue;
       try {
         const all = [...this.known.keys(), t].map((address) => ({ address }));
-        const token = (await resolveStocks(this.o.client, this.o.chainId, all)).get(t);
+        const token = (
+          await resolveStocks(this.o.client, this.o.chainId, this.o.allowList, all)
+        ).get(t);
         if (token) this.known.set(t, token);
       } catch (e) {
         if (!(e instanceof StockMismatchError)) {

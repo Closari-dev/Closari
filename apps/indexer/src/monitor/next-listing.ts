@@ -128,6 +128,26 @@ export async function viewsOf(ix: IndexerCtx): Promise<Map<Address, Address>> {
   return new Map(rows.map((r) => [toAddress(r.token), toAddress(r.stock_token)]));
 }
 
+/** Two addresses of the same stock token, both listed for one day that is not over. */
+async function listedTwice(ix: IndexerCtx, now: number): Promise<Finding[]> {
+  const rows = (await ix.db.execute(dsql`
+    select encode(coalesce(a.stock_token, a.token), 'hex') as stock, l.day_id,
+      array_agg('0x' || encode(l.token, 'hex') order by l.token) as tokens
+    from listings l join assets a on a.token = l.token
+    where l.close_ts is null or extract(epoch from l.close_ts) > ${now - 86_400}
+    group by 1, 2 having count(distinct l.token) > 1`)) as unknown as {
+    stock: string;
+    day_id: number;
+    tokens: string[];
+  }[];
+  return rows.map((r) => ({
+    code: "stockTwice",
+    key: `stockTwice:${r.stock}:${r.day_id}`,
+    msg: "one stock token has markets under two addresses for the same day",
+    detail: { stockToken: `0x${r.stock}`, dayId: r.day_id, tokens: r.tokens },
+  }));
+}
+
 async function listedAssets(ix: IndexerCtx): Promise<{ token: Address; ticker: string }[]> {
   const rows = (await ix.db.execute(
     dsql`select token, ticker from assets where listed order by ticker`,
@@ -143,7 +163,7 @@ async function listingPaused(ix: IndexerCtx): Promise<boolean> {
 }
 
 export function nextListingJob(
-  chain: Pick<MonitorChain, "heads" | "steps">,
+  chain: Pick<MonitorChain, "heads" | "steps" | "stocks">,
   known?: readonly steps.ExDay[],
   checked?: readonly steps.StepCheck[],
   left?: leftOut.LeftOutLists,
@@ -188,6 +208,18 @@ export function nextListingJob(
         "leftOutOpen:",
         openQuestionFindings(await listedAssets(ix), now, lists),
       );
+      // Both when they are entered and later: a view can be forged with the same code, and only the hub's table tells.
+      // A read that fails leaves the alert as it is.
+      const named = (await listedAssets(ix)).map((a) => ({ address: a.token, ticker: a.ticker }));
+      try {
+        const msg = await chain.stocks?.(named);
+        await run.raiseAndSettle("stockMismatch", [
+          msg ? { code: "stockMismatch", key: "stockMismatch", msg, detail: {} } : null,
+        ]);
+      } catch (e) {
+        failure ??= e;
+      }
+      await run.raiseAndSettle("stockTwice:", await listedTwice(ix, now));
       const { findings, unmeasured } = stepFindings(rows, states, now, exDays);
       await run.raiseAndSettle("multiplierPending:", findings, unmeasured);
       // A token that keeps failing is an alert of its own (jobFailed).

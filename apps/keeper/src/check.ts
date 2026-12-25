@@ -58,7 +58,12 @@ export function checkKeeper(
       const stocks = cfg.tokens
         ? await check.part("the stocks behind TOKENS", async (note) => {
             const named = (cfg.tokens ?? []).map((address) => ({ address }));
-            const found = await resolveStocks(chain.client, chain.chainId, named);
+            const found = await resolveStocks(
+              chain.client,
+              chain.chainId,
+              chain.contracts.allowList,
+              named,
+            );
             for (const [view, token] of found) if (view !== token) note(`${view} is ${token}`);
             return found;
           })

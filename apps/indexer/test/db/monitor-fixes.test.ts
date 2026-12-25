@@ -165,6 +165,7 @@ describe.skipIf(noPg())("monitor review fixes", () => {
       primary: BigInt(S.lastBlock) + 30n,
       secondary: BigInt(S.lastBlock),
       secondaryDown: false,
+      apart: 16,
     };
     await cheap.run(ix);
     expect(await open()).toEqual(["headGap:warn"]);

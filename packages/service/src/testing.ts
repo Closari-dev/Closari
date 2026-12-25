@@ -10,6 +10,7 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
   stockViewAbi,
+  stockViewsAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -37,6 +38,7 @@ const NAMED: Record<string, Address> = {
   USDG: contractAt(0xc7),
   token: contractAt(0xc8),
   timelock: contractAt(0xc9),
+  BEACON: contractAt(0xca),
 };
 const ABI = [
   ...marketFactoryAbi,
@@ -49,6 +51,7 @@ const ABI = [
   ...lMSRMarketAbi,
   ...timelock.timelockAbi,
   ...stockViewAbi,
+  ...stockViewsAbi,
 ] as Abi;
 
 export type FakeRpc = {
@@ -232,8 +235,16 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
         const { data, to } = params[0] as { data: Hex; to?: string };
         // As a node does it: a call to an address without code succeeds and gives nothing.
         if (!rpc.staking && to?.toLowerCase() === NAMED.staking) return "0x";
-        const { functionName } = decodeFunctionData({ abi: ABI, data });
+        const { functionName, args = [] } = decodeFunctionData({ abi: ABI, data });
         const { outputs } = getAbiItem({ abi: ABI, name: functionName }) as AbiFunction;
+        // The hub's own table: what a test names as a view is one.
+        if (functionName === "viewOf") {
+          const [token] = args as [string];
+          const view = Object.entries(rpc.stocks).find(
+            ([, t]) => t.toLowerCase() === token.toLowerCase(),
+          )?.[0];
+          return encodeAbiParameters(outputs, [view ?? contractAt(0)]);
+        }
         const named =
           functionName === "registry"
             ? ORACLE_REGISTRY

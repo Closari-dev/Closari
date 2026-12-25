@@ -1,6 +1,6 @@
 import { iLMSRMarketAbi, iStockTokenAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
-import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
+import { LIVE_CHAIN_ID, MOCK_CHAIN_ID, secondsLate, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
 import { TRADE_TOO_LARGE } from "../copy/messages.ts";
 import type { ApiDeps } from "../deps.ts";
@@ -90,6 +90,21 @@ export const tradingTime = (
 ): number =>
   deps.chainId === MOCK_CHAIN_ID ? head.timestamp : Math.max(head.timestamp, deps.now());
 
+/** So many seconds late is no quote given. More than the monitor's warning: a head is used for up to ten seconds when the RPC
+ *  gives no newer one. */
+export const LATE_LIMIT_S = 20;
+/** Base builds a block every 200 ms and leaves none out, so after a halt it runs on time that is over. Its markets then trade
+ *  past the real end of trading, and whoever gets a quote here would trade against people who know more. */
+export function assertChainOnTime(
+  deps: Pick<ApiDeps, "chainId" | "now" | "realTime">,
+  head: { timestamp: number },
+): void {
+  // Another chain builds a block only when somebody sends something, and a local one has a time of its own.
+  if (deps.chainId !== LIVE_CHAIN_ID) return;
+  const late = secondsLate(head.timestamp, (deps.realTime ?? deps.now)());
+  if (late > LATE_LIMIT_S) throw new ApiError("CHAIN_TIME_LATE", { secondsLate: late });
+}
+
 type Settled<T> = { ok: true; v: T } | { ok: false; e: unknown };
 const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
   p.then(
@@ -115,6 +130,7 @@ export async function quoteAt(
   if (i.shares <= 0n) throw new ApiError("BAD_REQUEST", { field: "shares" });
   const shared = readsOf(client);
   const head = await deps.chain.head();
+  assertChainOnTime(deps, head);
   const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
     settle(shared.read<T>({ address, abi, functionName, args }, head.number));
   const [state, prices, q, discount, multiplier] = await Promise.all([

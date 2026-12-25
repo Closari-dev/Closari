@@ -144,6 +144,8 @@ describe("the snapshot's reads", () => {
   test("are all of the tick's head block, and no more run at once than one batch holds", async () => {
     const tokens = Array.from({ length: 8 }, (_, i) => addr(0xa1 + i));
     const k = await start({ RPC_BATCH_SIZE: "20" }, {}, new StubChain(tokens));
+    k.chain.now = -9_060;
+    await k.keeper.tick(); // it looks up once which stock is behind each address
     k.chain.now = -9_000; // nothing to send: every eth_call is the snapshot's
     k.chain.readMs = 2;
     k.chain.blocksRead.clear();

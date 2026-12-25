@@ -1,4 +1,4 @@
-import { calendar, chain, stockViewAbi } from "@closari/core";
+import { calendar, chain, stockViewAbi, stockViewsAbi } from "@closari/core";
 import { LIVE_CHAIN_ID, MULTIPLIER_EVENT, ORACLE_REGISTRY } from "@closari/service";
 import {
   type Abi,
@@ -32,6 +32,7 @@ import {
 import { addr, CLOSE, D, ROUND, T1 } from "./fixtures.ts";
 
 const FEED = addr(0xfeed);
+const HUB = addr(0xf6);
 export const FACTORY = addr(0xf0);
 const C = {
   calendar: addr(0xf1),
@@ -48,6 +49,7 @@ const ABIS: Record<string, Abi> = {
   [C.oracle]: settlementOracleAbi,
   [C.router]: feeRouterAbi,
   [FEED]: aggregatorAbi,
+  [HUB]: stockViewsAbi,
 };
 const TOKEN_ABI: Abi = stockViewAbi;
 /** The block at closeTs − GENESIS is number 0; one block a second. */
@@ -589,6 +591,12 @@ export class StubChain {
         return this.stockAt(to);
       case "registry":
         return ORACLE_REGISTRY;
+      case "BEACON":
+        return HUB;
+      case "viewOf":
+        return this.tokens.find(
+          (t) => this.stockAt(t)?.toLowerCase() === String(args[0]).toLowerCase(),
+        );
       case "uiMultiplier":
         return this.multiplier.now;
       case "newUIMultiplier":

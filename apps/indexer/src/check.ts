@@ -94,7 +94,7 @@ export function checkIndexer(
           note(`${list.size} names`);
           if (chain.chainId === LIVE_CHAIN_ID) {
             const views = launchViews();
-            await resolveStocks(chain.client, chain.chainId, views);
+            await resolveStocks(chain.client, chain.chainId, chain.contracts.allowList, views);
             note(
               views.length ? `${views.length} views are what core says` : "core names no view yet",
             );

@@ -28,7 +28,7 @@ describe.skipIf(noPg())("checkDatabase", () => {
   test("a database without the schema: the migrations are named, and none is run", async () => {
     for (const service of both)
       expect((await run({ service })).missing).toEqual([
-        "  MISSING  the database's schema: it is version 0, this build's is 4; run the migrations",
+        "  MISSING  the database's schema: it is version 0, this build's is 5; run the migrations",
       ]);
     const [r] = await t.sql`select count(*)::int as n from pg_tables where schemaname = 'public'`;
     expect(r?.n).toBe(0);

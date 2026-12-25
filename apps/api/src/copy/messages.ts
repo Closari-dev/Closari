@@ -41,6 +41,8 @@ export const ERROR_MESSAGES = {
     "These shares are worth less than a queued withdrawal must be. Use the instant withdrawal, which takes any amount.",
   STREAM_BACKPRESSURE: "The stream connection fell too far behind and was closed.",
   UPSTREAM_RPC: "The chain could not be read. Try again.",
+  CHAIN_TIME_LATE:
+    "The chain runs behind real time now, so its trading hours cannot be relied on. There are no quotes and no relays until it has caught up.",
   INDEXER_BEHIND: "The indexer has not reached the requested block yet.",
   INTERNAL: "Something went wrong on the server.",
 } as const;

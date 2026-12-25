@@ -7,13 +7,17 @@ import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
 import { marketFilter } from "../../src/events.ts";
 import { ingestPage } from "../../src/ingest.ts";
+import { chainTimeJob, clockFinding, lateFinding } from "../../src/monitor/chain-time.ts";
 import {
   missingFinding,
   multiplierFindings,
   multipliersJob,
 } from "../../src/monitor/multipliers.ts";
-import type { SessionToken } from "../../src/monitor/next-listing.ts";
-import { unlistedSessions } from "../../src/monitor/next-listing.ts";
+import {
+  nextListingJob,
+  type SessionToken,
+  unlistedSessions,
+} from "../../src/monitor/next-listing.ts";
 import { openQuestionFindings, skipFindings } from "../../src/monitor/steps.ts";
 import {
   A,
@@ -224,6 +228,101 @@ describe.skipIf(noPg())("the job", () => {
       await ingestPage(c, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
       const [a] = await d.sql`select encode(stock_token, 'hex') as s from assets limit 1`;
       expect(`0x${a?.s}`).toBe(STOCK.toLowerCase());
+    } finally {
+      await d.drop();
+    }
+  });
+});
+
+describe("the chain's time against real time", () => {
+  const at = (iso: string) => Date.parse(iso) / 1_000;
+  const open = at("2026-12-28T14:30:00Z");
+  test("a warning from ten seconds on, critical from a minute on, with what the guardian can do", () => {
+    const noon = at("2026-12-26T17:00:00Z");
+    expect(lateFinding(noon - 10, noon, [])).toBeNull();
+    expect(lateFinding(noon - 11, noon, [])?.code).toBe("chainLate");
+    const f = lateFinding(noon - 60, noon, [A(2)]);
+    expect(f).toMatchObject({ code: "chainVeryLate", detail: { seconds: 60, markets: [A(2)] } });
+    expect(f?.msg).toContain("void the open markets");
+  });
+  test("a few seconds are critical when they cover 9:30 or 16:00 ET", () => {
+    const f = lateFinding(open - 5, open + 10, [A(2)]);
+    expect(f?.code).toBe("chainVeryLate");
+    expect(f?.msg).toContain("know the opening price");
+    const close = at("2026-12-28T21:00:00Z");
+    expect(lateFinding(close - 5, close + 10, [])?.msg).toContain("covers the close");
+  });
+  test("a wrong clock of this server is said as that", () => {
+    expect(clockFinding(27_000)?.msg).toContain("27 seconds behind");
+    expect(clockFinding(-8_000)?.msg).toContain("8 seconds ahead of");
+    for (const x of [null, 0, 4_900]) expect(clockFinding(x)).toBeNull();
+  });
+});
+
+describe.skipIf(noPg())("the job that watches the chain's time", () => {
+  test("one late RPC says nothing about the chain; both late do, and it ends when the chain has caught up", async () => {
+    const d = await freshDatabase();
+    try {
+      const ix = await testCtx(d, scenarioReader(), { chainId: 8453 });
+      const real = Date.parse("2026-12-26T17:00:00Z") / 1_000;
+      const node = (n: { late: number }) =>
+        ({ getBlock: async () => ({ timestamp: BigInt(real - n.late) }) }) as never;
+      const [a, b] = [{ late: 300 }, { late: 0 }];
+      const clock = { refresh: async () => {}, seconds: () => real, offsetMs: 0 };
+      const run = () => chainTimeJob({ client: node(a), client2: node(b) }, clock).run(ix);
+      const open = async () =>
+        (await d.sql`select code from alerts where resolved_at is null`).map((r) => r.code);
+      await run();
+      expect(await open()).toEqual([]);
+      b.late = 200;
+      await run();
+      expect(await open()).toEqual(["chainVeryLate"]);
+      Object.assign(a, { late: 20 });
+      await run();
+      expect(await open()).toEqual(["chainLate"]);
+      Object.assign(a, { late: 1 });
+      await run();
+      expect(await open()).toEqual([]);
+    } finally {
+      await d.drop();
+    }
+  });
+
+  test("two addresses of one stock token with the same day are told; a hub that disowns a view is too", async () => {
+    const d = await freshDatabase();
+    try {
+      const reader = scenarioReader();
+      reader.stockToken = async () => STOCK;
+      const ix = await testCtx(d, reader);
+      installDerived(ix);
+      await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+      ix.heads = { primary: BigInt(S.lastBlock), secondary: null };
+      const wrong = { text: null as string | null };
+      const job = nextListingJob({ stocks: async () => wrong.text }, [], [], {
+        days: [],
+        open: [],
+      });
+      const codes = async () =>
+        (
+          await d.sql`select code from alerts where resolved_at is null
+            and code in ('stockTwice', 'stockMismatch') order by code`
+        ).map((r) => r.code);
+      await job.run(ix);
+      expect(await codes()).toEqual([]);
+      const twin = Buffer.from("ee".repeat(20), "hex");
+      for (const [table, order] of [
+        ["assets", "ticker"],
+        ["listings", "day_id desc"],
+      ] as const) {
+        await d.sql.unsafe(`create table twin as select * from ${table} order by ${order} limit 1`);
+        await d.sql`update twin set token = ${twin}`;
+        if (table === "assets") await d.sql`update twin set ticker = 'TWIN'`;
+        else await d.sql`update twin set close_ts = null, log_index = log_index + 1000`;
+        await d.sql.unsafe(`insert into ${table} select * from twin; drop table twin`);
+      }
+      wrong.text = "it is not the hub's view";
+      await job.run(ix);
+      expect(await codes()).toEqual(["stockMismatch", "stockTwice"]);
     } finally {
       await d.drop();
     }

@@ -23,7 +23,13 @@ import {
   intentJson,
   permit2TypedData,
 } from "./intent.ts";
-import { assertNotHalted, type MarketMeta, marketMeta, tradingTime } from "./quote.ts";
+import {
+  assertChainOnTime,
+  assertNotHalted,
+  type MarketMeta,
+  marketMeta,
+  tradingTime,
+} from "./quote.ts";
 import { accountsReverting, pauseRelay, relayPaused, revertsInARow } from "./relay-state.ts";
 import { maybeBroadcast, nodeSawIt, revertOf } from "./revert.ts";
 import { type Call, FeeCapError, GasCeilingError, type Prepared, type TxSender } from "./sender.ts";
@@ -175,6 +181,7 @@ export class RelayService {
     // Only a market the indexer knows: the relayer never pays gas for a call into an arbitrary contract.
     const meta = await marketMeta(sql, t.market);
     const head = await deps.chain.head();
+    assertChainOnTime(deps, head);
     assertInTime(meta, t, tradingTime(deps, head));
     const usdg = this.usdg;
     const current = usdg?.eip3009Ready() ? "eip3009" : "permit2";
@@ -313,7 +320,9 @@ export class RelayService {
     // Again under the lock, just before signing: the owner may have delegated code since the first check.
     await this.refuseCode(t.owner);
     // And the time again: others may have been sent while this one waited for its turn.
-    assertInTime(meta, t, tradingTime(deps, await deps.chain.head()));
+    const now = await deps.chain.head();
+    assertChainOnTime(deps, now);
+    assertInTime(meta, t, tradingTime(deps, now));
     let p: Prepared;
     try {
       p = await this.sender.prepare(call);

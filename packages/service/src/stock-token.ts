@@ -1,7 +1,14 @@
 // The stock behind an address of our contracts. On Base each stock has a small view contract, and the view is "the token" in every
 // event and call of ours: it answers the multiplier and the pause. The stock token itself (NVDAc) is behind it. A view cannot be
 // bought, held or sold, so whoever sees an address must be told which of the two it is.
-import { chain, leftOut, proof, stockViewAbi } from "@closari/core";
+import {
+  chain,
+  leftOut,
+  proof,
+  stockTokenAllowListAbi,
+  stockViewAbi,
+  stockViewsAbi,
+} from "@closari/core";
 import { type Address, getAddress, type PublicClient, parseAbiItem } from "viem";
 import { CheckFailure, LIVE_CHAIN_ID } from "./check.ts";
 
@@ -38,6 +45,23 @@ export async function viewOf(client: Client, address: Address): Promise<View | n
     throw e;
   }
 }
+/** The hub that made the views: the allow-list has it as its beacon. A look-alike with the same code can say anything of itself,
+ *  but only a view that the hub made stands in the hub's own table. */
+async function hubSays(client: Client, allowList: Address, v: View): Promise<Address> {
+  const hub = await client.readContract({
+    address: allowList,
+    abi: stockTokenAllowListAbi,
+    functionName: "BEACON",
+  });
+  return getAddress(
+    await client.readContract({
+      address: hub,
+      abi: stockViewsAbi,
+      functionName: "viewOf",
+      args: [v.token, v.registry],
+    }),
+  );
+}
 export const stockTokenOf = async (client: Client, address: Address): Promise<Address | null> =>
   (await viewOf(client, address))?.token ?? null;
 
@@ -61,6 +85,7 @@ export function stockProblem(
   address: Address,
   view: View | null,
   ticker: string | undefined,
+  hubsView: Address | null,
   known: readonly chain.LaunchStock[] = chain.LAUNCH_STOCKS,
 ): string | null {
   if (!view) return `${address} is no view of a stock token`;
@@ -71,6 +96,8 @@ export function stockProblem(
     return `${address} is entered as ${ticker} and stands for ${stock.ticker} (${token})`;
   if (registry !== ORACLE_REGISTRY)
     return `${address} reads the pause from ${registry} and not from ${ORACLE_REGISTRY}`;
+  if (hubsView !== address)
+    return `${address} is not the hub's view of ${stock.ticker} (${hubsView}): somebody else made it`;
   if (stock.view && getAddress(stock.view) !== address)
     return `${address} stands for ${stock.ticker}, whose view is ${stock.view} in LAUNCH_STOCKS`;
   return null;
@@ -81,6 +108,8 @@ export function stockProblem(
 export async function resolveStocks(
   client: Client,
   chainId: number,
+  /** Whose beacon is the hub. */
+  allowList: Address,
   named: Iterable<{ address: Address; ticker?: string }>,
   known?: readonly chain.LaunchStock[],
 ): Promise<Map<Address, Address>> {
@@ -88,11 +117,15 @@ export async function resolveStocks(
   const problems: string[] = [];
   const entries = [...named];
   const views = await Promise.all(entries.map((e) => viewOf(client, e.address)));
+  const live = chainId === LIVE_CHAIN_ID;
+  const hubs = await Promise.all(
+    views.map((v) => (live && v ? hubSays(client, allowList, v) : null)),
+  );
   for (const [i, e] of entries.entries()) {
     const address = getAddress(e.address);
     const view = views[i] ?? null;
-    if (chainId === LIVE_CHAIN_ID) {
-      const problem = stockProblem(address, view, e.ticker, known);
+    if (live) {
+      const problem = stockProblem(address, view, e.ticker, hubs[i] ?? null, known);
       const other = [...out].find(([a, t]) => t === view?.token && a !== address);
       if (problem || other) {
         problems.push(problem ?? `${other?.[0]} and ${address} stand for the same ${view?.token}`);

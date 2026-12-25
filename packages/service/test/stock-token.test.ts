@@ -21,11 +21,31 @@ import {
 } from "../src/index.ts";
 
 const view = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
+/** The allow-list, whose beacon is the hub. */
+const LIST = view(0xa11);
 const [NVDA, TSLA] = chain.LAUNCH_STOCKS.map((s) => s.token) as [Address, Address];
 /** A client over view → stock token; an address that is not in it is no view. */
-const over = (views: Record<string, string | Error>, registry: string = ORACLE_REGISTRY) =>
+const over = (
+  views: Record<string, string | Error>,
+  registry: string = ORACLE_REGISTRY,
+  /** What the hub says of a stock token, when that is another view. */
+  hub: Record<string, string> = {},
+) =>
   ({
-    readContract: async ({ address, functionName }: { address: Address; functionName: string }) => {
+    readContract: async ({
+      address,
+      functionName,
+      args,
+    }: {
+      address: Address;
+      functionName: string;
+      args?: readonly string[];
+    }) => {
+      if (functionName === "BEACON") return view(0xbeac);
+      if (functionName === "viewOf")
+        return (
+          hub[args?.[0] ?? ""] ?? Object.keys(views).find((v) => views[v] === args?.[0]) ?? view(0)
+        );
       const t = views[address.toLowerCase()];
       if (t instanceof Error) throw t;
       if (!t) throw new ContractFunctionZeroDataError({ functionName: "token" });
@@ -36,7 +56,7 @@ const over = (views: Record<string, string | Error>, registry: string = ORACLE_R
 describe("resolveStocks", () => {
   const good = over({ [view(1)]: NVDA, [view(2)]: TSLA });
   test("on the live chain each address is a view of a stock that core knows, under its ticker", async () => {
-    const found = await resolveStocks(good, LIVE_CHAIN_ID, [
+    const found = await resolveStocks(good, LIVE_CHAIN_ID, LIST, [
       { address: view(1), ticker: "NVDA" },
       { address: view(2) },
     ]);
@@ -52,6 +72,7 @@ describe("resolveStocks", () => {
         await resolveStocks(
           over(views),
           LIVE_CHAIN_ID,
+          LIST,
           named.map(([n, ticker]) => ({ address: view(n), ticker })),
         ).then(
           () => expect.unreachable(),
@@ -64,7 +85,9 @@ describe("resolveStocks", () => {
     expect(await refused({ [view(1)]: NVDA }, [1, "TSLA"])).toContain("stands for NVDA");
     expect(await refused({ [view(1)]: view(99) }, [1])).toContain("not in LAUNCH_STOCKS");
     expect(await refused({}, [1])).toContain("is no view of a stock token");
-    expect(await refused({ [view(1)]: NVDA, [view(2)]: NVDA }, [1], [2])).toContain("same");
+    expect(await refused({ [view(1)]: NVDA, [view(2)]: NVDA }, [1], [2])).toContain(
+      `${view(2)} is not the hub's view of NVDA`,
+    );
     // Every problem is named at once.
     expect(await refused({ [view(1)]: view(99) }, [1], [2])).toMatch(/not in .*; .* is no view/);
   });
@@ -72,7 +95,7 @@ describe("resolveStocks", () => {
   test("another registry, and another view than core names, are refused too", async () => {
     const one = [{ address: view(1) }];
     const strange = over({ [view(1)]: NVDA }, view(0xbad));
-    await expect(resolveStocks(strange, LIVE_CHAIN_ID, one)).rejects.toThrow(
+    await expect(resolveStocks(strange, LIVE_CHAIN_ID, LIST, one)).rejects.toThrow(
       "reads the pause from",
     );
     const known = chain.LAUNCH_STOCKS.map((s) => ({
@@ -80,21 +103,32 @@ describe("resolveStocks", () => {
       view: s.ticker === "NVDA" ? view(5) : null,
     }));
     expect(launchViews(known)).toEqual([{ address: view(5), ticker: "NVDA" }]);
-    await expect(resolveStocks(good, LIVE_CHAIN_ID, one, known)).rejects.toThrow("whose view is");
+    await expect(resolveStocks(good, LIVE_CHAIN_ID, LIST, one, known)).rejects.toThrow(
+      "whose view is",
+    );
     const right = over({ [view(5)]: NVDA });
-    expect((await resolveStocks(right, LIVE_CHAIN_ID, launchViews(known), known)).size).toBe(1);
+    expect((await resolveStocks(right, LIVE_CHAIN_ID, LIST, launchViews(known), known)).size).toBe(
+      1,
+    );
+  });
+
+  test("a look-alike that says the right things of itself is not the hub's view", async () => {
+    const forged = over({ [view(1)]: NVDA }, ORACLE_REGISTRY, { [NVDA]: view(9) });
+    await expect(
+      resolveStocks(forged, LIVE_CHAIN_ID, LIST, [{ address: view(1), ticker: "NVDA" }]),
+    ).rejects.toThrow("somebody else made it");
   });
 
   test("a read that fails says nothing about the address", async () => {
     const down = new HttpRequestError({ url: "https://rpc.example/key", status: 503 });
     await expect(
-      resolveStocks(over({ [view(1)]: down }), LIVE_CHAIN_ID, [{ address: view(1) }]),
+      resolveStocks(over({ [view(1)]: down }), LIVE_CHAIN_ID, LIST, [{ address: view(1) }]),
     ).rejects.toBeInstanceOf(HttpRequestError);
     await expect(stockTokenOf(over({ [view(1)]: down }), view(1))).rejects.toThrow();
   });
 
   test("on a local chain an address without a view behind it is the token", async () => {
-    expect([...(await resolveStocks(over({}), 31337, [{ address: view(7) }]))]).toEqual([
+    expect([...(await resolveStocks(over({}), 31337, LIST, [{ address: view(7) }]))]).toEqual([
       [view(7), view(7)],
     ]);
   });

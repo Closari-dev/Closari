@@ -112,7 +112,13 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const contracts = await discoverContracts(clients.client, cfg.factory);
   const rounds = opts.rounds ?? (cfg.mockRounds ? new MockRounds() : null);
   const executor = new Executor({ clients, contracts, rounds, log, alerts, cfg });
-  const stocks = new Stocks({ client: clients.client, chainId: clients.chainId, log, alerts });
+  const stocks = new Stocks({
+    client: clients.client,
+    chainId: clients.chainId,
+    allowList: contracts.allowList,
+    log,
+    alerts,
+  });
   await stocks.start(cfg.tokens ?? []);
   const discovery = new Discovery(contracts, cfg.startBlock ?? 0n, {
     stockToken: (t) => stocks.known.get(t),

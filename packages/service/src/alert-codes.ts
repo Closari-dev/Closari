@@ -289,11 +289,42 @@ export const ALERT_CODES = {
     action:
       "Find out why it happened (the issuer's page and the company's news), enter such days in packages/core/src/calendar/left-out.ts, and deploy the keeper and the indexer with it.",
   },
+  chainLate: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The newest block of the chain is more than 10 seconds behind real time. Base leaves no block out, so after a halt it can run on time that is over, and trading hours and the close go by the chain's time.",
+    action:
+      "Look at the chain's status page and at a block explorer, and be ready for chainVeryLate.",
+  },
+  chainVeryLate: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The newest block of the chain is a minute or more behind real time, or it is late over the end of trading (9:30 ET) or the close. While the chain is late at 9:30 ET people can still trade after the opening price is known. The API gives no quotes and no relays meanwhile, but anybody can trade on the chain.",
+    action:
+      'If it covers 9:30 ET, have the guardian void the open markets that the alert names (`bun run launch:batch --void <market>,<market> --reason "<text>"`), which works as long as the chain\'s time is before their halt.',
+  },
+  serverClock: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "This server's clock differs from real time, as the web servers of the RPCs name it, by more than 5 seconds. The chain itself may be on time.",
+    action: "Check the time service of the host (`timedatectl`).",
+  },
+  stockTwice: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The same stock token has markets under two addresses for one day, so a second view of it is on the allow-list. The pool then carries the stock's risk twice.",
+    action:
+      "Have the guardian pause listing, find out which address is the hub's view (`viewOf`), and take the other one off the allow-list through the timelock.",
+  },
   stockMismatch: {
     severity: "critical",
-    raisedBy: ["keeper"],
+    raisedBy: ["monitor", "keeper"],
     meaning:
-      "An address on the allow-list does not stand for a stock that Closari knows, or for another one than its entry says. The keeper does not list it.",
+      "An address on the allow-list does not stand for a stock that Closari knows, or for another one than its entry says, or it is not the view that Closari's own hub made: a look-alike can have the same code. The keeper does not list it.",
     action:
       "Compare the address with contracts/config/assets.8453.json and with core's LAUNCH_STOCKS, and have the guardian skip its days until it is clear what it is.",
   },
