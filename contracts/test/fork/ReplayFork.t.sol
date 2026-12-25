@@ -10,7 +10,7 @@ import {MockStockToken} from "../mocks/MockStockToken.sol";
 /// @notice The fork replay (M8 spec §6.4, layer 3): the logic replay on an archive fork of chain 4663, with the real feed
 ///         proxies and the real stock tokens. The system is deployed once and carried along while the fork rolls to each
 ///         day's listing block and settling block. Nothing on the chain is written or mocked; only USDG is ours. Skipped
-///         without RPC_4663_ARCHIVE and REPLAY_FORK=<folder under replay/out>; `bun run replay fork <id>` sets both.
+///         without RPC_8453_ARCHIVE and REPLAY_FORK=<folder under replay/out>; `bun run replay fork <id>` sets both.
 ///         With REPLAY_FORK_MOCK_TOKENS=true the tokens are mocks that say what the dataset read from the real ones. That is
 ///         for Base, whose stock tokens are part of the node's software and answer nothing inside forge.
 contract ReplayForkTest is ReplayLogicTest {
@@ -19,7 +19,7 @@ contract ReplayForkTest is ReplayLogicTest {
     mapping(uint64 => uint256) internal blockAt; // by the timestamp that the dataset gives the block
 
     function test_replay_writesEveryTokenDay() public override {
-        rpc = vm.envOr("RPC_4663_ARCHIVE", string(""));
+        rpc = vm.envOr("RPC_8453_ARCHIVE", string(""));
         mockTokens = vm.envOr("REPLAY_FORK_MOCK_TOKENS", false);
         string memory folder = vm.envOr("REPLAY_FORK", string(""));
         string memory profile = vm.envOr("REPLAY_PROFILE", string("launch"));

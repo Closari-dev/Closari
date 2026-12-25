@@ -48,7 +48,7 @@ contract OracleForkTest is BaseFork {
     function _checkRound(string memory ticker) internal {
         address feed = _feed(ticker);
         uint80 rid = _lastRoundAtOrBefore(AggregatorV3Interface(feed), CLOSE);
-        vm.skip(rid == 0, string.concat(ticker, " has no round of the current phase before the bell"));
+        assertGt(rid, 0, string.concat(ticker, " has no round of the current phase before the bell"));
         (int256 answer, uint256 updatedAt,) = h.closeRound(feed, rid, CLOSE);
         console2.log(ticker, uint256(answer), updatedAt);
         assertGt(answer, 0);
@@ -65,16 +65,11 @@ contract OracleForkTest is BaseFork {
         }
     }
 
-    function test_closeRound_NVDA_20261223() public onlyFork {
-        _checkRound("NVDA");
-    }
-
-    function test_closeRound_TSLA_20261223() public onlyFork {
-        _checkRound("TSLA");
-    }
-
-    function test_closeRound_PLTR_20261223() public onlyFork {
-        _checkRound("PLTR");
+    function test_closeRound_20261223_everyKnownStock() public onlyFork {
+        string[] memory tickers = _knownTickers();
+        for (uint256 i; i < tickers.length; ++i) {
+            _checkRound(tickers[i]);
+        }
     }
 
     /// @dev Every launch proxy answers, has no access controller and has the EACAggregatorProxy shape the allow-list
@@ -82,7 +77,7 @@ contract OracleForkTest is BaseFork {
     ///      aggregator's latest round is the proxy's with the phase prefix removed, with the same answer. Base's
     ///      aggregators refuse other contracts and answer an account that asks for itself, which the prank makes this.
     function test_launchProxies_haveTheProxyShape_aggregatorAgrees() public onlyFork {
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
             address feed = _feed(tickers[i]);
             assertEq(IEACProxy(feed).accessController(), address(0), tickers[i]);
@@ -103,7 +98,7 @@ contract OracleForkTest is BaseFork {
     ///      event in a block stamped exactly `updatedAt`). What it can pin: no round is stamped after the fork block,
     ///      and the last rounds of the current phase are in time order, which the search over rounds relies on.
     function test_roundTimes_notAfterTheBlock_inOrder() public onlyFork {
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
             AggregatorV3Interface feed = AggregatorV3Interface(_feed(tickers[i]));
             (uint80 rid,, uint256 startedAt, uint256 updatedAt,) = feed.latestRoundData();
@@ -127,7 +122,7 @@ contract OracleForkTest is BaseFork {
     ///      phase 1, with the phase-boundary close round through the harness. While every launch proxy is in
     ///      phase 1 this logs that and checks only the phase id.
     function test_oldPhasesStayReadable_throughTheProxy() public onlyFork {
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         uint256 checked;
         for (uint256 i; i < tickers.length; ++i) {
             address feed = _feed(tickers[i]);

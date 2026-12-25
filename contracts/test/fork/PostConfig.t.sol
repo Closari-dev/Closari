@@ -120,7 +120,7 @@ contract PostConfigTest is Test, ConfigChecks, LaunchChecks {
         returns (address[] memory views)
     {
         string memory json = vm.readFile("config/assets.8453.json");
-        string[] memory tickers = vm.parseJsonStringArray(json, ".tickers");
+        string[] memory tickers = vm.parseJsonKeys(json, ".assets"); // the launch's and the later ones
         views = new address[](tickers.length);
         for (uint256 k; k < tickers.length; ++k) {
             address token = vm.parseJsonAddress(json, string.concat(".assets.", tickers[k], ".token"));
