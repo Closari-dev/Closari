@@ -569,3 +569,14 @@ path.
 - **Rule.** On the live site a sentence that names another stock than the launch's, or a range market, says that it is about
   the paper desk or that the launch has none.
 - **Affected.** The site and two lines of the README. No contract, no contract interface and no answer of the API changes.
+
+### 2026-12-25: the live site's pages on privacy and risks
+
+- **What.** `/docs/privacy` and `/docs/terms` of a live build have texts of their own (`src/privacy-terms.js`): what the API
+  stores and for how long, what is only held in memory, the backups, what stays in the browser and what others see; and what a
+  visitor can lose, what the team can do and where the site is closed. The paper build keeps its own two pages.
+- **Why.** The live site showed the paper demo's pages, which said that no signature and no account detail is collected.
+- **Rule.** `test/unit/privacy-terms.test.ts` compares the pages with the database's schema, the retention in the API, the
+  backup scripts, the storage keys and the block list. When it fails, the page is written again, not the test.
+- **Not known from the code.** Whether the web server logs requests, and for how long: that is set on the host. The page says
+  that it can.

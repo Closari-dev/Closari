@@ -15,6 +15,7 @@ import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
 import { SITE } from "./live/env.ts";
 import { marketIndex, stage } from "./site-words";
+import { paperPrivacy, paperTerms, privacy, terms } from "./privacy-terms";
 import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
 import RecoveryPage from "./Recovery";
@@ -395,7 +396,7 @@ const documents = {
     sections: [
       [
         "Where it can be used",
-        "The website, the API, the MCP server and the relayer take no new positions from the United States, Canada, the United Kingdom, the EU/EEA and other restricted places. Selling and claiming stay open everywhere.",
+        "The website, the API, the MCP server and the relayer take no new positions and no pool deposits from the United States, Canada, the United Kingdom, the EU/EEA and other restricted places. Selling, claiming and withdrawing stay open everywhere.",
       ],
       [
         "API and agent tools",
@@ -407,43 +408,8 @@ const documents = {
       ],
     ],
   },
-  privacy: {
-    title: "Preview privacy",
-    intro: "Paper trades and watchlist choices are saved by this browser.",
-    sections: [
-      [
-        "What is stored",
-        "The terminal records the side, quantity, ticker, market format and outcome for each paper fill. Watchlist storage contains the chosen ticker symbols.",
-      ],
-      [
-        "Where it stays",
-        "The preview saves these entries in local storage for this site’s origin. It collects no wallet signatures or account details. Clearing site data in your browser removes the local paper history.",
-      ],
-      [
-        "Photographs and files",
-        "The adapted site serves its fonts, editorial artwork and stock marks from the same origin. The archived Gobo comparison uses original external resources.",
-      ],
-    ],
-  },
-  terms: {
-    title: "Preview terms",
-    intro:
-      "What the paper terminal is, and what to know about Closari itself.",
-    sections: [
-      [
-        "Paper session",
-        "All balances, fills, charts and positions in the paper terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
-      ],
-      [
-        "Status",
-        "Closari is new. The contracts have not had an external review yet. The fees, sizes and strikes of new markets can change.",
-      ],
-      [
-        "Names and marks",
-        "Company and fund names identify the underlying assets. The editorial photographs are original visual studies. No affiliation or endorsement by the issuers, chain, or oracle providers is represented.",
-      ],
-    ],
-  },
+  privacy: SITE === "paper" ? paperPrivacy : privacy(SITE),
+  terms: SITE === "paper" ? paperTerms : terms(),
 };
 function Docs({ slug }) {
   const d = documents[slug];

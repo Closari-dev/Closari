@@ -3,7 +3,7 @@ import { Appearance } from "./appearance";
 import FoldedMark from "./FoldedMark";
 import { OFFICIAL_X } from "./links";
 import { PAPER_DESK, SITE } from "./live/env.ts";
-import { marketIndex, network, session, stage } from "./site-words";
+import { marketIndex, network, session, stage, termsLabel } from "./site-words";
 export function go(href, replace = false) {
   const url = new URL(href, location.origin);
   if (url.origin !== location.origin) return;
@@ -264,7 +264,7 @@ export function Footer() {
         <div>
           <small>Documents</small>
           <a href="/docs/privacy">Privacy</a>
-          <a href="/docs/terms">Preview terms</a>
+          <a href="/docs/terms">{termsLabel(SITE)}</a>
           <a href="/docs/settlement">Settlement rules</a>
           <a href="/recovery">Keep access to your funds</a>
           <a href="/if-closari-stops">If Closari stops</a>

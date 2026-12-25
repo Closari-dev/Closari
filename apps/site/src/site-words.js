@@ -57,5 +57,7 @@ export const stage = (site) => (site === "paper" ? "Design preview" : "Stock-clo
 export const network = (site) =>
   ({ paper: "Sample session", testnet: "Test network", mainnet: "Robinhood Chain" })[site];
 
+export const termsLabel = (site) => (site === "paper" ? "Preview terms" : "Terms & risks");
+
 /** At the foot of the phone's menu. */
 export const session = (site) => (site === "paper" ? "Paper session" : "Trading in USDG");
