@@ -35,7 +35,15 @@ import { parseSettlementRoute } from "../live/records.ts";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
 import { Empty, Page, Panel } from "./PageParts.tsx";
-import { AddressText, CheckList, Facts, Notes, ShortAddress, TxLink } from "./RecordParts.tsx";
+import {
+  AddressText,
+  CheckList,
+  Facts,
+  Notes,
+  ShortAddress,
+  StockToken,
+  TxLink,
+} from "./RecordParts.tsx";
 
 const NO_RECORD = "Not settled yet, or no record for this token and date.";
 const NO_ROUND_EXPIRED =
@@ -444,8 +452,8 @@ export default function Settlement({ route }: { route: string }) {
       intro={
         data && incompleteReason(data) === null ? (
           <>
-            Bell at {etDateTime(data.closeTs)}. Token <AddressText address={data.token} />,
-            Chainlink feed <AddressText address={data.clFeed} />.
+            Bell at {etDateTime(data.closeTs)}. <StockToken address={data.token} />. Chainlink feed{" "}
+            <AddressText address={data.clFeed} />.
           </>
         ) : undefined
       }

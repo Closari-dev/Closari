@@ -66,8 +66,8 @@ function indexerRows(s: StatusData): Figure[] {
 function serviceRows(s: StatusData): Figure[] {
   const r = s.relay;
   return [
-    ["USDG authorization mode", USDG_MODE_TEXT[s.usdg.mode] ?? s.usdg.mode],
-    ["Last USDG probe", s.usdg.probe === "failed" ? `${when(s.usdg.at)}, failed` : when(s.usdg.at)],
+    ["USDC authorization mode", USDG_MODE_TEXT[s.usdg.mode] ?? s.usdg.mode],
+    ["Last USDC probe", s.usdg.probe === "failed" ? `${when(s.usdg.at)}, failed` : when(s.usdg.at)],
     ["Relay", relayStateText(r)],
     ["Relays used today", `${r.today.trades} of ${r.caps.trades}`],
     ["Relay network fees today", `${ethText(r.today.feeWei)} of ${ethText(r.caps.gasWei)}`],

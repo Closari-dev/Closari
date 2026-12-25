@@ -12,7 +12,7 @@ import {
 
 const { Dec } = lmsr;
 const wad = (x: number) => BigInt(Math.round(x * 1e9)) * 10n ** 9n;
-/** b of a market with this budget (USDG) and lowest opening price. */
+/** b of a market with this budget (USDC) and lowest opening price. */
 const depth = (budget: number, least: number) =>
   BigInt(
     new Dec(budget)
@@ -26,12 +26,12 @@ const LAUNCH_140 = depth(140, 0.3044); // about 118 shares
 const DEEP = depth(2_000, 0.5); // about 2,885 shares
 
 describe("sizes that fit the market", () => {
-  test("a market of 3 USDG: tenths of a share, and half a share to begin with", () => {
+  test("a market of 3 USDC: tenths of a share, and half a share to begin with", () => {
     expect(sizeStep(SMALL)).toBe(0.1);
     expect(defaultSize(SMALL)).toBe(0.5);
     expect(quickSizes(SMALL)).toEqual([0.5, 1, 2, 4]);
   });
-  test("a market of 140 USDG", () => {
+  test("a market of 140 USDC", () => {
     expect(sizeStep(LAUNCH_140)).toBe(1);
     expect(defaultSize(LAUNCH_140)).toBe(10);
     expect(quickSizes(LAUNCH_140)).toEqual([10, 20, 50, 100]);

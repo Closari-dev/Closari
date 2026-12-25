@@ -73,7 +73,7 @@ const base = process.env.CLOSARI_URL || "http://127.0.0.1:5187",
     await page.getByLabel("Hypothetical token close").fill("1");
     assert.ok(
       (await page.locator(".close-scenario").innerText()).includes(
-        "100.00 USDG",
+        "100.00 USDC",
       ),
     );
     checks.push(

@@ -2,8 +2,8 @@
 // the screen; before an order is signed or sent they are compared with the market that the order goes to, so that an
 // API that lies cannot show one market and have another one bought.
 import { calendar, lMSRMarketAbi, marketFactoryAbi, settlement } from "@closari/core";
+import { BASE, stockOf } from "@closari/core/chain";
 import type { Address, PublicClient } from "viem";
-import assets from "../../../../../contracts/config/assets.4663.json" with { type: "json" };
 import type { LiveConfig } from "../config.ts";
 
 /** What identifies a market to a trader; every text of the desk, the ticket and the review follows from it. */
@@ -30,9 +30,6 @@ export const UNREAD =
   "This market could not be checked on the chain, so it cannot be bought for now. Selling stays open.";
 export const CHECKING = "Checking this market on the chain…";
 
-const TICKERS: ReadonlyMap<string, string> = new Map(
-  Object.entries(assets.assets).map(([ticker, a]) => [a.token.toLowerCase(), ticker]),
-);
 const feedAbi = [
   {
     type: "function",
@@ -77,8 +74,8 @@ export function createSettingsReader(
       functionName: "config",
     });
     const ticker =
-      cfg.chainId === 4663
-        ? (TICKERS.get(c.token.toLowerCase()) ?? null)
+      cfg.chainId === BASE.id
+        ? (stockOf(c.token)?.ticker ?? null)
         : await localTicker(reader, cfg.factory, c.token, c.dayId);
     return {
       ticker,

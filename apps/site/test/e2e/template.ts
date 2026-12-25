@@ -1,5 +1,5 @@
 // Which day the end-to-end chain lists. "small": the launch, one market a stock on the strike at the listing's price, with
-// 3 USDG. "large": the seven markets of the factory's own template with 2,000 USDG each, which the site must go on
+// 3 USDC. "large": the seven markets of the factory's own template with 2,000 USDC each, which the site must go on
 // supporting. The real stack runs the launch, the stub the large day (the Playwright configurations say so);
 // CLOSARI_E2E_TEMPLATE overrides either.
 export const SMALL = process.env.CLOSARI_E2E_TEMPLATE === "small";
@@ -11,5 +11,5 @@ export const SIZE = SMALL
 
 export const base = (shares: string): bigint => BigInt(Math.round(Number(shares) * 1e6));
 
-/** The launch's least order for the relayer (RELAY_MIN_GROSS), USDG base units. */
+/** The launch's least order for the relayer (RELAY_MIN_GROSS), USDC base units. */
 export const MIN_GROSS = SMALL ? 250_000n : 1_000_000n;

@@ -190,7 +190,7 @@ function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
     <Panel title="Owed payout">
       <Figures rows={[["Owed to this account", formatUsdg(owed)]]} />
       <p className="live-note">
-        A queued payout whose USDG transfer was refused. Collect sends it to this account; if the
+        A queued payout whose USDC transfer was refused. Collect sends it to this account; if the
         transfer is refused again, it stays owed.
       </p>
       {blocked ? (
@@ -377,7 +377,7 @@ export default function Pool(_props: { route: string }) {
   return (
     <Page
       title="House pool"
-      intro={`Every market gets its budget from one pool of USDG. ${poolCopy.POOL_FUNDING}`}
+      intro={`Every market gets its budget from one pool of USDC. ${poolCopy.POOL_FUNDING}`}
     >
       {unread && (
         <p className="live-warn live-page-warn">

@@ -1,8 +1,8 @@
 // The market's own settings from the chain, against what the API put on the screen.
 import { describe, expect, test } from "bun:test";
 import { calendar } from "@closari/core";
+import { LAUNCH_STOCKS } from "@closari/core/chain";
 import type { Address, PublicClient } from "viem";
-import assets from "../../../../contracts/config/assets.4663.json" with { type: "json" };
 import {
   compareShown,
   createSettingsReader,
@@ -44,10 +44,10 @@ function client(answers: Record<string, unknown>) {
 }
 
 describe("a market's settings on the chain", () => {
-  test("4663: the ticker comes from the build's own list, for every stock on it", async () => {
-    for (const [ticker, a] of Object.entries(assets.assets)) {
-      const c = client({ config: onChain(a.token) });
-      const read = createSettingsReader(c.reader, { chainId: 4663, factory: A(9) });
+  test("8453: the ticker comes from the build's own list, for every stock on it", async () => {
+    for (const { ticker, token } of LAUNCH_STOCKS) {
+      const c = client({ config: onChain(token) });
+      const read = createSettingsReader(c.reader, { chainId: 8453, factory: A(9) });
       const s = await read(MARKET);
       expect(s).toEqual({ ...shown, ticker });
       expect(compareShown({ ...shown, ticker }, s)).toBe("ok");
@@ -56,9 +56,9 @@ describe("a market's settings on the chain", () => {
     }
   });
 
-  test("4663: a token that the build does not know cannot be confirmed", async () => {
+  test("8453: a token that the build does not know cannot be confirmed", async () => {
     const { reader } = client({ config: onChain(A(77)) });
-    const s = await createSettingsReader(reader, { chainId: 4663, factory: A(9) })(MARKET);
+    const s = await createSettingsReader(reader, { chainId: 8453, factory: A(9) })(MARKET);
     expect(s.ticker).toBeNull();
     expect(compareShown(shown, s)).toBe("unread");
     expect(compareShown({ ...shown, date: "2026-11-27" }, s)).toBe("differs");
@@ -76,9 +76,9 @@ describe("a market's settings on the chain", () => {
 
   test("read once; a failed read is asked again", async () => {
     const c = client({ config: new Error("no answer") });
-    const read = createSettingsReader(c.reader, { chainId: 4663, factory: A(9) });
+    const read = createSettingsReader(c.reader, { chainId: 8453, factory: A(9) });
     await expect(read(MARKET)).rejects.toThrow("no answer");
-    c.answers.config = onChain(assets.assets.NVDA.token);
+    c.answers.config = onChain(LAUNCH_STOCKS[0]?.token ?? "");
     expect((await read(MARKET)).ticker).toBe("NVDA");
     await read(MARKET.toUpperCase().replace("0X", "0x") as Address);
     expect(c.asked).toEqual(["config", "config"]);

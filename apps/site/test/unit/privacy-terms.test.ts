@@ -23,8 +23,8 @@ const all = (p: { intro: string; sections: string[][] }) =>
   [p.intro, ...p.sections.flat()].join("\n");
 const section = (p: { sections: string[][] }, title: string) =>
   p.sections.find(([t]) => t === title)?.[1] ?? "";
-const page = privacy("mainnet");
-const risks = terms();
+const page = privacy("mainnet", ["https://node.invalid"]);
+const risks = terms("mainnet");
 
 describe("privacy", () => {
   test("the API's own tables are the four things that the page names, with no column for an IP address or a country", () => {

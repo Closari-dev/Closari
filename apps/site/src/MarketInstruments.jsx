@@ -123,13 +123,13 @@ export function SessionStrip({ account }) {
         <div>
           <dt>Available cash</dt>
           <dd>
-            {money(account.cash)} <small>USDG</small>
+            {money(account.cash)} <small>USDC</small>
           </dd>
         </div>
         <div>
           <dt>Position value</dt>
           <dd>
-            {money(mark)} <small>USDG</small>
+            {money(mark)} <small>USDC</small>
           </dd>
         </div>
         <div>
@@ -158,9 +158,9 @@ export function MarketTerms({ market, account }) {
     <div className="market-terms">
       <dl>
         {[
-          ["Paper market budget", money(marketBudget) + " USDG"],
+          ["Paper market budget", money(marketBudget) + " USDC"],
           ["Liquidity parameter", money(market.b) + " shares"],
-          ["Paper volume", money(volume) + " USDG"],
+          ["Paper volume", money(volume) + " USDC"],
           ["Listing multiplier", asset.multiplier.toFixed(6) + "×"],
           ["Base fee at 07:42", percent(baseFeeBps)],
           ["Extra fee", "09:00–09:30 ET"],
@@ -201,7 +201,7 @@ export function SettlementStatus() {
         {[
           ["Chainlink round at the bell", "Due at 16:00 ET"],
           ["Round after the bell", "Pending"],
-          ["Claimable / deferred", "0.00 / 0.00 USDG"],
+          ["Claimable / deferred", "0.00 / 0.00 USDC"],
         ].map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>

@@ -19,6 +19,7 @@ import {
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK, SITE } from "./live/env.ts";
+import { launch } from "./markets.js";
 import { browse, deskAnswers, faqIntro } from "./site-words.js";
 
 const desk = deskAnswers(SITE);
@@ -36,12 +37,12 @@ export const chapters = [
       [
         "Inventory",
         "How a trade moves the curve",
-        "Closari uses a logarithmic market scoring rule, or LMSR, to turn the number of shares sold in each outcome into a price. Buying Yes makes the next Yes share more expensive. In a two-outcome market, No falls by the same amount. The two prices add up to 1 USDG.",
+        "Closari uses a logarithmic market scoring rule, or LMSR, to turn the number of shares sold in each outcome into a price. Buying Yes makes the next Yes share more expensive. In a two-outcome market, No falls by the same amount. The two prices add up to 1 USDC.",
       ],
       [
         "Market depth",
         "Why the budget matters",
-        "Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. At launch the budget is 3 USDG, so 1 USDG of Yes moves the price from 51¢ to about 61¢. The budget also sets the most the pool can lose on that market.",
+        "Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. At launch the budget is 3 USDC, so 1 USDC of Yes moves the price from 51¢ to about 61¢. The budget also sets the most the pool can lose on that market.",
       ],
       [
         "On the ticket",
@@ -59,7 +60,7 @@ export const chapters = [
     alt: "A mechanical selector slides between three translucent outcome tabs.",
     heading: "One question about the close",
     intro:
-      "The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. The paper desk uses another template: seven markets a stock with 140 USDG each. The launch has one market a stock with 3 USDG.",
+      "The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. The paper desk uses another template: seven markets a stock with 140 USDC each. The launch has one market a stock with 3 USDC.",
     notes: [
       [
         "NVDA",
@@ -72,12 +73,12 @@ export const chapters = [
       [
         "TSLA",
         "Inside a range, on the paper desk",
-        "The launch has no range markets. On the paper desk, with a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDG.",
+        "The launch has no range markets. On the paper desk, with a $400 reference, the middle of TSLA’s three intervals runs from $394 up to, but excluding, $406. A $399.40 close, more than 0.5% from both edges, puts that interval in the money. Each winning share pays 1 USDC.",
       ],
       [
-        "PLTR",
+        launch.tickers.at(-1),
         "Close to a strike",
-        "PLTR’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
+        launch.tickers.at(-1) + "’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
       ],
     ],
     link: [browse(SITE), "/markets"],
@@ -88,24 +89,24 @@ export const chapters = [
     tag: "NVDA trade",
     deck: "Follow 2 NVDA Yes shares from a 51¢ quote to the closing bell.",
     alt: "An open case file holds a price chart and a silicon die.",
-    heading: "A 1.13 USDG ticket",
+    heading: "A 1.13 USDC ticket",
     intro:
-      "Take the launch market asking whether NVDA will close above $187.00. It opens at about 51¢. A 2-share buy costs 1.13 USDG before fees, not 1.02: the market holds only 3 USDG, so the price rises along the way. The 0.25% launch fee adds 0.0028 USDG. That puts the entry cost at 1.13 USDG and the next Yes quote at about 62.3¢.",
+      "Take the launch market asking whether NVDA will close above $187.00. It opens at about 51¢. A 2-share buy costs 1.13 USDC before fees, not 1.02: the market holds only 3 USDC, so the price rises along the way. The 0.25% launch fee adds 0.0028 USDC. That puts the entry cost at 1.13 USDC and the next Yes quote at about 62.3¢.",
     notes: [
       [
-        "2.00 USDG",
+        "2.00 USDC",
         "A clear close above $187",
-        "Each Yes share pays 1 USDG when the close is above the strike by more than 0.5%. Receiving 2.00 USDG against the 1.13 USDG entry leaves a gain of 0.87 USDG.",
+        "Each Yes share pays 1 USDC when the close is above the strike by more than 0.5%. Receiving 2.00 USDC against the 1.13 USDC entry leaves a gain of 0.87 USDC.",
       ],
       [
-        "0.00 USDG",
+        "0.00 USDC",
         "A clear close below $187",
-        "The No shares pay 1 USDG each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 1.13 USDG paid at entry.",
+        "The No shares pay 1 USDC each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 1.13 USDC paid at entry.",
       ],
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket gives back 1.02 USDG and the 0.0028 USDG fee. That is 0.12 USDG less than the shares cost, because this order moved the price.",
+        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket gives back 1.02 USDC and the 0.0028 USDC fee. That is 0.12 USDC less than the shares cost, because this order moved the price.",
       ],
     ],
     link: ["Open the NVDA desk", "/terminal/nvda"],
@@ -123,7 +124,7 @@ export const chapters = [
       [
         "09:30 ET",
         "Trading ends",
-        "Buying and selling end when the US market opens, on early-close days too. Positions stay open until the result, and the market keeps the USDG needed to pay them. In the last 30 minutes, from 9:00 ET, an extra fee rises to 2.50%.",
+        "Buying and selling end when the US market opens, on early-close days too. Positions stay open until the result, and the market keeps the USDC needed to pay them. In the last 30 minutes, from 9:00 ET, an extra fee rises to 2.50%.",
       ],
       [
         "16:00 ET",
@@ -147,12 +148,12 @@ export const chapters = [
     slug: "liquidity",
     name: "Liquidity",
     tag: "House pool",
-    deck: "Where does the USDG for a winning share come from?",
+    deck: "Where does the USDC for a winning share come from?",
     alt: "A calibrated reservoir shows the liquid level above its outlet valve.",
     heading: "A budget before the first trade",
     intro:
       POOL_FUNDING +
-      " When a market is listed, the pool gives it its own USDG. The launch is small on purpose: the team starts the pool with 100 USDG, and each market gets 3 USDG, for small trades only. Those 3 USDG are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
+      " When a market is listed, the pool gives it its own USDC. The launch is small on purpose: the team starts the pool with 100 USDC, and each market gets 3 USDC, for small trades only. Those 3 USDC are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
     notes: [
       [
         "A winning share",
@@ -239,7 +240,7 @@ export const faq = [
   ],
   [
     "How do I get my payout?",
-    "Once a market has its result, each winning share can be claimed for 1 USDG on the portfolio page. " +
+    "Once a market has its result, each winning share can be claimed for 1 USDC on the portfolio page. " +
       KEEPER_PAYS,
     "Trading and settlement",
   ],
@@ -278,7 +279,7 @@ export const faq = [
   ],
   [
     "Do I need $CLSR to place a trade?",
-    "The proposed protocol lets you trade with USDG without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The extra fee in the last 30 minutes still applies.",
+    "The proposed protocol lets you trade with USDC without holding $CLSR. Staking $CLSR would unlock access features and discounts on the base fee. The extra fee in the last 30 minutes still applies.",
     "Access and fees",
   ],
 ];
@@ -329,7 +330,7 @@ export const roadmap = [
   [
     "M8",
     "Launch",
-    "Put the contracts on Robinhood Chain and start small: a pool that the team starts with 100 USDG, a few stocks and small budgets. The contracts have not had an external review yet.",
+    "Put the contracts on Base and start small: a pool that the team starts with 100 USDC, a few stocks and small budgets. The contracts have not had an external review yet.",
     "Run a whole trading day on a copy of the chain, from the listing to the payouts, before the real one.",
   ],
 ];
@@ -370,7 +371,7 @@ export const articles = [
     "pool",
     "The budget behind a quote",
     "Liquidity",
-    "How reserved USDG sets the limit for each market.",
+    "How reserved USDC sets the limit for each market.",
     "liquidity",
     "A tank shows the level of the market reserve.",
   ],

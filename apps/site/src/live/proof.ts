@@ -203,7 +203,9 @@ export function guardRows(g: proof.Guards | null, bandBps: number): [string, str
       "Oracle paused",
       // Never read on a corporate-action day (core Guards): shown as not read, never as checked.
       g.oraclePaused === null
-        ? "Not read: the oracle stops at the corporate action"
+        ? g.corpAction
+          ? "Not read: the oracle stops at the corporate action"
+          : "Unknown: the pause could not be read"
         : g.oraclePaused
           ? "Yes: the day is void"
           : "No",

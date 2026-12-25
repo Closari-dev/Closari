@@ -1,4 +1,4 @@
-// The test network's parts: what a visitor reads in every state, and that a site for chain 4663 shows none of it.
+// The test network's parts: what a visitor reads in every state, and that a site for chain 8453 shows none of it.
 import { afterAll, describe, expect, test } from "bun:test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -40,11 +40,11 @@ describe("the test network's parts", () => {
     expect(panel).toContain("Get test money");
   });
 
-  test("on chain 4663 there is nothing, whichever of the two chain ids says so", () => {
+  test("on chain 8453 there is nothing, whichever of the two chain ids says so", () => {
     for (const el of [<TestBanner key="b" />, <TestMoney key="m" />]) {
-      expect(html(el, 4663)).toBe("");
-      expect(html(el, 4663, {}, 31337)).toBe("");
-      expect(html(el, 31337, {}, 4663)).toBe("");
+      expect(html(el, 8453)).toBe("");
+      expect(html(el, 8453, {}, 31337)).toBe("");
+      expect(html(el, 31337, {}, 8453)).toBe("");
     }
   });
 

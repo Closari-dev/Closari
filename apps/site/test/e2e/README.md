@@ -8,7 +8,7 @@ M5a indexer and API (see "Against the real indexer and API" below). Nothing here
 
 - **18701, anvil** (started by `stack.ts`, from `chain-setup.ts`): `DeployLocal` with NVDA, TSLA and SPY,
   Permit2 code, day 20782 (2026-11-25) listed for every token by the keeper
-  with mock Chainlink rounds, and the trader (anvil account 1) funded with 10,000 USDG and CLSR. From 10:00 ET
+  with mock Chainlink rounds, and the trader (anvil account 1) funded with 10,000 USDC and CLSR. From 10:00 ET
   on, a block is mined every second, so block time follows the wall clock.
 - **18702, the stub API** (started by `stack.ts`, `stub-api.ts`): the M5a routes the site calls, answered
   from anvil, with the M5a envelope and error codes, the EIP-3009 build, a relayer (anvil account 3, no
@@ -32,8 +32,8 @@ unexpected console error or any CSP violation.
 ## Two templates
 
 `template.ts` holds the order sizes. `site:e2e:real` lists the launch: one market a stock on the strike at the listing's
-price, 3 USDG each, from `DeployLocal`'s launch profile (a pool of 100 USDG). `site:e2e` lists the factory's own
-template, seven markets of 2,000 USDG, which the site must go on supporting. `CLOSARI_E2E_TEMPLATE` (`small` or `large`) runs either
+price, 3 USDC each, from `DeployLocal`'s launch profile (a pool of 100 USDC). `site:e2e` lists the factory's own
+template, seven markets of 2,000 USDC, which the site must go on supporting. `CLOSARI_E2E_TEMPLATE` (`small` or `large`) runs either
 suite with the other day.
 
 ## Running it

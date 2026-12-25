@@ -107,7 +107,7 @@ function Claims({
   reload,
 }: {
   account: Account;
-  /** From /v1/positions: claims whose USDG transfer was refused. */
+  /** From /v1/positions: claims whose USDC transfer was refused. */
   deferred: DeferredClaim[];
   reload(): void;
 }) {

@@ -14,12 +14,12 @@ export function inlineScriptHashes(html) {
 
 function connectSources(live) {
   const api = new URL(live.apiUrl);
-  const rpc = new URL(live.rpcUrl);
+  const nodes = [live.rpcUrl, live.fallbackRpcUrl].filter(Boolean).map((u) => new URL(u).origin);
   const ws = `${api.protocol === "https:" ? "wss:" : "ws:"}//${api.host}`;
-  return ["'self'", api.origin, ws, rpc.origin].filter((v, i, a) => a.indexOf(v) === i);
+  return ["'self'", api.origin, ws, ...nodes].filter((v, i, a) => a.indexOf(v) === i);
 }
 
-/** live: { apiUrl, rpcUrl } | null. With meta: true, frame-ancestors is left out. */
+/** live: { apiUrl, rpcUrl, fallbackRpcUrl? } | null. With meta: true, frame-ancestors is left out. */
 export function contentSecurityPolicy(live, scriptHashes, opts = { meta: false }) {
   const scripts = ["'self'", ...scriptHashes.map((h) => `'${h}'`)];
   const directives = [

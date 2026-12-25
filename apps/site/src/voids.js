@@ -6,12 +6,13 @@ export const VOID_PAYS =
 
 /** The tie of a strike market. */
 export const TIE_RULE =
-  "If the settlement price lands within 0.5% of the strike, nobody wins: the market is void. Every share is paid at its opening price, about 0.50 USDG at launch, and the fees come back.";
+  "If the settlement price lands within 0.5% of the strike, nobody wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.";
 
-/** How often that happened with the strike at the listing's price (replay of 30 days: 11 of 89 markets). For that strike
- *  only. */
+/** How often that would have happened with the strike at the listing's price, by the rounds of Base's own feeds up to
+ *  2026-12-25: 36 of 211 stock days, 99 of NVDA, 99 of TSLA and 13 of PLTR (contracts study for Base, section 4). For that
+ *  strike only. */
 export const TIE_PAST =
-  "In a test on 30 past days this happened to about one market in eight.";
+  "By the prices that Chainlink wrote on Base on past trading days, this would have happened to about one market in six.";
 
 /** The other reasons, after TIE_RULE. */
 export const OTHER_VOIDS =
@@ -19,4 +20,4 @@ export const OTHER_VOIDS =
 
 /** Who sends a payout (the keeper's CLAIM_MIN). */
 export const KEEPER_PAYS =
-  "The keeper pays claims of 0.10 USDG or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time.";
+  "The keeper pays claims of 0.10 USDC or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time.";

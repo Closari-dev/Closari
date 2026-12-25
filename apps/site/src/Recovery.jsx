@@ -1,6 +1,7 @@
 import { VOID_PAYS } from "./voids";
 import React from "react";
 import { Bracket } from "./shared";
+import { BASE } from "@closari/core/chain";
 import { siteConfig } from "./live/env.ts";
 // Live builds only, read the same way as main.jsx: in a paper build the env read folds to undefined,
 // so this page names no address and the paper entry chunk stays free of the live config parser.
@@ -32,8 +33,8 @@ const exits = [
         contract: "Market",
         fn: "claim(account)",
         file: "LMSRMarket.sol",
-        who: "Anyone. The USDG goes to `account`, never to the caller.",
-        when: "Once the market has resolved or voided; while it trades the call reverts. A resolved market pays 1 USDG per winning share. " + VOID_PAYS + " An account already paid, or owed nothing, gets nothing. If USDG refuses the transfer, the claim is deferred: the account stays unclaimed and can claim again later.",
+        who: "Anyone. The USDC goes to `account`, never to the caller.",
+        when: "Once the market has resolved or voided; while it trades the call reverts. A resolved market pays 1 USDC per winning share. " + VOID_PAYS + " An account already paid, or owed nothing, gets nothing. If USDC refuses the transfer, the claim is deferred: the account stays unclaimed and can claim again later.",
       },
       {
         // LMSRMarket.claimMany -> MarketSettlement.claimBatch
@@ -65,7 +66,7 @@ const exits = [
         fn: "withdrawInstant(shares, receiver, minAssets)",
         file: "HousePool.sol",
         who: "The pool-share owner. It burns the caller’s shares and pays `receiver`.",
-        when: "Whenever the pool’s free cash, less the estimated value of all queued requests, covers the amount. The shares are valued at `navInstant()` and the exit fee is kept back (`limits()` reports it; the contract caps it at 1.00%). It reverts below `minAssets`, or if USDG refuses the payout; nothing is deferred.",
+        when: "Whenever the pool’s free cash, less the estimated value of all queued requests, covers the amount. The shares are valued at `navInstant()` and the exit fee is kept back (`limits()` reports it; the contract caps it at 1.00%). It reverts below `minAssets`, or if USDC refuses the payout; nothing is deferred.",
       },
       {
         // HousePool.requestWithdraw
@@ -74,7 +75,7 @@ const exits = [
         fn: "requestWithdraw(shares, receiver)",
         file: "HousePool.sol",
         who: "The pool-share owner.",
-        when: "Any time, for shares worth at least `MIN_REQUEST()` at `navInstant()` (10 USDG); a smaller request reverts, and `withdrawInstant` takes any amount. The shares move into the pool and the request cannot be cancelled. It is paid by `processQueue`, oldest first, with no exit fee.",
+        when: "Any time, for shares worth at least `MIN_REQUEST()` at `navInstant()` (10 USDC); a smaller request reverts, and `withdrawInstant` takes any amount. The shares move into the pool and the request cannot be cancelled. It is paid by `processQueue`, oldest first, with no exit fee.",
       },
       {
         // HousePool.processQueue, _matured
@@ -83,7 +84,7 @@ const exits = [
         fn: "processQueue(maxItems)",
         file: "HousePool.sol",
         who: "Anyone. Each payout goes to the receiver named in its request.",
-        when: "Only while no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays up to `maxItems` matured requests, oldest first. A request has matured if it was made before the current window opened (`windowOpenedAt`, reset when the last traded market is swept) or at least 24 hours ago. It stops at the first request that free cash cannot cover. A payout that USDG refuses stays owed to the receiver.",
+        when: "Only while no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays up to `maxItems` matured requests, oldest first. A request has matured if it was made before the current window opened (`windowOpenedAt`, reset when the last traded market is swept) or at least 24 hours ago. It stops at the first request that free cash cannot cover. A payout that USDC refuses stays owed to the receiver.",
       },
       {
         // HousePool.claimWithdrawal
@@ -91,8 +92,8 @@ const exits = [
         contract: "House pool",
         fn: "claimWithdrawal(receiver)",
         file: "HousePool.sol",
-        who: "Anyone. The USDG goes to `receiver`.",
-        when: "While `owedWithdrawal(receiver)` is above zero. If USDG refuses the transfer again, the amount stays owed.",
+        who: "Anyone. The USDC goes to `receiver`.",
+        when: "While `owedWithdrawal(receiver)` is above zero. If USDC refuses the transfer again, the amount stays owed.",
       },
       {
         // ClsrStaking.unstake
@@ -164,7 +165,7 @@ const exits = [
         contract: "Fee router",
         fn: "claimBuilder(builder, markets)",
         file: "FeeRouter.sol",
-        who: "Anyone. The USDG goes to `builder`.",
+        who: "Anyone. The USDC goes to `builder`.",
         when: "For markets already distributed, once per builder and market. If the transfer is refused, those markets stay unclaimed.",
       },
       {
@@ -173,7 +174,7 @@ const exits = [
         contract: "Fee router",
         fn: "claimBounty(settler)",
         file: "FeeRouter.sol",
-        who: "Anyone. The USDG goes to `settler`.",
+        who: "Anyone. The USDC goes to `settler`.",
         when: "While the router owes that address a bounty. The oracle and the factory credit bounties for settlement and listing calls, as far as the bounty fund allows. A refused transfer stays owed.",
       },
     ],
@@ -192,7 +193,10 @@ const lookups = [
     "Every market listed",
     "The factory’s `DayListed` logs. `isMarket(address)` confirms that the factory made a market",
   ],
-  ["The USDG token", "`USDG()` on the house pool"],
+  [
+    "The USDC token",
+    "`USDG()` on the house pool. The contracts were first written for another coin, and this function kept its name; it gives the address of USDC",
+  ],
 ];
 const columns = [
   "What you want",
@@ -256,8 +260,8 @@ function Addresses() {
       </section>
     );
   const network =
-    live.chainId === 4663
-      ? "Robinhood Chain (chain id 4663)"
+    live.chainId === BASE.id
+      ? `${BASE.name} (chain id ${BASE.id})`
       : "Local devnet (chain id 31337, test tokens only)";
   return (
     <section className="body-section">
@@ -300,7 +304,7 @@ const mcpEntry = `{
   "command": "bun",
   "args": ["run", "<repo>/apps/mcp/src/stdio.ts", "--recovery"],
   "env": {
-    "CLOSARI_RPC_URL": "<any Robinhood Chain RPC>",
+    "CLOSARI_RPC_URL": "<any Base RPC>",
     "CLOSARI_FACTORY": "<factory address>",
     "CLOSARI_START_BLOCK": "<factory deploy block, optional>"
   }
@@ -312,7 +316,7 @@ function IfClosariStops() {
       <h1>{RECOVERY_TITLES["/if-closari-stops"]}</h1>
       <p className="lead">
         Positions, claims and pool shares are held by the contracts on
-        Robinhood Chain, not by Closari’s servers. The website, the API and
+        Base, not by Closari’s servers. The website, the API and
         the settlement keeper make these contracts easier to use. Each exit
         below is a contract function you can call yourself.
       </p>
@@ -326,18 +330,20 @@ function IfClosariStops() {
             website or API.
           </p>
           <p>
-            Amounts are in base units: USDG and pool shares have 6 decimals,
-            so 1 USDG is 1000000. A market’s <code>state()</code> is 0 while it
+            Amounts are in base units: USDC and pool shares have 6 decimals,
+            so 1 USDC is 1000000. A market’s <code>state()</code> is 0 while it
             trades, 1 once resolved and 2 once voided; <code>finalInfo()</code>{" "}
             gives the winning outcome or the void prices. On chain, outcome 1
             of an above-strike market is Yes, and range intervals are numbered
             from 0, the lowest interval at 0.
           </p>
           <p>
-            In the oracle calls, <code>token</code> is the stock token’s address
-            and <code>dayId</code> is the trading date’s day number, counted in
-            UTC days from 1970-01-01: 2026-11-23 is day 20780. A market’s own{" "}
-            <code>config()</code> gives both.
+            In the oracle calls, <code>token</code> is the address that a market’s
+            own <code>config()</code> gives. On Base that is Closari’s reader
+            contract for the stock and not the token that Coinbase issues, whose
+            address the reader’s <code>token()</code> gives. The reader holds
+            nothing, and there is nothing in it to buy. <code>dayId</code> is the trading date’s day number, counted in
+            UTC days from 1970-01-01: 2026-11-23 is day 20780. The same <code>config()</code> gives it.
           </p>
         </section>
       </div>
@@ -359,7 +365,7 @@ function IfClosariStops() {
           </p>
           <p>
             The Closari repository also includes an MCP server with a recovery
-            mode. It reads the contracts through any Robinhood Chain RPC and
+            mode. It reads the contracts through any Base RPC and
             prepares unsigned transactions for claims, pool withdrawals (
             <code>withdrawInstant</code>, <code>requestWithdraw</code> and{" "}
             <code>claimWithdrawal</code>), sells and unstaking; your own wallet
@@ -374,7 +380,7 @@ function IfClosariStops() {
             <code>{mcpEntry}</code>
           </pre>
           <p>
-            <code>CLOSARI_RPC_URL</code> is any Robinhood Chain RPC and{" "}
+            <code>CLOSARI_RPC_URL</code> is any Base RPC and{" "}
             <code>CLOSARI_FACTORY</code> the factory address.{" "}
             <code>CLOSARI_START_BLOCK</code> is optional: the factory’s deploy
             block, which makes the scan faster. <code>--recovery</code> is the

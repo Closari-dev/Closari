@@ -69,7 +69,7 @@ export const GEOFENCE_TEXT: Readonly<Record<"off" | "header" | "strict", string>
 
 export const PRE_LAUNCH = "Pre-launch: counted from the first indexed block.";
 
-/** Whole USDG without decimals, any other amount with two: a market of the launch holds 3 USDG. */
+/** Whole USDC without decimals, any other amount with two: a market of the launch holds 3 USDC. */
 export const statUsdg = (base: bigint): string =>
   formatUsdg(base, base % 1_000_000n === 0n ? 0 : 2);
 
@@ -79,7 +79,7 @@ export const THRESHOLD_NAME: Readonly<Record<ThresholdMetric, string>> = {
   activeMarkets7dAvg: "Active markets per day, 7-day average",
 };
 
-/** Volume figures are USDG base units; counts and averages are shown as the API sends them. */
+/** Volume figures are USDC base units; counts and averages are shown as the API sends them. */
 export function thresholdFigure(metric: string, v: string | number | null): string {
   if (v === null) return "—";
   const t = String(v);

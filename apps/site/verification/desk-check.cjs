@@ -37,16 +37,12 @@ const base = process.env.CLOSARI_URL || "http://127.0.0.1:5187",
     );
     check(
       await p.locator(".network-sign").evaluate((el) => {
-        const image = Array.from(el.querySelectorAll("img")).find(
-          (i) => getComputedStyle(i).display !== "none",
-        );
         return (
           getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)" &&
-          image.src.endsWith("white.svg") &&
-          image.clientHeight >= 20
+          el.textContent.trim() === "Planned for Base"
         );
       }),
-      "Official white lockup has a transparent surround",
+      "The chain is named as a plan, on a transparent ground",
     );
     const canvas = p.locator(".cube-home .folded-emblem canvas[data-ready]");
     await canvas.waitFor();
@@ -105,7 +101,7 @@ const base = process.env.CLOSARI_URL || "http://127.0.0.1:5187",
     await p.getByRole("button", { name: "50", exact: true }).click();
     check(
       (await p.locator(".quote-lines").first().innerText()).includes(
-        "10.16 USDG",
+        "10.16 USDC",
       ),
       "TSLA 50-share fill gross matches the brief",
     );
@@ -117,7 +113,7 @@ const base = process.env.CLOSARI_URL || "http://127.0.0.1:5187",
     await p.getByRole("button", { name: "Confirm paper buy" }).click();
     await p.getByRole("button", { name: "Market terms", exact: true }).click();
     check(
-      (await p.locator(".market-terms").innerText()).includes("10.16 USDG"),
+      (await p.locator(".market-terms").innerText()).includes("10.16 USDC"),
       "Local market volume tracks confirmed fills",
     );
     await p.getByRole("button", { name: "Settlement", exact: true }).click();

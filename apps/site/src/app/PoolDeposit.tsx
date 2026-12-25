@@ -108,7 +108,7 @@ export default function Deposit({
   const open = now?.kind === "open" ? now : null;
   const entry = state && open && assets !== null && assets > 0n ? entryOf(assets, state) : null;
   let reason: string | null = null;
-  if (assets === null && raw !== "") reason = "Enter an amount of USDG, up to 6 decimals.";
+  if (assets === null && raw !== "") reason = "Enter an amount of USDC, up to 6 decimals.";
   else if (state && assets !== null)
     reason = depositRefusal(state, account, assets, least, pool?.deposits.reopensAfter ?? null);
 
@@ -146,8 +146,8 @@ export default function Deposit({
     <Panel title="Deposit">
       <AmountForm
         id="pool-deposit"
-        label="USDG to deposit"
-        unit="USDG"
+        label="USDC to deposit"
+        unit="USDC"
         value={raw}
         onChange={(v) => {
           setRaw(v);
