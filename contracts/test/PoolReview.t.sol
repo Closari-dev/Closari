@@ -54,7 +54,7 @@ abstract contract PoolReviewBase is SmallPoolFixture {
     }
 
     function _settleAndSweep(address[] memory mk, int256 px) internal {
-        _settleThree(px);
+        _settleAll(px);
         _finish(mk);
     }
 
@@ -79,7 +79,7 @@ contract PoolReviewTest is PoolReviewBase {
         _buy(mk[0], alice, 1, 1e6);
         _q(vic, hp.balanceOf(vic));
         usdg.setFrozen(address(fr), true);
-        _settleThree(NVDA_PRICE * 103 / 100);
+        _settleAll(NVDA_PRICE * 103 / 100);
         vm.expectRevert();
         fr.distribute(mk[0]);
         vm.expectRevert(HousePool.FeesFirst.selector);
@@ -128,10 +128,11 @@ contract PoolReviewTest is PoolReviewBase {
         _post(NVDA_PRICE);
         _q(mal, hp.balanceOf(mal));
         vm.startPrank(lister);
-        factory.listDay(address(nvda), MON);
-        factory.listDay(address(tsla), MON);
+        for (uint256 i; i < 3; ++i) {
+            factory.listDay(stocks[i], MON);
+        }
         vm.expectRevert(IHousePool.QueueFirst.selector);
-        factory.listDay(address(pltr), MON);
+        factory.listDay(stocks[3], MON);
         vm.stopPrank();
     }
 
@@ -208,8 +209,8 @@ contract PoolReviewTest is PoolReviewBase {
         for (uint256 k; k < 3; ++k) {
             IStockTokenAllowList.Asset memory a = _asset(true, uint96(hp.navInstant() * 300 / 10_000));
             vm.prank(timelock);
-            allowList.setAsset(_tokens()[k], a);
-            address[] memory mk = _fund(factory.listDay(_tokens()[k], FRI));
+            allowList.setAsset(stocks[k], a);
+            address[] memory mk = _fund(factory.listDay(stocks[k], FRI));
             for (uint256 i; i < mk.length; ++i) {
                 if (mk[i] != address(0)) _coarse(mk[i]);
             }
@@ -295,6 +296,7 @@ contract PoolReviewTest is PoolReviewBase {
 contract PoolReviewDaysTest is PoolReviewBase {
     uint256 internal rs;
     uint256[3] internal tally; // deposits, exits and requests, trades that went through
+    uint256 internal constant BUDGETS = 12e6;
 
     function _r(uint256 n) internal returns (uint256) {
         rs = uint256(keccak256(abi.encode(rs)));
@@ -354,8 +356,8 @@ contract PoolReviewDaysTest is PoolReviewBase {
         }
         // Each trade rounds for the market and leaves less than two spare units there. After a round trip they are cash of the
         // pool that no trader has a claim on, so the worst case can stand that much above the budgets (release run, 2026-12-24).
-        assertLe(hp.sumWorst(), 9e6 + 2 * tally[2], "worst is above the budgets by the trades' rounding at most");
-        assertGe(hp.sumBest(), 9e6, "best is never under the budgets");
+        assertLe(hp.sumWorst(), BUDGETS + 2 * tally[2], "worst is above the budgets by the trades' rounding at most");
+        assertGe(hp.sumBest(), BUDGETS, "best is never under the budgets");
     }
 
     /// Any order of deposits, exits, requests and trades, then the day settles, everybody claims and leaves.
@@ -365,9 +367,16 @@ contract PoolReviewDaysTest is PoolReviewBase {
         _day(seed);
     }
 
-    /// The day on which the release run found the rounding of round trips in the worst case: 3 units above the budgets.
-    function test_randomDays_roundTripsLeaveSpareUnits() public {
-        _day(11_404);
+    /// What the release run of 2026-12-24 found: round trips leave spare units, so the worst case stands above the budgets.
+    function test_roundTrips_leaveSpareUnitsInTheWorstCase() public {
+        _launch();
+        address m = _friday()[0];
+        for (uint256 i; i < 10; ++i) {
+            _buy(m, alice, 1, 1e6);
+            _sellAll(m, alice, 1);
+        }
+        assertGt(hp.sumWorst(), BUDGETS, "no trader has a claim on them");
+        assertLe(hp.sumWorst(), BUDGETS + 2 * 20, "less than two units a trade");
     }
 
     /// The random days say something only if the outside depositors really come and go.
@@ -400,24 +409,24 @@ contract PoolReviewDaysTest is PoolReviewBase {
             address who = lp[_r(3)];
             if (what < 3) _stepDeposit(who);
             else if (what < 6) _stepExit(who, what == 5);
-            else if (what < 9) _stepTrade(mk[_r(3)], _r(2) == 0 ? alice : bob);
+            else if (what < 9) _stepTrade(mk[_r(STOCKS)], _r(2) == 0 ? alice : bob);
             else vm.warp(block.timestamp + _r(20 minutes));
             assertGe(usdg.balanceOf(address(hp)), hp.freeCash() + hp.owedTotal());
         }
         uint256 lo = hp.navInstant();
         uint256 hi = hp.navDeposit();
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < STOCKS; ++i) {
             hi += LMSRMarket(mk[i]).feeEscrow();
         }
-        _settleThree(NVDA_PRICE * int256(950 + _r(100)) / 1000);
-        for (uint256 i; i < 3; ++i) {
+        _settleAll(NVDA_PRICE * int256(950 + _r(100)) / 1000);
+        for (uint256 i; i < STOCKS; ++i) {
             LMSRMarket(mk[i]).claim(alice);
             LMSRMarket(mk[i]).claim(bob);
         }
         _finish(mk);
         assertGe(hp.navInstant(), lo, "never under the worst case");
         assertLe(hp.navInstant(), hi, "never above the best case and the fees");
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < STOCKS; ++i) {
             assertLe(usdg.balanceOf(mk[i]), 4, "dust in a market");
         }
         hp.processQueue(100);
