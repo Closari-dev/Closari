@@ -125,16 +125,13 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   const listed = (await (await fetch(`${API}/v1/markets?ticker=TSLA`)).json()) as {
     data: { address: Address }[];
   };
-  const held = await Promise.all(
-    listed.data.map((m) =>
-      chain.readContract({
-        address: m.address,
-        abi,
-        functionName: "shares",
-        args: [visitor.address, 1],
-      }),
-    ),
-  );
+  // One after another, with patience: all at once can go over the test network's own limit of requests.
+  const held: bigint[] = [];
+  for (const { address } of listed.data) {
+    const shares = () =>
+      chain.readContract({ address, abi, functionName: "shares", args: [visitor.address, 1] });
+    await expect(async () => void held.push(await shares())).toPass({ timeout: 30_000 });
+  }
   expect(held.filter((x) => x > 0n)).toEqual([base(SIZE.rest)]);
   // The second faucet request is answered with status 429, which a browser logs as an error.
   expect(errors.filter((e) => !/status of 429/.test(e))).toEqual([]);
