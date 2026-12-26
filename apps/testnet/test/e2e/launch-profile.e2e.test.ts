@@ -24,18 +24,24 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
+import assets from "../../../../contracts/config/assets.8453.json" with { type: "json" };
 
 const PORT = Number(process.env.TESTNET_E2E_RPC_PORT ?? 18_608) + 66;
 /** Wed 2026-11-25 07:00 ET: DeployLocal lists that day for NVDA. */
 const T0 = 1_795_608_000;
 const DAY = 20_782;
-const STOCKS = ["NVDA", "TSLA", "PLTR"];
-const PRICES = {
-  CLOSARI_LOCAL_PRICE8_NVDA: "13542000000",
-  CLOSARI_LOCAL_PRICE8_TSLA: "39126000000",
-  CLOSARI_LOCAL_PRICE8_PLTR: "20580000000",
-};
-const BUDGET = 3_000_000n;
+/** The launch profile reads the same file: which stocks, how much for each market, and the step of each one's strikes. */
+const STOCKS: string[] = assets.tickers;
+const BUDGET = BigInt(assets.budget);
+const stepOf = (t: string) => BigInt((assets.tickPrice8 as Record<string, number>)[t] as number);
+/** Prices that are on no step, cheap and dear ones in turn. */
+const priceOf = (t: string) =>
+  [13_542_000_000n, 39_126_000_000n, 3_714_000_000n, 16_027_000_000n][
+    STOCKS.indexOf(t) % 4
+  ] as bigint;
+const PRICES = Object.fromEntries(
+  STOCKS.map((t) => [`CLOSARI_LOCAL_PRICE8_${t}`, String(priceOf(t))]),
+);
 const CAP = 10_000_000_000n;
 const usdgAbi = parseAbi([
   "function mint(address to, uint256 amount)",
@@ -56,7 +62,7 @@ afterEach(async () => {
   chain = undefined;
 });
 
-test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a timelock of one hour", async () => {
+test("launch: one market a stock with the configured budget and step, on 100 USDC, behind a timelock of one hour", async () => {
   chain = await startAnvil(PORT, T0);
   const { client, at, rpc } = chain;
   await at(T0 + 1);
@@ -77,13 +83,13 @@ test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a time
   expect(await read<bigint>(c.pool, housePoolAbi, "totalSupply")).toBe(100_000_000n);
   expect(await read<bigint>(c.pool, housePoolAbi, "depositCap")).toBe(CAP);
 
-  // DeployLocal listed NVDA and traded on it; anybody lists the other two, as the keeper does.
+  // DeployLocal listed NVDA and traded on it; anybody lists the others, as the keeper does.
   const wallet = createWalletClient({
     account: privateKeyToAccount(keyOf(4)),
     chain: foundry,
     transport: http(rpc),
   });
-  for (const t of ["TSLA", "PLTR"]) {
+  for (const t of STOCKS.slice(1)) {
     const { request } = await client.simulateContract({
       account: wallet.account,
       address: factory,
@@ -94,7 +100,7 @@ test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a time
     const hash = await wallet.writeContract(request);
     expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
   }
-  const edges: Record<string, string[][]> = {};
+  const edges: Record<string, bigint[]> = {};
   for (const t of STOCKS) {
     const markets = await read<Address[]>(factory, marketFactoryAbi, "marketsOf", [tokens[t], DAY]);
     const configs = await Promise.all(
@@ -103,15 +109,16 @@ test("launch: three markets of 3 USDG at real prices, on 100 USDG, behind a time
       ),
     );
     expect(configs.map((x) => [x.budget, x.baseFeeBps])).toEqual([[BUDGET, 25]]);
-    edges[t] = configs.map((x) => x.edges.map((e) => (Number(e) / 1e8).toFixed(2)));
+    edges[t] = configs.flatMap((x) => x.edges);
   }
-  expect(edges).toEqual({
-    // The reference price, rounded to 0.50.
-    NVDA: [["135.50"]],
-    TSLA: [["391.50"]],
-    PLTR: [["206.00"]],
-  });
-  expect(await read<bigint>(c.pool, housePoolAbi, "reserved")).toBe(3n * BUDGET);
+  // The reference price, rounded to the stock's own step.
+  for (const t of STOCKS) {
+    const step = stepOf(t);
+    expect([t, edges[t]]).toEqual([t, [((priceOf(t) + step / 2n) / step) * step]]);
+  }
+  // 0.10 for the cheap one that needs it, 0.50 for the rest.
+  expect(new Set(STOCKS.map(stepOf))).toEqual(new Set([50_000_000n, 10_000_000n]));
+  expect(await read<bigint>(c.pool, housePoolAbi, "reserved")).toBe(BigInt(STOCKS.length) * BUDGET);
   expect(await read<bigint>(c.pool, housePoolAbi, "tradedLiveMarkets")).toBe(1n);
 
   // The timelock: nothing waits, and from now on a change takes an hour.

@@ -1,6 +1,7 @@
 // Whole weeks on a chain that follows the launch (week.ts): on a healthy one nobody is paged, and nobody is warned.
 import { expect, test } from "bun:test";
 import { calendar } from "@closari/core";
+import assets from "../../../../contracts/config/assets.8453.json" with { type: "json" };
 import { LAUNCH, runWeek } from "./week.ts";
 
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1_000);
@@ -41,13 +42,14 @@ test("the launch: the switch on Sunday, before the feeds write again, and the op
   expect(r.calls.listDay).toBe(9);
 }, 900_000);
 
-test("the small launch: one market of 2 USDC a stock, 100 USDC and 0.003 ETH, for two weeks", async () => {
+test("the small launch: one market a stock, 100 USDC and 0.003 ETH, for two weeks", async () => {
   const stocks = LAUNCH.length;
+  const budget = assets.budget / 1e6;
   const small = {
     from: at("2026-12-27T10:00:00-05:00"),
     to: at("2027-01-08T20:30:00-05:00"),
     tokens: LAUNCH,
-    size: { perStock: 1, budget: 2, wallet: 3_000_000_000_000_000n, reservedBps: 2_000 },
+    size: { perStock: 1, budget, wallet: 3_000_000_000_000_000n, reservedBps: 2_000 },
     nav: 100,
     env: { MIN_BALANCE_WEI: "1000000000000000", BOUNTY_CLAIM_MIN: "500000" },
   };
@@ -63,10 +65,10 @@ test("the small launch: one market of 2 USDC a stock, 100 USDC and 0.003 ETH, fo
 
   // Every market loses all it has, day after day. A warning comes while the pool can still list every market, and the critical alert
   // in the evening on which it cannot.
-  const poor = await runWeek({ ...small, to: at("2027-01-08T20:30:00-05:00"), loss: 2 });
+  const poor = await runWeek({ ...small, to: at("2027-01-08T20:30:00-05:00"), loss: budget });
   const raised = (key: string) =>
     poor.lines.find((l) => l.alert && String(l.alert).startsWith(key));
-  const floor = (2 * stocks) / 0.2;
+  const floor = (budget * stocks) / 0.2;
   expect(poor.nav).toBeLessThan(floor);
   expect(raised("poolTooSmall")).toMatchObject({ severity: "critical" });
   expect(raised("reserved")).toMatchObject({ severity: "warn" });

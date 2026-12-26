@@ -1,4 +1,5 @@
-// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 2 USDC each, so b is about 3 shares.
+// A day as the pool of 100 USDC lists it: one ABOVE market a stock. Its budget is the most that it can lose, so b is the budget
+// over ln 2 at a price of a half: with 2 USDC about 3 shares.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
@@ -39,9 +40,11 @@ const err = async (r: Response | Promise<Response>) => {
   return { status: res.status, ...error };
 };
 
-describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
+describe.skipIf(noPg())("one market a stock with the launch's budget", () => {
   let s: Stack;
   let m: Address;
+  /** b in base units of a share. */
+  let size = 0n;
   beforeAll(async () => {
     s = await startStack(PORT, ENV, SMALL);
     m = s.markets[0] as Address;
@@ -88,9 +91,17 @@ describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
     const r = await call(s.app, `/v1/markets?date=${calendar.isoOf(DAY)}`);
     const { data: list } = (await r.json()) as { data: Record<string, unknown>[] };
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ address: m, kind: "ABOVE", outcomes: 2, budget: "2000000" });
+    expect(list[0]).toMatchObject({
+      address: m,
+      kind: "ABOVE",
+      outcomes: 2,
+      budget: String(SMALL.budget),
+    });
     const b = BigInt(list[0]?.bWad as string) / 10n ** 12n;
-    expect([b > 2_600_000n, b < 3_000_000n]).toEqual([true, true]);
+    // The price at the listing is a little off a half, and the dearer side sets the loss.
+    const most = Number(SMALL.budget) / Math.LN2;
+    expect([Number(b) > most * 0.9, Number(b) <= most]).toEqual([true, true]);
+    size = b;
     const status = await data(call(s.app, "/v1/status"));
     expect(status.relay).toMatchObject({ minGross: "150000" });
   });
@@ -133,7 +144,8 @@ describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
     }
     // The chain agrees on both sides of the figure.
     const most = BigInt((await err(quote(100_000_000n))).details?.maxShares as string);
-    expect([most > 16_000_000n, most < 24_000_000n]).toEqual([true, true]);
+    // From a half to 0.999, where the market refuses: b times ln 999, about 7 b.
+    expect([most > 6n * size, most < 8n * size]).toEqual([true, true]);
     const simulate = (shares: bigint) =>
       s.chain.client
         .simulateContract({
@@ -238,6 +250,6 @@ describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
 
   test("the pure figures agree with the market that is live", () => {
     const even = [5n * 10n ** 17n, 5n * 10n ** 17n];
-    expect(lmsr.maxTrade(even, 2_885_000_000_000_000_000n, 1, true)).toBeGreaterThan(19_000_000n);
+    expect(lmsr.maxTrade(even, size * 10n ** 12n, 1, true)).toBeGreaterThan(6n * size);
   });
 });
