@@ -58,9 +58,10 @@ describe("how far the list was checked", () => {
       expect([ticker, check?.ticker]).toEqual([ticker, ticker]);
     }
     const env = text("infra/shared-host/production/production.env.example");
-    const tokens = /^TOKENS=(.+)$/m.exec(env)?.[1]?.trim().split(",") ?? [];
-    expect(tokens.length).toBeGreaterThan(0);
-    for (const t of tokens) expect([t, steps.stepCheckOf(t) !== undefined]).toEqual([t, true]);
+    // The keeper lists by the views, which exist only after the deploy: the template must not name a token, and
+    // prepare-mainnet.sh writes the line from the deploy record.
+    expect(/^TOKENS=(.*)$/m.exec(env)?.[1]?.trim()).toBe("");
+    expect(text("infra/shared-host/production/prepare-mainnet.sh")).toMatch(/set_env keeper TOKENS /);
   });
   test("every stock of the launch on Base has a check; none stands for a stock that is not launched", () => {
     const base = steps.stepChecksOf(chain.BASE.id);
