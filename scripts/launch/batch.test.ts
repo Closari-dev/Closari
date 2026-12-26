@@ -924,6 +924,20 @@ describe("a stock with a former view, after Coinbase has moved to another regist
   });
 });
 
+test("the full fee is a proposal of its own, and nothing is left to do once it is there", () => {
+  const { from, words, transactions, later, notes, wait } = make({ name: "full-fee" });
+  expect(from.role).toBe("owner");
+  expect([names(transactions), names(later)]).toEqual([["propose"], ["execute"]]);
+  expect(wait).toBe(3_600n);
+  expect(words.slice(1)).toEqual(["   - Trading fee: 0.5%, and up to 2.5% more before the halt."]);
+  expect(notes[0]).toContain("Open ones keep theirs");
+  const full = chain({ config: configured(m, { fees: [50, 250] }) });
+  expect(() => make({ name: "full-fee" }, full)).toThrow("nothing changes");
+  expect(parseBatchArgs(["--full-fee"])).toMatchObject({ kind: { name: "full-fee" } });
+  const file = builderFile("Closari full-fee", words, from.address, transactions, 0);
+  expect(readBatchFile(fileText(file), RECORD).words).toEqual(words);
+});
+
 describe("what the steps before leave behind", () => {
   const fresh = { delay: 0n, pool: EMPTY };
   const setup = (change: Partial<Before>) =>

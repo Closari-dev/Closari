@@ -576,9 +576,9 @@ export async function dryRun(options: DryRun): Promise<void> {
       await type(["bun", "run", "--silent", "launch:verify", "--send"], { code: 1 });
     });
 
-    await stage("Step 3: the setup waits for the views of the stocks", async () => {
+    await stage("Step 3: the setup waits for the guardian and for the views", async () => {
       const text = await type(["bun", "run", "--silent", "launch:batch", "--setup"], { code: 1 });
-      expects(text, "is not made yet: bun run launch:views");
+      expects(text, "listing is OPEN on the chain", "--guardian-start");
     });
     const viewsSent = await count(m.deployer);
     await stage("Step 3: the views, with MOCKS of the stock tokens and their factory", async () => {

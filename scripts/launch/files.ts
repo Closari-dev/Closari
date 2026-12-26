@@ -24,6 +24,7 @@ export const REHEARSAL = "REHEARSAL";
 const STEPS: Readonly<Record<Kind["name"], boolean>> = {
   setup: false,
   "final-delay": true,
+  "full-fee": true,
   "test-deposit": false,
   "test-withdrawal": false,
   fund: false,

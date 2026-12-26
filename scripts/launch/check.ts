@@ -21,6 +21,7 @@ import {
   type Get,
   openingCommand,
 } from "./deposit-cap.ts";
+import { type Due, dueSoon } from "./due.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
 import { leftOutAhead } from "./left-out-days.ts";
@@ -373,7 +374,8 @@ export async function chainFindings(
   let cap: bigint | null = null;
   // Set by "money", whose finding is made first.
   let fundNotice: string | null = null;
-  return [
+  let due: Due[] = [];
+  const findings = [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
       const out = buildFolder(mode, "plain");
@@ -392,10 +394,11 @@ export async function chainFindings(
     ),
     withNotice(
       await measure("money", "team", async () => {
-        const { pool, bountyFund, config } = await readState(open, true);
+        const { pool, bountyFund, config, delay } = await readState(open, true);
         if (!config) throw new Error("the settings were not read");
         const { timestamp } = await open.client.getBlock({ blockNumber: open.block });
         fundNotice = bountyLevel(bountyFund, config, Number(timestamp)).warning;
+        due = dueSoon(m, config.fees[0], delay, timestamp);
         const holds = pool.freeCash + pool.reserved - pool.queued;
         const { needed } = dayNeeds(config);
         if (holds < needed)
@@ -415,6 +418,10 @@ export async function chainFindings(
       ...closedFinding(cap, BigInt(m.pool.depositCap)),
     },
     await measure("markets", "tooling", () => marketsProblem(client, m)),
+  ];
+  return [
+    ...findings,
+    ...due.map(({ item: name, text }) => ({ ...item(name, "team", null), notice: text })),
   ];
 }
 

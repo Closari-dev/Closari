@@ -50,6 +50,7 @@ export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000
 const PLAIN = [
   "setup",
   "final-delay",
+  "full-fee",
   "test-deposit",
   "test-withdrawal",
   "fund",
@@ -360,6 +361,14 @@ export function timelockCalls(
       ];
     case "final-delay":
       return [toFinal];
+    case "full-fee": {
+      const fees = [m.fees.baseFeeBps, m.fees.rampMaxBps];
+      return [
+        config && same(config.fees, fees)
+          ? []
+          : [send(a.factory, marketFactoryAbi, "setFees", fees)],
+      ];
+    }
     case "tiers":
       if (!stakingIsLive) throw new Error("staking is not live: a call to it would do nothing");
       return [[tiersCall(m, a)]];
@@ -811,6 +820,11 @@ export function buildBatch(
           ...(groups.length === 0 ? closedNotice(chain.pool.cap, BigInt(m.pool.depositCap)) : []),
         ]
       : []),
+    ...(kind.name === "full-fee"
+      ? [
+          "Markets that are listed once it is executed have this fee. Open ones keep theirs until they are settled.",
+        ]
+      : []),
     ...(kind.name === "deposit-cap"
       ? [
           `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdc(kind.cap)}. The team's part counts: the pool is worth ${usdc(chain.pool.navDeposit)} now.`,
@@ -974,6 +988,7 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --correct <canary|launch>
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
+             --full-fee           the base fee after the launch period, on the day that the site has announced
              --registry           Coinbase has moved to another registry: the views that are made from then on read it
              --only tiers         the staking tiers, once staking is live
              --deposit-cap <USDC> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap.

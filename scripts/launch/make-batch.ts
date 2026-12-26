@@ -33,8 +33,10 @@ import {
 import { CHAIN_ID, RPC } from "./chain.ts";
 import { confirm, type Role } from "./deploy.ts";
 import { type CapProposal, disclosureProblem, GET, type Get, openingIsIn } from "./deposit-cap.ts";
+import { fullFeeProblem, withFullFee } from "./due.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
+import { writeInput } from "./input.ts";
 import { leftOutAhead, leftOutLines } from "./left-out-days.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
@@ -64,7 +66,8 @@ const NEEDS_VIEWS: ReadonlySet<Kind["name"]> = new Set([
   ...(["setup", "budgets", "correct", "deposit-cap", "resume"] as const),
 ]);
 const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
-  ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers", "registry"] as const),
+  ...(["final-delay", "full-fee", "budgets", "correct", "deposit-cap"] as const),
+  ...(["tiers", "registry"] as const),
 ]);
 
 /** What the steps before this one have to leave behind, besides the timelock's delay and the pool. */
@@ -490,6 +493,8 @@ export async function makeBatch(
     hasListed: chain.config?.hasListed ?? false,
   });
   if (problem) throw new Error(problem);
+  const early = kind.name === "full-fee" && fullFeeProblem(manifest, chain.delay, timestamp);
+  if (early) throw new Error(early);
   if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
@@ -535,6 +540,8 @@ export async function makeBatch(
     ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
   });
   const env = { ...phaseAfter(kind, open, chain), LAUNCH_REHEARSAL: rehearsal };
+  // The check that follows the calls has to expect what they set.
+  if (kind.name === "full-fee") writeInput(withFullFee(open.raw), hash);
   // After a change of the registry the stocks' new views are still to be made, so the settings cannot be compared yet.
   const only = alone
     ? "test_showsThePool"

@@ -12,6 +12,7 @@ import {
   outsideLines,
   outsideProblem,
   safeProblem,
+  silentFeed,
 } from "./outside.ts";
 import { synthetic, syntheticManifest } from "./testing.ts";
 
@@ -185,6 +186,19 @@ describe("what the contracts build on", () => {
     test(`${name} is found`, async () => {
       expect((await says(change)).problem).toContain(reason);
     });
+
+  test("an old price says when to try again, and one that should be new says so (review of 2026-12-26)", () => {
+    const ts = (iso: string) => BigInt(Date.parse(iso) / 1_000);
+    // AMZN over Christmas 2026: its last round came on Thursday morning, and the feeds rest until Sunday 20:00 ET.
+    const [last, sunday] = [ts("2026-12-24T05:57:26Z"), ts("2026-12-28T00:59:00Z")];
+    expect(silentFeed(sunday - last, sunday)).toBe(
+      "its newest price is 91 hours old. The feeds rest until 2026-12-28T01:00 UTC: try again an hour after that. If it is still silent then, it may be dead",
+    );
+    const monday = ts("2026-12-28T03:00:00Z");
+    expect(silentFeed(monday - last, monday)).toBe(
+      "its newest price is 93 hours old, and the feeds are writing now: this one may be dead",
+    );
+  });
 
   test("a step that is scheduled and new code behind the coin are told, and are no fault", async () => {
     const { problem, lines } = await says((w) => {

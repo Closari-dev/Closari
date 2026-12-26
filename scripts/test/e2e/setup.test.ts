@@ -281,6 +281,11 @@ describe("the setup", () => {
 
       const file = join(CONTRACTS_DIR, FILES.local, "setup.json");
       rmSync(file, { force: true });
+      // Nobody may list a day before the money and the checks are through, so the guardian comes first.
+      await expect(make({ name: "setup" })).rejects.toThrow("listing is OPEN on the chain");
+      expect(await check()).toBe(false);
+      expect(said()).toContain("LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)");
+      await sign({ name: "guardian-start", days: [] });
       // No stock has its view yet, and then one has the wrong one.
       await expect(make({ name: "setup" })).rejects.toThrow("the view of NVDA is not made yet");
       expect(await madeViews()).toBe(true);
@@ -305,11 +310,6 @@ describe("the setup", () => {
   test(
     "is one transaction of a Safe 1.5.0, and afterwards everything is as the manifest says",
     async () => {
-      // Nobody may list a day before the money and the checks are through.
-      await expect(make({ name: "setup" })).rejects.toThrow("listing is OPEN on the chain");
-      expect(await check()).toBe(false);
-      expect(said()).toContain("LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)");
-      await sign({ name: "guardian-start", days: [] });
       const { batch, files, receipt } = await sign({ name: "setup" });
       expect(files).toEqual(["contracts/launch-rehearsal/setup.json"]);
       expect(said()).toContain("REHEARSAL Closari setup");
@@ -888,6 +888,33 @@ describe("after the launch day", () => {
         expect((await assetOf(token)).listed).toBe(false);
         expect((await assetOf(views[name] as Address)).listed).toBe(true);
       }
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "the full fee comes on its day, by a proposal signed two days before, and every check then expects it",
+    async () => {
+      const { endDate } = m.fees.launchPeriod;
+      const day = calendar.etToUtcSeconds(endDate, 0, 0);
+      const time = async () => Number((await node.client.getBlock()).timestamp);
+      const from = day - 48 * HOUR;
+      if ((await time()) < from) {
+        await expect(make({ name: "full-fee" })).rejects.toThrow(`announced for ${endDate}`);
+        await wait(from - (await time()));
+      }
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).toContain("NOTICE: ");
+      expect(said()).toContain("bun run launch:batch --full-fee");
+      await propose({ name: "full-fee" }, 172_800);
+      const fees = await node.client.readContract({
+        ...{ address: a.factory, abi: marketFactoryAbi, functionName: "fees" },
+      });
+      expect(fees).toEqual([m.fees.baseFeeBps, m.fees.rampMaxBps]);
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).not.toContain("launch:batch --full-fee");
+      // A correction does not take it back.
+      await expect(make({ name: "correct", budgets: "launch" })).rejects.toThrow("nothing changes");
     },
     5 * MINUTES,
   );

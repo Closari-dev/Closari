@@ -16,6 +16,7 @@ import { calendar, timelock } from "@closari/core";
 import type { Hex } from "viem";
 import { type ChainState, calendarPlan } from "./batch.ts";
 import { capProblem, closedNotice } from "./deposit-cap.ts";
+import { dueSoon } from "./due.ts";
 import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
@@ -95,6 +96,11 @@ export async function postConfig(
   const views = await viewFaults(open);
   const checked = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
   print(delayLine(state.delay, open.manifest));
+  if (state.config) {
+    const { fees, time } = state.config;
+    for (const { text } of dueSoon(open.manifest, fees[0], state.delay, time))
+      print(`NOTICE: ${text}`);
+  }
   // A list that does not answer is no fault of the deployment, and this check has to work in an emergency.
   const list =
     open.mode === "live"
