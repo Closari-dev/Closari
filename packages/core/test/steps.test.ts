@@ -61,7 +61,9 @@ describe("how far the list was checked", () => {
     // The keeper lists by the views, which exist only after the deploy: the template must not name a token, and
     // prepare-mainnet.sh writes the line from the deploy record.
     expect(/^TOKENS=(.*)$/m.exec(env)?.[1]?.trim()).toBe("");
-    expect(text("infra/shared-host/production/prepare-mainnet.sh")).toMatch(/set_env keeper TOKENS /);
+    expect(text("infra/shared-host/production/prepare-mainnet.sh")).toMatch(
+      /set_env keeper TOKENS /,
+    );
   });
   test("every stock of the launch on Base has a check; none stands for a stock that is not launched", () => {
     const base = steps.stepChecksOf(chain.BASE.id);
