@@ -1,7 +1,7 @@
 // From the deploy to a funded pool and beyond, as the team does it: launch:batch writes a file, every signer reads it with
 // launch:read, the owners of a real Safe 1.5.0 approve it, the Safe executes it through the multi-send contract that its app
 // uses, and launch:post-config looks at the result. Against a local node with chain id 8453. Needs `forge build`.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +53,8 @@ import { built, type Local, type Multisig, startLocalBase, without } from "./cha
 const completeJson = (): RawManifest => larger(launchJson());
 const PORT = 18615;
 const MINUTES = 60_000;
+// Bun's five seconds are too few for a command on a slow disk, and a test that times out takes the node down for all others.
+setDefaultTimeout(2 * MINUTES);
 const USDC = PINNED.usdg.address;
 const HOUR = 3_600;
 
@@ -739,8 +741,10 @@ describe("the launch day", () => {
 
 describe("after the launch day", () => {
   /** Proposed by the owner, executed by anybody once the delay is over, and not before. */
-  async function propose(kind: Kind, delay: number): Promise<void> {
+  /** Returns what launch:batch has printed. */
+  async function propose(kind: Kind, delay: number): Promise<string> {
     const { batch, files } = await sign(kind);
+    const printed = said();
     expect(batch.wait).toBe(BigInt(delay));
     expect(await check()).toBe(false);
     expect(lines.at(-1)).toStartWith("1 PROPOSAL PENDING: anybody can execute");
@@ -751,6 +755,7 @@ describe("after the launch day", () => {
     await expect(make({ name: "resume" })).rejects.toThrow("before listing goes on");
     await wait(delay);
     await node.sendRaw(execute.to, execute.data);
+    return printed;
   }
   const raise = { name: "budgets", budgets: "launch" } as const;
 
@@ -835,8 +840,8 @@ describe("after the launch day", () => {
       // As when contracts/config/chain.8453.json has the new one.
       Object.assign(PINNED.oracleRegistry, { address: registry, codeHash: keccak256(code) });
       await expect(madeViews()).rejects.toThrow("the hub still has the registry");
-      await propose({ name: "registry" }, 172_800);
-      expect(said()).toContain(`read Coinbase's registry at ${registry}. The views that are there`);
+      const moves = await propose({ name: "registry" }, 172_800);
+      expect(moves).toContain(`read Coinbase's registry at ${registry}. The views that are there`);
       expect(await madeViews()).toBe(true);
       const { views, formerViews } = readDeployment(LOCAL_DEPLOYED_PATH);
       for (const [ticker, { token }] of Object.entries(former)) {
@@ -851,8 +856,8 @@ describe("after the launch day", () => {
       expect([ticker, String(refused).split("--skip").length - 1]).toEqual(["NVDA", 3]);
       await sign({ name: "skip", ticker: "all", day: day as string, to: to as string });
 
-      await propose(correct, 172_800);
-      expect(said()).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);
+      const corrects = await propose(correct, 172_800);
+      expect(corrects).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);
       const assetOf = (token: Address) =>
         node.client.readContract({
           ...{ address: a.allowList, abi: stockTokenAllowListAbi, functionName: "asset" },

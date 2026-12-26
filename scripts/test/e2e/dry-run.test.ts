@@ -9,7 +9,13 @@ import { type DryRun, dryRun, listingOf, moved, nextLaunchDay } from "../../laun
 import { buildFolder } from "../../launch/forge.ts";
 import type { CompleteManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR } from "../../launch/predict.ts";
-import { completeJson, larger, movedTo, syntheticManifest } from "../../launch/testing.ts";
+import {
+  completeJson,
+  larger,
+  movedTo,
+  stockEntry,
+  syntheticManifest,
+} from "../../launch/testing.ts";
 import { compileProblem, findSolc, type Request, requestsOf } from "../../launch/verify.ts";
 import { built, type Local, startLocalBase } from "./chain.ts";
 
@@ -32,7 +38,9 @@ async function launchDay(eveTrades: boolean): Promise<string> {
 beforeAll(async () => {
   upstream = await startLocalBase(18_618);
   await upstream.installSafes();
-  await upstream.prepare(manifest, PRICE);
+  // PLTR's feed is on the real chain already, long before the stock joins.
+  const known = { ...manifest.assets, PLTR: stockEntry("PLTR") };
+  await upstream.prepare({ ...manifest, assets: known } as CompleteManifest, PRICE);
 }, 2 * MINUTES);
 afterAll(() => upstream?.stop());
 
@@ -67,7 +75,7 @@ test(
   async () => {
     const before = await upstream.client.getBlockNumber({ cacheTime: 0 });
     const { lines, failed, log } = await rehearse({ day: await launchDay(false) });
-    if (failed) console.log(lines.join("\n"));
+    if (failed) console.log(lines.join("\n"), failed);
     expect(failed).toBeNull();
     // PLTR's joining is the last one.
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(33);
@@ -114,7 +122,7 @@ test(
     const { lines, failed, log } = await rehearse({
       ...{ stocks: ["NVDA", "TSLA"], day: await launchDay(true) },
     });
-    if (failed) console.log(lines.join("\n"));
+    if (failed) console.log(lines.join("\n"), failed);
     expect(failed).toBeNull();
     // One stage less: with two markets the guardian voids none.
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(32);
@@ -216,7 +224,7 @@ test(
       stopAfter: 5,
       finalDelay: "later",
     });
-    if (failed) console.log(lines.join("\n"));
+    if (failed) console.log(lines.join("\n"), failed);
     expect(failed).toBeNull();
     expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(31);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);

@@ -1,7 +1,7 @@
 // The deploy as an operator runs it, against a local node with chain id 8453: launch:deploy in this process, forge scripts
 // unchanged, forge's own linking and broadcast. `live` runs go through a server that hides that the node is anvil, and are
 // signed with a public test key of anvil's. Needs `forge build`: the mocks, and the build to compare with.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,8 @@ import {
 const PORT = 18611;
 const OTHER_PORT = 18612;
 const MINUTES = 60_000;
+// Bun's five seconds are too few for a command on a slow disk, and a test that times out takes the node down for all others.
+setDefaultTimeout(2 * MINUTES);
 const HOLDER = synthetic(0x71) as Address;
 const PRICE8 = 18_812_000_000n;
 const TIERS = ["1000", "10000", "100000"].map((t) => `${t}${"0".repeat(18)}`);
