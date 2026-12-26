@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { calendar, chain as core, type steps } from "@closari/core";
+import { calendar, chain as core, steps } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";

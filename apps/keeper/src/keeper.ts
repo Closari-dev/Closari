@@ -279,7 +279,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
           reopens: new Date(reopens * 1_000).toISOString(),
         });
       }
-      if (a.kind === "settleClose" && r.status !== "sent" && r.status !== "pending")
+      if (a.kind === "settleClose" && r.status !== "sent")
         closeRefusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
       if (a.kind === "listDay" && r.status !== "sent")
         refusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
