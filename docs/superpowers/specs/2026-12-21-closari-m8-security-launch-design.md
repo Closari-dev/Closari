@@ -1092,7 +1092,7 @@ user broadcast.
 - **Settlement precision** (Chainlink settlement design §16). The price is usually within 0.5% of the official
   close, and it is not that close. The gap exceeded 0.5% on 2.5% of token-days on the old chain (SPY excluded), at
   most 0.76%, and on Base for the six launch stocks on 7 of 570, at most 1.37%. A market can then resolve differently
-  from the official close when its strike lies between the two; none of the 570 did. Disclosed in the copy; precise
+  from the official close when its strike lies between the two; it did on none of the 474 stock days with a winner. Disclosed in the copy; precise
   settlement needs a new contract.
 - **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the template of six strikes, and more with a strike at
   the price. Voids pay void prices, not cost. Since 2026-12-24 a tie pays the opening prices, which no trade moves
