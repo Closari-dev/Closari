@@ -37,6 +37,7 @@ import {
   fileText,
   HALT_REASON,
   type Kind,
+  type KnownDay,
   MODE,
   parseBatchArgs,
   proposal,
@@ -76,6 +77,7 @@ import {
   reasonProblem,
   type VoidMarket,
   voidEntry,
+  voidedMarkets,
   voidProblem,
   voidSteps,
 } from "./void.ts";
@@ -847,6 +849,80 @@ test("the bounty fund says how long it lasts, with the date, and asks for more i
 
 /** What the steps before leave behind when everything went in its order. */
 const BEFORE: Before = { paused: true, hasListed: false, notSkipped: [], opening: 100_000_000n };
+
+describe("a stock with a former view, after Coinbase has moved to another registry", () => {
+  const old = getAddress(address(0xd7));
+  const former = { NVDA: [old] };
+  const DAY = calendar.dayIdOf("2027-03-10");
+  const skip = { name: "skip", ticker: "NVDA", day: "2027-03-10" } as const;
+  const record = { ...RECORD, formerViews: former };
+
+  test("is left out with both views, and the signers read which is which", () => {
+    const state = chain({ formerViews: former });
+    const batch = make({ ...skip, former: [[old, DAY]] }, state);
+    expect(batch.words).toEqual([
+      "1. NVDA is not listed for 2027-03-10.",
+      "   NVDA (former view) is not listed for 2027-03-10.",
+    ]);
+    const { from, transactions, words } = batch;
+    const file = builderFile("Closari skip", words, from.address, transactions, 0);
+    expect(readBatchFile(fileText(file), record).words).toEqual(words);
+    // A checkout without the newest record does not know it, and refuses the file.
+    expect(() => readBatchFile(fileText(file), RECORD)).toThrow("does not write");
+    const known = { ticker: "NVDA", day: "2027-03-10", reason: "dividend payment", source: "x" };
+    const day = { ...known, lookedUp: "2026-12-26" } as never as KnownDay;
+    const next = make({ name: "skip-next", days: [day, { ...day, token: old }] }, state);
+    expect(next.words).toEqual(words);
+    // The reason stands there once.
+    expect(next.notes.filter((note) => note.startsWith("NVDA 2027-03-10"))).toHaveLength(1);
+  });
+
+  test("--new-views goes with a skip only", () => {
+    const parsed = parseBatchArgs(["--skip", "NVDA", "2027-03-10", "--new-views"]);
+    expect(parsed).toMatchObject({ kind: { name: "skip", newViews: true } });
+    expect(parseBatchArgs(["--pause", "--new-views"])).toBe(
+      "--new-views goes with --skip or --unskip",
+    );
+  });
+
+  test("a void names the stock and the day of each market, and one that is not ours is a fault", async () => {
+    const [one, two, other] = [0x91, 0x92, 0x93].map((x) => getAddress(address(x))) as [
+      Address,
+      Address,
+      Address,
+    ];
+    const tokens = new Map([
+      [one, VIEWS.NVDA],
+      [two, old],
+    ]);
+    const client = {
+      readContract: async (call: { address: Address; functionName: string; args?: Address[] }) =>
+        call.functionName === "isMarket"
+          ? tokens.has(call.args?.[0] as Address)
+          : { token: tokens.get(call.address), dayId: DAY },
+    } as never;
+    const calls = (markets: Address[]) =>
+      make({ name: "void", markets, reason: "A test." }).transactions;
+    const asks = (markets: Address[], by = client) =>
+      voidedMarkets(by, a, { stocks: m.assets, former }, calls(markets));
+    expect(await asks([one, two])).toEqual({
+      lines: [
+        `market          ${one}: NVDA, trading day 2027-03-10, made by our factory: yes`,
+        `market          ${two}: NVDA (former view), trading day 2027-03-10, made by our factory: yes`,
+      ],
+      ...{ faults: [], isChecked: true },
+    });
+    expect((await asks([one, other])).faults).toEqual([other]);
+    const unread = await asks([one], null as never);
+    expect(unread).toMatchObject({ faults: [], isChecked: false });
+    expect(unread.lines[0]).toEndWith("made by our factory: NOT CHECKED");
+    // A file that voids nothing needs no answer.
+    const pause = make({ name: "pause" }).transactions;
+    expect(await voidedMarkets(null, a, { stocks: m.assets }, pause)).toEqual({
+      ...{ lines: [], faults: [], isChecked: true },
+    });
+  });
+});
 
 describe("what the steps before leave behind", () => {
   const fresh = { delay: 0n, pool: EMPTY };

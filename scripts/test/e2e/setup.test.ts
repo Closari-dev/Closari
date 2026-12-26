@@ -728,6 +728,9 @@ describe("the launch day", () => {
       await expect(other).rejects.toThrow("no market of 2027-03-10 is open");
       const { receipt } = await sign(kind([market]));
       expect(said()).toContain(
+        `market          ${market}: NVDA, trading day ${DAY}, made by our factory: yes`,
+      );
+      expect(said()).toContain(
         `NVDA, trading day ${DAY}, market \`${market}\`. Reason: "${reason}"`,
       );
       const [event] = await node.client.getContractEvents({
@@ -865,7 +868,14 @@ describe("after the launch day", () => {
       const [, ticker, day, to] = /--skip (NVDA) (\S{10})\.\.(\S{10})/.exec(String(refused)) ?? [];
       expect(refused).toContain("the guardian comes first, or a day would be listed twice");
       expect([ticker, String(refused).split("--skip").length - 1]).toEqual(["NVDA", 3]);
-      await sign({ name: "skip", ticker: "all", day: day as string, to: to as string });
+      const range = { ticker: "all", day: day as string, to: to as string };
+      expect(refused).toContain("--new-views");
+      // Without that word a skip is for the former views as well: they would list nothing until the batch is executed.
+      const both = await make({ name: "skip", ...range });
+      const alone = await make({ name: "skip", ...range, newViews: true });
+      expect(both.batch.words.join()).toContain("NVDA (former view) is not listed for");
+      expect(alone.batch.words.join()).not.toContain("former view");
+      await sign({ name: "skip", ...range, newViews: true });
 
       const corrects = await propose(correct, 172_800);
       expect(corrects).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);

@@ -132,6 +132,7 @@ export async function readState(
   const unbooked = balance - freeCash - owed;
   return {
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
+    formerViews: deployment.formerViews,
     pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued, cap },
     config: withConfig
       ? await readConfig(client, manifest, a, deployment, blockNumber, stakingIsLive)

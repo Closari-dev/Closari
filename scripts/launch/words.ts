@@ -31,7 +31,21 @@ export type Transaction = { to: Address; data: Hex };
 export type Known = {
   addresses: Addresses | null;
   stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
+  /** Views that were replaced when Coinbase moved to another registry, by the ticker. Their markets go on. */
+  former?: Readonly<Record<string, readonly Address[]>> | undefined;
 };
+/** The name of a view, or of a former one; null for one that is neither. */
+export function stockName(
+  token: Address,
+  { stocks, former = {} }: Pick<Known, "stocks" | "former">,
+) {
+  const own = Object.entries(stocks).find(([, s]) => isAddressEqual(s.token, token))?.[0];
+  if (own) return own;
+  const old = Object.entries(former).find(([, views]) =>
+    views.some((view) => isAddressEqual(view, token)),
+  );
+  return old ? `${old[0]} (former view)` : null;
+}
 
 export { amount, usdc };
 
@@ -72,12 +86,15 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
     const name = a && NAMES.find(([key]) => isAddressEqual(account, a[key]))?.[1];
     return `${name ?? "ANOTHER ACCOUNT"} (${getAddress(account)})`;
   };
-  const tickerOf = (token: Address) =>
-    Object.entries(stocks).find(([, s]) => isAddressEqual(s.token, token))?.[0] ??
-    `THE UNKNOWN TOKEN ${token}`;
+  const tickerOf = (token: Address) => stockName(token, known) ?? `THE UNKNOWN TOKEN ${token}`;
   const assets = new Map(
     Object.entries(stocks).map(([ticker, s]) => [s.token, { ticker, feed: s.clFeed }]),
   );
+  for (const [ticker, views] of Object.entries(known.former ?? {}))
+    for (const view of views) {
+      const feed = stocks[ticker]?.clFeed;
+      if (feed) assets.set(view, { ticker: `${ticker} (former view)`, feed });
+    }
   const inWords = (call: timelock.TimelockCall): string =>
     a
       ? (registryIn(call, a) ?? timelock.inWords(call, { ...a, assets }))

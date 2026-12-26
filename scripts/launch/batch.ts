@@ -59,6 +59,8 @@ const PLAIN = [
   "resume",
 ] as const;
 export type Budgets = "canary" | "launch";
+/** `token`: a former view of the stock, when the day is for that one. */
+export type KnownDay = leftOut.LeftOutDay & { token?: Address };
 export type Kind =
   | { name: (typeof PLAIN)[number] | "tiers" }
   /** `correct` puts every setting that differs back to the manifest's, `budgets` only the stocks'. */
@@ -77,11 +79,20 @@ export type Kind =
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
   | { name: "withdraw"; shares: bigint | "now" | "all" }
   /** With `to`, every trading day from `day` to that one. */
-  | { name: "skip" | "unskip"; ticker: string; day: string; to?: string }
+  | {
+      name: "skip" | "unskip";
+      ticker: string;
+      day: string;
+      to?: string;
+      /** Not for the former views that are still on the list: they go on until the owner's batch takes them off. */
+      newViews?: true;
+      /** The former views of these stocks and their days, looked up when the batch is made. */
+      former?: readonly (readonly [Address, number])[];
+    }
   /** The known days on which a stock must not be listed, from core's calendar; `days` is filled in from the chain's time. */
-  | { name: "skip-next"; days: readonly leftOut.LeftOutDay[] }
+  | { name: "skip-next"; days: readonly KnownDay[] }
   /** The guardian's opening batch: no listing until the setup is through, and the known days are left out from the start. */
-  | { name: "guardian-start"; days: readonly leftOut.LeftOutDay[] }
+  | { name: "guardian-start"; days: readonly KnownDay[] }
   /** With `day`: every open market of that trading day. They are looked up when the batch is made. */
   | { name: "void"; markets: Address[]; reason: string; day?: string };
 
@@ -112,6 +123,8 @@ export type ChainState = {
     /** Everybody can deposit while the pool is worth this much at most; 0 when only the treasury can. */
     cap: bigint;
   };
+  /** The views that were replaced, as the record of the deploy has them. */
+  formerViews?: Known["former"];
   /** The settings on the chain. Null for a step that has to work whatever they are. */
   config: ChainConfig | null;
 };
@@ -666,7 +679,8 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
       const stocks = kind.ticker === "all" ? all : all.filter(([ticker]) => ticker === kind.ticker);
       if (stocks.length === 0) throw new Error(`${kind.ticker} is not in the manifest`);
       const days = daysOf(kind);
-      const pairs = stocks.flatMap(([, { token }]) => days.map((day) => [token, day] as const));
+      const own = stocks.flatMap(([, { token }]) => days.map((day) => [token, day] as const));
+      const pairs = [...own, ...(kind.former ?? [])];
       return [
         factory("setSkip", [
           pairs.map(([token]) => token),
@@ -683,7 +697,7 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
         if (isStart) return pause;
         throw new Error("there is no day to leave out");
       }
-      const tokens = kind.days.map(({ ticker }) => m.assets[ticker]?.token);
+      const tokens = kind.days.map(({ ticker, token }) => token ?? m.assets[ticker]?.token);
       const dayIds = kind.days.map(({ day }) => calendar.dayIdOf(day));
       return [...pause, factory("setSkip", [tokens, dayIds, true])];
     }
@@ -710,11 +724,12 @@ function guardianNotes(kind: Kind): string[] {
   const before = calendar.sessionsBetween(calendar.isoOf(day - 10), calendar.isoOf(day - 1)).at(-1);
   if (!before) return [];
   const utc = new Date(before.closeTs * 1_000).toISOString().slice(11, 16);
+  const lines = known.map(
+    ({ ticker, day, reason, source, lookedUp }) =>
+      `${ticker} ${day}: ${reason}. Looked up on ${lookedUp}: ${source}`,
+  );
   return [
-    ...known.map(
-      ({ ticker, day, reason, source, lookedUp }) =>
-        `${ticker} ${day}: ${reason}. Looked up on ${lookedUp}: ${source}`,
-    ),
+    ...new Set(lines),
     `It has to be executed before the bell on ${before.iso}, ${before.early ? "13:00" : "16:00"} ET (${utc} UTC): the keeper lists the day right after it. If that is too close, --pause first.`,
   ];
 }
@@ -762,7 +777,7 @@ export function buildBatch(
   manifestHash: Hex,
   chain: ChainState,
 ): Batch {
-  const known: Known = { addresses: a, stocks: m.assets };
+  const known: Known = { addresses: a, stocks: m.assets, former: chain.formerViews };
   const direct = (batch: Pick<Batch, "from" | "transactions" | "notes">): Batch => ({
     ...{ name: kind.name, wait: 0n, later: [], ids: [] },
     ...batch,
@@ -979,7 +994,8 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
                                   a trading day that is not listed, such as 2027-03-10, or every one from a day to
-                                  another, such as 2027-03-10..2027-03-31
+                                  another, such as 2027-03-10..2027-03-31. After a move to another registry it is for a
+                                  stock's former view too, while that is on the list; --new-views leaves the former one out
              --skip-next          every day that core's calendar knows ahead on which a stock must not be listed: a dividend
                                   payment, a split and its eve
              --void <market>[,<market>] --reason "<text>"
@@ -998,6 +1014,7 @@ export function parseBatchArgs(
   let reason: string | undefined;
   let by: string | undefined;
   let withFinalDelay = false;
+  let newViews = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const next = () => argv[++i] ?? "";
@@ -1040,6 +1057,7 @@ export function parseBatchArgs(
       kinds.push({ name: "cancel", id: id.toLowerCase() as Hex, by: "guardian" });
     } else if (arg === "--by") by = next();
     else if (arg === "--with-final-delay") withFinalDelay = true;
+    else if (arg === "--new-views") newViews = true;
     else if (arg === "--skip" || arg === "--unskip") {
       const [ticker, days] = [next(), next()];
       const [, day, to] = /^(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/.exec(days) ?? [];
@@ -1075,6 +1093,11 @@ export function parseBatchArgs(
   if (withFinalDelay) {
     if (kind.name !== "deposit-cap") return "--with-final-delay goes with --deposit-cap";
     kind.withFinalDelay = true;
+  }
+  if (newViews) {
+    if (kind.name !== "skip" && kind.name !== "unskip")
+      return "--new-views goes with --skip or --unskip";
+    kind.newViews = true;
   }
   if (by !== undefined) {
     if (kind.name !== "cancel" || (by !== "owner" && by !== "guardian"))
