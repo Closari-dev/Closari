@@ -12,6 +12,7 @@ abstract contract SmallPoolFixture is PoolFixture {
     uint256 internal constant STOCKS = 6;
     /// @dev Those of the launch stocks in config/assets.8453.json, in its order.
     uint16[6] internal volBps;
+    uint32[6] internal ticks;
     address[6] internal stocks;
     MockStockToken internal tsla;
 
@@ -26,6 +27,7 @@ abstract contract SmallPoolFixture is PoolFixture {
         assertEq(tickers.length, STOCKS, "the launch has another number of stocks: read these suites again");
         for (uint256 i; i < STOCKS; ++i) {
             volBps[i] = uint16(vm.parseJsonUint(cfg, string.concat(".volBps.", tickers[i])));
+            ticks[i] = uint32(vm.parseJsonUint(cfg, string.concat(".tickPrice8.", tickers[i])));
         }
         stocks[0] = address(nvda);
         for (uint256 i = 1; i < STOCKS; ++i) {
@@ -40,7 +42,7 @@ abstract contract SmallPoolFixture is PoolFixture {
         so.setBounties(20_000, 10_000);
         hp.setLimits(500, 2_000, 25);
         for (uint256 i = 1; i < STOCKS; ++i) {
-            a.volBps = volBps[i];
+            (a.volBps, a.tickPrice8) = (volBps[i], ticks[i]);
             allowList.setAsset(stocks[i], a);
         }
         vm.stopPrank();

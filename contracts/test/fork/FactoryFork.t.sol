@@ -98,7 +98,7 @@ contract FactoryForkTest is BaseFork {
             token,
             IStockTokenAllowList.Asset({
                 clFeed: feed,
-                tickPrice8: 50_000_000,
+                tickPrice8: _tick("NVDA"),
                 tieBandBps: 50,
                 volBps: 300,
                 budgetAbove: 2_000e6,
