@@ -270,7 +270,8 @@ export function listProblem(
   list: readonly Listed[],
 ): string | null {
   const wrong = Object.entries(tokens).flatMap(([ticker, token]) => {
-    const symbol = base.LAUNCH_STOCKS.find((s) => s.ticker === ticker)?.symbol;
+    // One that joins later is not in core's list yet: Coinbase calls all of them so.
+    const symbol = base.LAUNCH_STOCKS.find((s) => s.ticker === ticker)?.symbol ?? `${ticker}c`;
     const named = list.filter((t) => t.symbol === symbol);
     const [own] = named;
     if (!own) return [`${ticker}: the list has no ${symbol}`];

@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      RPC_4663: ${{ secrets.RPC_4663 != '' && secrets.RPC_4663 || 'https://rpc.mainnet.chain.robinhood.com' }}
+      RPC_8453: ${{ secrets.RPC_8453 != '' && secrets.RPC_8453 || 'https://base-rpc.publicnode.com' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { submodules: recursive }
@@ -21,5 +21,5 @@ jobs:
       - run: FOUNDRY_PROFILE=nightly bun run contracts:test
       - name: chain probe
         run: bun run --cwd packages/core probe
-      - name: pinned stock tokens unchanged
-        run: bun run --cwd packages/core scan -- --check
+      - name: Coinbase's public list still has the pinned stock tokens
+        run: bun run scripts/checks/coinbase-list.ts

@@ -531,7 +531,6 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
           RPC_8453_ARCHIVE: relay.url,
           REPLAY_FORK: `${id}/fork`,
           REPLAY_PROFILE: profile,
-          ...(isBase ? { REPLAY_FORK_MOCK_TOKENS: "true" } : {}),
         },
         stdio: ["ignore", "inherit", "inherit"],
       });

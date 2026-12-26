@@ -49,7 +49,7 @@
     "keeper:e2e": "bun test apps/keeper/test/e2e --timeout 900000",
     "contracts:build": "bun run --cwd contracts build",
     "contracts:test": "bun run --cwd contracts test",
-    "contracts:test:fork": "bun run --cwd contracts test:fork",
+    "contracts:test:fork": "bun run scripts/checks/run-fork.ts",
     "abi:write": "bun run --cwd packages/core abi:write",
     "abi:check": "bun run --cwd packages/core abi:check",
     "abi:freeze": "bun run --cwd packages/core abi:freeze",

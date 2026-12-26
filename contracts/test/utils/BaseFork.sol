@@ -6,7 +6,7 @@ import {IB20Factory, IOracleRegistry} from "../../src/interfaces/external/IB20.s
 import {MockB20, MockB20Factory} from "../mocks/MockB20.sol";
 import {Test} from "forge-std/Test.sol";
 
-/// @notice A copy of Base with `RPC_8453` (an archive node for a pinned `FORK_BLOCK`; else the newest block). Real: USDC,
+/// @notice A copy of Base with `RPC_8453` (an archive node for a pinned `FORK_BLOCK_8453`; else the newest block). Real: USDC,
 ///         Permit2, the Chainlink feeds, Coinbase's oracle registry, the Safe contracts. Not real: the B20 stock tokens and
 ///         their factory, because forge does not know Base's precompiles. A MockB20 stands for a token, and the mock
 ///         factory's code at the real factory's empty address. scripts/base/live-probe.ts runs the same calls with the real
@@ -23,7 +23,7 @@ abstract contract BaseFork is Test {
         string memory rpc = vm.envOr("RPC_8453", string(""));
         enabled = bytes(rpc).length != 0;
         if (!enabled) return;
-        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
+        uint256 blk = vm.envOr("FORK_BLOCK_8453", uint256(0));
         if (blk == 0) vm.createSelectFork(rpc);
         else vm.createSelectFork(rpc, blk);
         assertEq(block.chainid, 8453, "RPC_8453 is not Base");

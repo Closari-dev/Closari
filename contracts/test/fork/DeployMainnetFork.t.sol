@@ -36,7 +36,7 @@ contract DeployMainnetForkTest is LaunchFixture {
         // Made outside the fork: with its constructor data it is larger than a block of some nodes.
         script = new DeployMainnetHarness();
         vm.makePersistent(address(script));
-        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
+        uint256 blk = vm.envOr("FORK_BLOCK_8453", uint256(0));
         if (blk == 0) vm.createSelectFork(rpc);
         else vm.createSelectFork(rpc, blk);
 

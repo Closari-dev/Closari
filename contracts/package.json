@@ -6,7 +6,6 @@
     "build": "forge build --sizes",
     "test": "forge test --no-match-path 'test/{fork,ffi}/*'",
     "test:ffi": "FOUNDRY_PROFILE=ffi forge test --match-path 'test/ffi/*'",
-    "test:fork": "forge test --match-path 'test/fork/*' -vv",
     "fmt": "forge fmt",
     "fmt:check": "forge fmt --check",
     "snapshot": "forge snapshot --no-match-path 'test/{fork,ffi}/*' --no-match-test 'testFuzz|invariant|test_replay'",

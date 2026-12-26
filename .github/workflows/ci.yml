@@ -72,8 +72,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RPC_4663: ${{ secrets.RPC_4663 != '' && secrets.RPC_4663 || 'https://rpc.mainnet.chain.robinhood.com' }}
-      FORK_BLOCK: ${{ vars.FORK_BLOCK }}
+      # Without the secret a public node of Base, which has to serve all of the steps below.
+      RPC_8453: ${{ secrets.RPC_8453 != '' && secrets.RPC_8453 || 'https://base-rpc.publicnode.com' }}
+      # Empty: a block of a few seconds ago. An older one needs an archive node.
+      FORK_BLOCK_8453: ${{ vars.FORK_BLOCK_8453 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { submodules: recursive }
@@ -84,6 +86,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --cwd packages/core probe
       - run: bun run --cwd packages/core feed-check
+      # A suite that skips is a failure here, except the tests that scripts/checks/run-fork.ts names one by one.
       - run: bun run contracts:test:fork
 
   keeper:
@@ -102,7 +105,7 @@ jobs:
       - run: bun run keeper:e2e
       - run: cat apps/keeper/gas-report.local.json
 
-  # The mainnet deploy tools against a local node with chain id 4663, cut off after every number of transactions.
+  # The mainnet deploy tools against a local node with chain id 8453, cut off after every number of transactions.
   launch:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -238,7 +241,7 @@ jobs:
       - run: bun run site:build:live
       # The proof verifier stays out of the first page in the live build (loaded on demand).
       - run: node apps/site/verification/bundle-check.mjs --live
-      # The same build for chain 4663 carries nothing of the test network.
+      # The same build for mainnet, Base (8453), carries nothing of the test network.
       - run: bun run site:check:mainnet
       - run: bun run site:build
       # site:check includes the paper bundle check: one JS chunk, no wallet code, connect-src 'self'.
