@@ -1,6 +1,6 @@
 // The launch check without a chain. scripts/test/e2e/setup.test.ts runs its chain part against a node.
 import { describe, expect, test } from "bun:test";
-import { poolCopy } from "@closari/core";
+import { leftOut, poolCopy, steps } from "@closari/core";
 import { getContractAddress } from "viem";
 import {
   closedFinding,
@@ -180,8 +180,13 @@ describe("before the deploy", () => {
     expect(notices).toEqual([
       expect.stringMatching(/^NOTICE spare keeper: .*Accepted by Example/),
       // Nothing that the team goes without, but something that nobody knows yet.
-      expect.stringMatching(/^NOTICE days to leave out, NVDA: OPEN, dividend payment: /),
+      ...leftOut
+        .openQuestions(Math.floor(world().now / 86_400))
+        .map((q) =>
+          expect.stringMatching(new RegExp(`^NOTICE days to leave out, ${q.ticker}: OPEN, `)),
+        ),
     ]);
+    expect(notices.length).toBeGreaterThan(1);
     expect(lines).not.toContain("ok   spare keeper");
     const raw = manifest((m) => {
       delete m.signoffs.reducedOperations;
@@ -250,8 +255,14 @@ describe("before the deploy", () => {
   test("a stock that nobody has checked for ex-days is named, and the last day of a date still counts", () => {
     const other = structuredClone(m) as LaunchManifest;
     (other.assets[LAST] as { token: string }).token = `0x${"12".repeat(20)}`;
-    const now = Date.UTC(2027, 0, 29, 23) / 1_000;
+    // The first date of all to run out: it counts until its last hour.
+    const ends = Object.values(m.assets).map(
+      ({ token }) => steps.stepCheckOf(token)?.checkedUntil ?? "",
+    );
+    const [first] = ends.toSorted() as [string];
+    const now = Date.parse(`${first}T23:00:00Z`) / 1_000;
     expect(exDaysProblem(m, now)).toBeNull();
+    expect(exDaysProblem(m, now + 3_600)).toContain(`was checked only until ${first}`);
     expect(exDaysProblem(other, now)).toBe(
       `packages/core/src/calendar/steps.ts: ${LAST} has no entry in STEP_CHECKS`,
     );
