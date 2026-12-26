@@ -13,7 +13,13 @@ import {
 } from "../src/index.ts";
 import { freshDatabase, noPg, ownedDatabase, type TestDb } from "../src/testing.ts";
 
-const TAGS = ["0000_init", "0001_timescale", "0002_chainlink", "0003_api_state"];
+const TAGS = [
+  "0000_init",
+  "0001_timescale",
+  "0002_chainlink",
+  "0003_api_state",
+  "0004_stock_token",
+];
 
 describe.skipIf(noPg())("migrations (Postgres)", () => {
   let t: TestDb;

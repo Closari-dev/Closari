@@ -58,6 +58,34 @@ const keepsErrors = (async (url: string, init: RequestInit) => {
   });
 }) as typeof fetch;
 
+/** Base's largest free RPC answers a question for a transaction that it does not know with HTTP 403 and "Archive requests require a
+ *  personal token" (code -32602), where other nodes answer null; in a batch it does so now and then. A 403 is no silence when a
+ *  node says something with it, so its body is read like any other answer. */
+const reads403 = (async (url: string, init: RequestInit) => {
+  const r = await fetch(url, init);
+  if (r.status !== 403) return r;
+  const text = await r.text();
+  const says = /^\s*[[{]/.test(text) && text.includes('"jsonrpc"');
+  return new Response(text, {
+    status: says ? 200 : 403,
+    statusText: r.statusText,
+    headers: { "content-type": says ? "application/json" : (r.headers.get("content-type") ?? "") },
+  });
+}) as typeof fetch;
+
+/** The node does not know the transaction, and says so by asking for a token: unknown to this node, and no proof that the
+ *  transaction does not exist. */
+export function isUnknownHere(e: unknown): boolean {
+  return (
+    e instanceof BaseError &&
+    e.walk(
+      (x) =>
+        x instanceof BaseError &&
+        /archive requests? requires?/i.test(`${x.shortMessage} ${x.details}`),
+    ) !== null
+  );
+}
+
 /** The RPC takes no more requests at this moment. In a batch each refused request has an error of its own, and the HTTP status
  *  says nothing. */
 export function isRateLimited(e: unknown): boolean {
@@ -76,6 +104,8 @@ export function isRateLimited(e: unknown): boolean {
 /** A refused request is asked again after this long, so many times; the requests of one batch come through second by second. */
 const LIMIT_PAUSE_MS = 1_000;
 const LIMIT_TRIES = 3;
+/** The RPC behind which there is no other: a tick with six stocks asks for 160 values, and Base's own node gives 25 a second. */
+export const LAST_LIMIT_TRIES = 12;
 
 type Reply = { id: unknown; result?: unknown; error?: { code: number; message: string } };
 
@@ -93,6 +123,8 @@ export function rpcHttp(
     timeoutMs?: number;
     /** The pause after such a refusal. */
     limitPauseMs?: number;
+    /** How often it is asked again (default 3). */
+    limitTries?: number;
   },
 ): Transport {
   const patient = async <T>(once: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -100,12 +132,19 @@ export function rpcHttp(
       try {
         return await once();
       } catch (e) {
-        if (o.impatient || tries > LIMIT_TRIES || signal?.aborted || !isRateLimited(e)) throw e;
+        if (
+          o.impatient ||
+          tries > (o.limitTries ?? LIMIT_TRIES) ||
+          signal?.aborted ||
+          !isRateLimited(e)
+        )
+          throw e;
         await Bun.sleep(o.limitPauseMs ?? LIMIT_PAUSE_MS);
       }
   };
   const plain = http(url, {
     batch: { batchSize: o.batchSize },
+    fetchFn: reads403,
     retryCount: 0,
     timeout: o.timeoutMs,
   });

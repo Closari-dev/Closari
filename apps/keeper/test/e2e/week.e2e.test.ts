@@ -1,10 +1,11 @@
 // Whole weeks on a chain that follows the launch (week.ts): on a healthy one nobody is paged, and nobody is warned.
 import { expect, test } from "bun:test";
 import { calendar } from "@closari/core";
-import { runWeek } from "./week.ts";
+import assets from "../../../../contracts/config/assets.8453.json" with { type: "json" };
+import { LAUNCH, runWeek } from "./week.ts";
 
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1_000);
-// For nine markets on a pool that may reserve half of its size. The small launch has the value of production.env.example.
+// For nine markets on a pool that may reserve half of its size. The small launch goes by the pool's own limit.
 const env = { RESERVED_ALERT_BPS: "4500" };
 
 test("Thanksgiving: a holiday, an early close that is not listed, a weekend and four settled days", async () => {
@@ -41,32 +42,35 @@ test("the launch: the switch on Sunday, before the feeds write again, and the op
   expect(r.calls.listDay).toBe(9);
 }, 900_000);
 
-test("the small launch: one market of 3 USDC a stock, 100 USDC and 0.003 ETH, for two weeks", async () => {
+test("the small launch: one market a stock, 100 USDC and 0.003 ETH, for two weeks", async () => {
+  const stocks = LAUNCH.length;
+  const budget = assets.budget / 1e6;
   const small = {
     from: at("2026-12-27T10:00:00-05:00"),
     to: at("2027-01-08T20:30:00-05:00"),
-    size: { perStock: 1, budget: 3, wallet: 3_000_000_000_000_000n, reservedBps: 2_000 },
+    tokens: LAUNCH,
+    size: { perStock: 1, budget, wallet: 3_000_000_000_000_000n, reservedBps: 2_000 },
     nav: 100,
-    env: {
-      RESERVED_ALERT_BPS: "1800",
-      MIN_BALANCE_WEI: "500000000000000",
-      BOUNTY_CLAIM_MIN: "500000",
-    },
+    env: { MIN_BALANCE_WEI: "1000000000000000", BOUNTY_CLAIM_MIN: "500000" },
   };
-  // Every stock's market ties once: that is normal, and nobody is told.
-  const r = await runWeek({ ...small, ties: (dayId, stock) => dayId % 5 === stock });
+  // Every stock's market ties once or twice: that is normal, and nobody is told.
+  const r = await runWeek({ ...small, ties: (dayId, stock) => dayId % stocks === stock });
   expect(r.alerts).toEqual([]);
   expect(r.lines.filter((l) => /tie band/.test(String(l.msg))).length).toBeGreaterThan(2);
   expect([r.failedTicks, r.unpaidClaims]).toEqual([0, 0]);
-  const days = (r.calls.settleClose ?? 0) / 3;
+  const days = (r.calls.settleClose ?? 0) / stocks;
   expect(days).toBe(9);
-  expect(r.calls.sweep).toBe(27);
-  expect(r.ethSpent / days).toBeLessThan(0.0003);
+  expect(r.calls.sweep).toBe(9 * stocks);
+  expect(r.ethSpent / days / stocks).toBeLessThan(0.0001);
 
-  // At 3 USDC a market the pool needs 60 USDC. One that falls below is named in the evening, critical, before the next day.
-  const poor = await runWeek({ ...small, to: at("2026-12-30T20:30:00-05:00"), loss: 7 });
-  expect(poor.nav).toBeLessThan(60);
-  expect(poor.alerts.some((a) => a.startsWith("critical") && a.includes("poolTooSmall"))).toBe(
-    true,
-  );
+  // Every market loses all it has, day after day. A warning comes while the pool can still list every market, and the critical alert
+  // in the evening on which it cannot.
+  const poor = await runWeek({ ...small, to: at("2027-01-08T20:30:00-05:00"), loss: budget });
+  const raised = (key: string) =>
+    poor.lines.find((l) => l.alert && String(l.alert).startsWith(key));
+  const floor = (budget * stocks) / 0.2;
+  expect(poor.nav).toBeLessThan(floor);
+  expect(raised("poolTooSmall")).toMatchObject({ severity: "critical" });
+  expect(raised("reserved")).toMatchObject({ severity: "warn" });
+  expect(raised("reserved")?.at).toBeLessThan(raised("poolTooSmall")?.at - 12 * 3_600);
 }, 900_000);

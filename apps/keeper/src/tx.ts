@@ -5,6 +5,7 @@ import { proof } from "@closari/core";
 import {
   type AlertSink,
   type Clients,
+  isUnknownHere,
   type Logger,
   safeErrorText,
   withErrors,
@@ -357,12 +358,14 @@ export class TxSender {
     }
   }
 
-  /** The node knows one of the hashes. A failed read counts as known. */
+  /** The node knows one of the hashes. A failed read counts as known, but not the answer that this node does not know it (both
+   *  RPCs were asked then): a refused send must not be waited for. Should it be out all the same, the next one has its nonce,
+   *  so only one of the two can be mined. */
   private async known(...hashes: Hex[]): Promise<boolean> {
     const each = hashes.map((hash) =>
       this.c.getTransaction({ hash }).then(
         () => true,
-        (e) => !(e instanceof TransactionNotFoundError),
+        (e) => !(e instanceof TransactionNotFoundError || isUnknownHere(e)),
       ),
     );
     return (await Promise.all(each)).includes(true);
@@ -392,7 +395,8 @@ export class TxSender {
         const r = await this.c.getTransactionReceipt({ hash: version.hash });
         return { version, receipt: { ...r, hash: version.hash } };
       } catch (e) {
-        if (!(e instanceof TransactionReceiptNotFoundError)) throw e;
+        // Unknown to this node: another version can be the one that was mined.
+        if (!(e instanceof TransactionReceiptNotFoundError || isUnknownHere(e))) throw e;
       }
     }
     return null;

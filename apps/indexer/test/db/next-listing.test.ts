@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { calendar, type steps } from "@closari/core";
+import { calendar, chain as core, steps } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
@@ -98,6 +98,18 @@ describe("listAgeFindings", () => {
         [code, `${code}:${A(1)}:${day(iso)}`, true],
       ]);
     expect(on("2027-02-12")[0]?.msg).toContain("NVDA are checked only until 2027-02-26");
+  });
+
+  test("core's own list for Base: each launch stock is named two weeks before its date ends, once a day", () => {
+    const real = steps.stepChecksOf(8_453);
+    for (const { ticker, token } of core.LAUNCH_STOCKS) {
+      const until = steps.stepCheckOf(token, real)?.checkedUntil as string;
+      const at = (days: number) =>
+        listAgeFindings([{ token, ticker }], (day(until) + days) * 86_400 + 3_600, 8_453, real);
+      expect([ticker, at(-15).length]).toEqual([ticker, 0]);
+      for (const d of [-14, -1, 0]) expect(at(d).map((f) => f.code)).toEqual(["stepListEnds"]);
+      for (const d of [1, 30]) expect(at(d).map((f) => f.code)).toEqual(["stepListEnded"]);
+    }
   });
 
   test("a stock without an entry is critical on the live chain, and nothing on another one", () => {

@@ -5,6 +5,7 @@ import {
   checkChain,
   checkHeartbeat,
   checkLogs,
+  checkReceipts,
   checkWallet,
   checkWebhooks,
   LIVE_CHAIN_ID,
@@ -40,6 +41,15 @@ export function checkKeeper(
       await checkWebhooks(check, cfg.alertWebhooks, cfg.wanted ?? chain?.chainId);
       checkHeartbeat(check, cfg.heartbeatUrl);
       if (!chain) return;
+      const second = cfg.txRpc === "secondary" && cfg.rpcUrl2;
+      await checkReceipts(
+        check,
+        second ? "RPC_URL_SECONDARY" : "RPC_URL",
+        second || cfg.rpcUrl,
+        second
+          ? "Take another node, or TX_RPC=primary when RPC_URL serves them."
+          : "Set TX_RPC=secondary when RPC_URL_SECONDARY serves them.",
+      );
       await checkLogs(check, {
         rpcUrl: cfg.rpcUrl,
         filters: discoveryFilters(chain.contracts),

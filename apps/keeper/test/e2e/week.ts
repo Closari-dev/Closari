@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: it reaches into the stub chain's private parts and changes them
 // biome-ignore-all lint/style/noNonNullAssertion: fixed lists
-// A chain that follows the launch: NVDA, TSLA and PLTR with three markets a day each, or as many as a run says, the real sessions, the listing rules of m9,
+// A chain that follows the launch: some of its stocks with three markets a day each, or as many as a run says, the real sessions, the listing rules of m9,
 // trades from the listing until 9:30, fees, claims, gas that is paid, and a pool that can lose money.
-import { calendar } from "@closari/core";
+import { calendar, chain } from "@closari/core";
 import { ALERT_CODES, createAlerts, jsonLogger } from "@closari/service";
 import type { Address } from "viem";
 import { encodeErrorResult } from "viem";
@@ -15,12 +15,12 @@ import { FACTORY, StubChain } from "../unit/stub-chain.ts";
 
 export const STOCKS = [addr(0xa1), addr(0xa2), addr(0xa3)];
 export const OTHER = addr(0xa4);
-const NAME: Record<string, string> = {
-  [STOCKS[0]!]: "NVDA",
-  [STOCKS[1]!]: "TSLA",
-  [STOCKS[2]!]: "PLTR",
-  [OTHER]: "OTHER",
-};
+/** As many as the launch has. */
+export const LAUNCH = chain.LAUNCH_STOCKS.map((_, i) => addr(0xb1 + i));
+const NAME: Record<string, string> = Object.fromEntries([
+  ...[STOCKS, LAUNCH].flatMap((all) => all.map((a, i) => [a, chain.LAUNCH_STOCKS[i]?.ticker])),
+  [OTHER, "OTHER"],
+]);
 const nameOf = (a: string) =>
   NAME[Object.keys(NAME).find((x) => x.toLowerCase() === a.toLowerCase()) ?? ""];
 const GAS: Record<string, bigint> = {
@@ -31,6 +31,16 @@ const GAS: Record<string, bigint> = {
   sweep: 224_000n,
   processQueue: 123_000n,
   claimMany: 155_000n,
+};
+/** With one market a stock, as small.e2e.test.ts measures it. */
+const GAS_OF_ONE: Record<string, bigint> = {
+  ...GAS,
+  listDay: 960_000n,
+  settleClose: 149_000n,
+  settleMarkets: 172_000n,
+  distribute: 160_000n,
+  sweep: 165_000n,
+  claimMany: 107_000n,
 };
 const refusal = (errorName: string) => {
   const e: any = ERROR_ABI.find((x: any) => x.name === errorName);
@@ -151,6 +161,8 @@ export function weekChain(
         return usdg(pool.nav - c.reserved());
       case "reserved":
         return usdg(c.reserved());
+      case "limits":
+        return [500n, BigInt(reservedBps), 25n];
       case "maturedQueuePending":
         return matured();
     }
@@ -212,7 +224,7 @@ export function weekChain(
   };
   const apply = c.apply.bind(c);
   c.apply = (call: string, args: any[], to: Address) => {
-    const cost = (GAS[call] ?? 66_000n) * c.baseFee;
+    const cost = ((perStock === 1 ? GAS_OF_ONE : GAS)[call] ?? 66_000n) * c.baseFee;
     c.balance -= cost;
     pool.paidGas += cost;
     const m: any = c.marketAt(to);
@@ -300,7 +312,7 @@ export async function runWeek(o: Run) {
     FACTORY_ADDRESS: FACTORY,
     START_BLOCK: "1",
     MAX_FEE_GWEI: "1",
-    TOKENS: STOCKS.join(","),
+    TOKENS: (o.tokens ?? STOCKS).join(","),
     ...(o.urls?.(c) ?? {}),
     ...(o.env ?? {}),
   };

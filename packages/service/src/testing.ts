@@ -76,6 +76,8 @@ export type FakeRpc = {
   behind: bigint;
   /** The most addresses in one request for logs, and none is refused; null: any, or none. */
   logAddresses: number | null;
+  /** False: for a transaction that it does not know it asks for a token instead of answering null. */
+  receipts: boolean;
   /** The most requests a second, each one in a batch counted; null: any. */
   perSecond: number | null;
   /** State older than so many blocks is forgotten; null: it is kept. */
@@ -141,6 +143,7 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
     logSpan: null,
     behind: 0n,
     logAddresses: null,
+    receipts: true,
     perSecond: null,
     keeps: null,
     events: [],
@@ -218,6 +221,14 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
       }
       case "eth_getLogs":
         return logs(params[0] as Parameters<typeof logs>[0]);
+      case "eth_getTransactionByHash":
+      case "eth_getTransactionReceipt":
+        if (!rpc.receipts)
+          throw new Refusal(
+            -32602,
+            "Archive requests require a personal token. Get one at: https://rpc.example/token",
+          );
+        return null;
       case "eth_getTransactionCount":
         return "0x0";
       case "eth_gasPrice":

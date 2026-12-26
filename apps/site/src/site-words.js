@@ -1,10 +1,9 @@
 // Sentences that are not the same in the paper build, on the test network and on Base, the mainnet: what is listed, and what
 // kind of money it is. `SITE` says which build this is; a test renders the pages of each.
 import { BASE } from "@closari/core/chain";
-import { dailyMarkets, launch, launchAssets, paperTemplate, universe } from "./markets.js";
+import { dailyMarkets, joined, launch, launchAssets, paperTemplate, universe } from "./markets.js";
 
-const list = (names) => names.slice(0, -1).join(", ") + " and " + names.at(-1);
-const names = list(launch.tickers);
+const names = joined(launch.tickers);
 
 /** The same words as core's settlement.TOKEN_PRICE, for the pages that do not load core. */
 export const TOKEN_PRICE =
@@ -15,7 +14,7 @@ export const COINBASE_TRUST =
 export const CHAIN_CLOCK =
   "If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.";
 export const CLOSE_DISTANCE =
-  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 204 stock days on Base, from August to December 2026, it lay at most 0.76% from the exchange's closing price, and on none of them on the other side of the strike. That does not rule it out: the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
+  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 570 stock days on Base, from August to December 2026, it lay within 0.42% of the exchange's closing price on 95% of them and 1.37% away at most, on a day when the price moved fast into the bell. On the 474 of these days that had a winner, the exchange's closing price never lay on the other side of the strike. On 16 of the 92 ties it did, and those markets were void. That does not rule out a wrong winner: a distance just over 0.5% is enough for one, 7 of the 570 days were over 0.5% and 1 over 1%, the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
 /** Core's settlement.LEFT_OUT_DAYS. */
 export const LEFT_OUT_DAYS =
   "Closari's keeper lists no market of a stock for the day on which its dividend is paid, for the day of a split and for the trading day before a split, and the guardian blocks such a day. If somebody else lists it before the block, the day voids when the change or the pause is there at its settlement.";
@@ -23,7 +22,7 @@ export const LEFT_OUT_DAYS =
 /** Whose tokens the markets follow, and what Closari has to do with them. */
 export const stockTokens = (site) =>
   (site === "mainnet"
-    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${list(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; if such a change or pause is there when a day is settled, its markets void. `
+    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${joined(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; if such a change or pause is there when a day is settled, its markets void. `
     : "The markets follow the prices of tokenized stocks. ") +
   "Closari reads their price and their multiplier and nothing else: it does not sell, hold or hand out stock tokens. For each stock it has a small reader contract that passes these values on; that contract is not a token, and there is nothing in it to buy. A share of a market is not a share of a company.";
 

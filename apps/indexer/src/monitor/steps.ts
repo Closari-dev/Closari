@@ -95,7 +95,7 @@ export function skipFindings(
   });
 }
 
-/** What the list of left-out days does not know yet, for the listed stocks: a line a week until somebody has looked it up. */
+/** What the list of left-out days does not know yet, for the listed stocks: a message a week until somebody has looked it up. */
 export function openQuestionFindings(
   listed: readonly { token: Address; ticker: string }[],
   now: number,
@@ -108,7 +108,7 @@ export function openQuestionFindings(
     .map((q) => ({
       code: "leftOutOpen",
       key: `leftOutOpen:${q.ticker}:${q.reason}:${Math.floor(today / 7)}`,
-      msg: `the next ${q.reason} of ${q.ticker} has no date in the list of days that are left out: ${q.note}`,
+      msg: `weekly reminder: the next ${q.reason} of ${q.ticker} has no date in the list of days that are left out. ${q.note} Its last results: ${q.source}`,
       detail: { ticker: q.ticker, reason: q.reason, since: q.since, source: q.source },
       once: true,
     }));

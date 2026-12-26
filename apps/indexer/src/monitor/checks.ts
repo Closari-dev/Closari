@@ -108,6 +108,8 @@ export type PoolLive = {
   queuedShares: bigint;
   reserved: bigint;
   navInstant: bigint;
+  /** The most that all markets together may reserve; absent in stubs. */
+  maxReservedBps?: number;
 };
 
 export function poolSolvency(p: PoolLive): Finding[] {

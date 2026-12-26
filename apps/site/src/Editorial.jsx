@@ -5,6 +5,7 @@ import {
   price,
   contract,
   defaultLevel,
+  example,
   launch,
   percent,
   baseFeeBps,
@@ -114,7 +115,7 @@ function Markets({ route }) {
               <img
                 className="issuer-sculpture"
                 src={a.sculpture}
-                alt={a.issuer + " logo"}
+                alt={a.issuer + (a.drawn ? ", its ticker in relief" : " logo")}
                 width={720}
                 height={720}
                 loading={a.index < 3 ? "eager" : "lazy"}
@@ -180,11 +181,11 @@ const notes = {
   strike: [
     [
       "Two Yes shares",
-      "A launch market on NVIDIA opens Yes at about 0.51 USDC, and that is only the starting point. Its budget is 3 USDC, so every order moves it. A 2-share buy costs about 1.13 USDC before fees, 57¢ a share on average.",
+      `A launch market on NVIDIA opens Yes at about ${example.yesUsdc} USDC, and that is only the starting point. Its budget is ${launch.budget} USDC, so every order moves it. A 2-share buy costs about ${example.cost} USDC before fees, ${example.average} a share on average.`,
     ],
     [
       "Follow the fill",
-      "At the 0.25% launch fee, the total still rounds to 1.13 USDC. The market then quotes Yes at about 62.3¢. Just before trading ends the extra fee would add up to 0.03 USDC. The paper terminal uses the same pricing curve with larger markets, so the same order moves it less.",
+      `With the 0.25% launch fee, the total is ${example.total} USDC. The market then quotes Yes at about ${example.after}. Just before trading ends the fee would be up to ${example.lateFee} USDC. The paper terminal uses the same pricing curve with larger markets, so the same order moves it less.`,
     ],
   ],
   range: [
@@ -200,7 +201,7 @@ const notes = {
   bell: [
     [
       "The price at the bell",
-      "Closari's settlement price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. " + TOKEN_PRICE,
+      "Closari's settlement price is the last Chainlink round for the stock token written at or before 16:00 ET: the Chainlink price at the bell, usually within 0.5% of the exchange's closing price. It is not the exchange's closing print. " + TOKEN_PRICE,
     ],
     [
       "Why there is a void band",
@@ -220,7 +221,7 @@ const notes = {
   pool: [
     [
       "A bounded allocation",
-      "The launch starts with a pool of 100 USDC from the team. A market gets 3 USDC of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about 51¢ and 49¢, which gives a liquidity parameter of about 4.2 shares. That is enough for small trades only.",
+      `The launch starts with a pool of ${launch.pool} USDC from the team. A market gets ${launch.budget} USDC of it, and that is the most it can cost the pool. Its depth is the budget divided by ln(1 ÷ the lowest opening price). The NVDA example opens at about ${example.yes} and ${example.no}, which gives a liquidity parameter of about ${example.shares} shares. That is enough for small trades only.`,
     ],
     [
       "After the close",
@@ -292,8 +293,8 @@ function Protocol() {
         <div>
           <p>
             Each market asks whether a token closes above its price at listing.
-            The launch is small: one market a stock, 3 USDC each, for small
-            trades only. The market maker quotes shares in USDC until the US
+            The launch is small: one market a stock, {launch.budget} USDC each, for
+            small trades only. The market maker quotes shares in USDC until the US
             market opens at 9:30 ET. The result comes after the close.
           </p>
           <p>
@@ -337,7 +338,7 @@ const documents = {
       ],
       [
         "The price at the bell",
-        "The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
+        "The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, usually within 0.5% of the exchange's closing price. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
       ["How far from the exchange's close", CLOSE_DISTANCE],
       ["The token's price", TOKEN_PRICE],
@@ -395,7 +396,7 @@ const documents = {
       ],
       [
         "The rates",
-        `The base fee is ${percent(baseFeeBps)} of trade value on buys and sells during the launch period. The plan is ${percent(launch.fullFeeBps)} from ${launch.fullFeeDay} on, for the markets listed after the change. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.`,
+        `The base fee is ${percent(baseFeeBps)} of trade value on buys and sells during the launch period. The plan is ${percent(launch.fullFeeBps)} from ${["", "one", "two", "three", "four"][launch.fullFeeWeeks]} weeks after the first trading day on, for the markets listed after the change. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.`,
       ],
       [
         "After resolution",

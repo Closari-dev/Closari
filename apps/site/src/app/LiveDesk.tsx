@@ -51,7 +51,7 @@ import {
 } from "../live/markets.ts";
 import { settlementPath } from "../live/records.ts";
 import { MarketClock } from "../MarketInstruments.jsx";
-import { pctOffset, universe } from "../markets.js";
+import { allAssets, pctOffset } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
@@ -86,7 +86,7 @@ type Asset = {
   art: string;
   logo: string;
 };
-const ASSETS = universe as unknown as readonly Asset[];
+const ASSETS = allAssets as unknown as readonly Asset[];
 const assetOf = (ticker: string): Asset | null => ASSETS.find((a) => a.ticker === ticker) ?? null;
 const KNOWN = ASSETS.map((a) => a.ticker);
 
@@ -735,8 +735,9 @@ function Desk({
             </div>
             <MarketClock market={view} now={blockTs} />
             <p className="settlement-caption">
-              Closari settles on the Chainlink price at the bell, accurate to ±0.5%. A strike within
-              0.5% of it voids the market. The exchange’s closing print may differ.
+              Closari settles on the Chainlink price at the bell, usually within 0.5% of the
+              exchange’s closing price. A strike within 0.5% of the settlement price voids the
+              market. The exchange’s closing print may differ.
             </p>
             <button
               type="button"

@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, type leftOut, type steps } from "@closari/core";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
+import { STOCK_EVENTS } from "@closari/service";
 import type { Address, Log } from "viem";
 import type { IndexerCtx } from "../../src/context.ts";
 import { installDerived } from "../../src/derived/install.ts";
@@ -19,9 +20,11 @@ import {
   unlistedSessions,
 } from "../../src/monitor/next-listing.ts";
 import { openQuestionFindings, skipFindings } from "../../src/monitor/steps.ts";
+import { stockTouchesJob, touchText } from "../../src/monitor/stock-touches.ts";
 import {
   A,
   CONTRACTS,
+  fakeLog,
   SCENARIO as S,
   scenarioLogs,
   scenarioReader,
@@ -327,4 +330,166 @@ describe.skipIf(noPg())("the job that watches the chain's time", () => {
       await d.drop();
     }
   });
+});
+
+describe.skipIf(noPg())("a change between a day's listing and its settlement", () => {
+  const REG = A(0x4e6);
+  const event = (
+    name: string,
+    args: Record<string, unknown>,
+    address: Address,
+    block: number,
+    logIndex = 0,
+  ) => fakeLog(STOCK_EVENTS as never, name, args, { address, block, logIndex });
+  const pause = (paused: boolean, block: number, token = STOCK, at = REG) =>
+    event("OraclePausedSet", { token, paused }, at, block);
+
+  /** The scenario's day, listed and settled as its events say; `open`: its markets have no result yet. */
+  const setup = async (o: { open: boolean }) => {
+    const d = await freshDatabase();
+    const reader = scenarioReader();
+    reader.stockToken = async () => STOCK;
+    const c = await testCtx(d, reader);
+    installDerived(c);
+    await ingestPage(c, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
+    if (o.open) await d.sql`update markets set state = 0, final_block = null`;
+    const [m] =
+      await d.sql`select min(block)::int as listed, max(final_block)::int as final from markets`;
+    const logs: Log[] = [];
+    const asked: [string[], number, number][] = [];
+    const chain = {
+      head: S.lastBlock,
+      time: S.open - 3_600,
+      fails: false,
+      heads: async () => ({ primary: BigInt(chain.head), secondary: null, secondaryDown: false }),
+      registryOf: async () => REG,
+      stockLogs: async (address: Address[], from: number, to: number) => {
+        if (chain.fails) throw new Error("no answer");
+        asked.push([address, from, to]);
+        return logs.filter(
+          (l) =>
+            address.some((a) => a.toLowerCase() === l.address.toLowerCase()) &&
+            Number(l.blockNumber) >= from &&
+            Number(l.blockNumber) <= to,
+        );
+      },
+    };
+    c.reader.block = async () => ({ hash: `0x${"0".repeat(64)}`, timestamp: chain.time });
+    const job = stockTouchesJob(chain);
+    const told = async () =>
+      (
+        await d.sql`select msg from alerts where code = 'stockTouched' and resolved_at is null order by detail->>'block', key`
+      ).map((r) => r.msg as string);
+    return {
+      d,
+      c,
+      chain,
+      logs,
+      asked,
+      told,
+      run: () => job.run(c),
+      listed: Number(m?.listed),
+      final: Number(m?.final),
+    };
+  };
+
+  test("a pause that was undone is told all the same, twice, and the guardian's way out with it", async () => {
+    const x = await setup({ open: true });
+    try {
+      x.logs.push(
+        pause(true, x.listed + 1),
+        pause(false, x.listed + 2),
+        // Another stock's pause, one before the listing, and one that another contract claims.
+        pause(true, x.listed + 1, A(0x77)),
+        pause(true, x.listed - 1),
+        pause(true, x.listed + 1, STOCK, A(0x78)),
+      );
+      await x.run();
+      const [one, two, ...more] = await x.told();
+      expect(more).toEqual([]);
+      expect(one).toContain("its price was paused. If this is undone");
+      expect(one).toContain("void the day's markets until 2026-11-25T14:30:00.000Z (9:30 ET)");
+      expect(two).toContain("the pause of its price ended");
+      expect(x.asked).toEqual([[[STOCK, REG], x.listed, S.lastBlock]]);
+      // Nothing is asked twice; new blocks are.
+      await x.run();
+      expect(x.asked).toHaveLength(1);
+      x.chain.head += 5;
+      x.chain.time = S.open;
+      await x.run();
+      expect(x.asked[1]?.slice(1)).toEqual([S.lastBlock + 1, S.lastBlock + 5]);
+      // Another process knows them too, and a read that fails ends nothing.
+      x.chain.head += 5;
+      x.chain.fails = true;
+      await expect(stockTouchesJob(x.chain).run(x.c)).rejects.toThrow("no answer");
+      expect(await x.told()).toHaveLength(2);
+      x.chain.fails = false;
+      await stockTouchesJob(x.chain).run(x.c);
+      expect(await x.told()).toHaveLength(2);
+    } finally {
+      await x.d.drop();
+    }
+  });
+
+  test("a change just before the settlement is found after it too, and none after it; the alert ends a day later", async () => {
+    const x = await setup({ open: false });
+    try {
+      expect(x.final).toBeGreaterThan(x.listed);
+      x.chain.time = S.close + 600;
+      const dividend = (block: number, from: bigint, to: bigint) => [
+        event("MultiplierUpdated", { newMultiplier: to }, STOCK, block, 1),
+        event(
+          "UIMultiplierUpdated",
+          { oldMultiplier: from, newMultiplier: to, at: BigInt(S.close) },
+          STOCK,
+          block,
+          2,
+        ),
+      ];
+      x.logs.push(...dividend(x.final - 1, E18, 2n * E18), ...dividend(x.final + 1, 2n * E18, E18));
+      await x.run();
+      const told = await x.told();
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("its multiplier was set from 1 to 2. The day is settled");
+      x.chain.time = S.close + 86_400;
+      await x.run();
+      expect(await x.told()).toEqual([]);
+    } finally {
+      await x.d.drop();
+    }
+  });
+
+  test("a long standstill is searched page by page, with no more addresses in a request than the RPC takes", async () => {
+    const x = await setup({ open: true });
+    try {
+      Object.assign(x.c.cfg, { logSpanMax: 10n, logAddressesMax: 1 });
+      x.logs.push(pause(true, S.lastBlock));
+      await x.run();
+      expect(await x.told()).toHaveLength(1);
+      expect(Math.max(...x.asked.map(([a]) => a.length))).toBe(1);
+      expect(Math.max(...x.asked.map(([, from, to]) => to - from))).toBe(9);
+    } finally {
+      await x.d.drop();
+    }
+  });
+});
+
+test("one transaction in words: a multiplier told once, and a change that is only announced", () => {
+  const log = (name: string, args: Record<string, unknown>) =>
+    fakeLog(STOCK_EVENTS as never, name, args, { address: STOCK, block: 1, logIndex: 0 });
+  expect(touchText([log("MultiplierUpdated", { newMultiplier: 2n * E18 })], 0)).toBe(
+    "its multiplier was set to 2",
+  );
+  expect(
+    touchText(
+      [
+        log("UIMultiplierUpdated", {
+          oldMultiplier: E18,
+          newMultiplier: 8n * E18,
+          at: BigInt(S.open),
+        }),
+      ],
+      S.open - 60,
+    ),
+  ).toBe("its multiplier was set from 1 to 8, to apply from 2026-11-25T14:30:00.000Z");
 });

@@ -38,6 +38,7 @@ import { monitorJobs, startMonitor } from "./monitor/monitor.ts";
 import { multipliersJob } from "./monitor/multipliers.ts";
 import { nextListingJob } from "./monitor/next-listing.ts";
 import { pausesJob } from "./monitor/pauses.ts";
+import { stockTouchesJob } from "./monitor/stock-touches.ts";
 import { requeueCapped } from "./proofs/job.ts";
 import { chainReader, type Reader } from "./reader.ts";
 import { assetsOf, TickerBook } from "./tickers.ts";
@@ -265,6 +266,7 @@ export async function openIndexer(
       nextListingJob(chain),
       pausesJob(chain),
       multipliersJob(chain),
+      stockTouchesJob(chain),
       chainTimeJob(rc, new RealClock({ urls })),
     ];
     const built = buildIndexer(ctx, pager, rc, h.sql, () => h.close());

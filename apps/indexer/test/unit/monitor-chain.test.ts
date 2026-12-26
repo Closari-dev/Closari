@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { reserveAlertBps } from "@closari/service";
 import {
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
@@ -15,15 +16,16 @@ describe("monitor reads", () => {
     const client = {
       readContract: async (a: { functionName: string; blockNumber?: bigint }) => {
         calls.push(a);
+        if (a.functionName === "limits") return [500, 2_000, 25];
         return a.functionName === "state" ? 0 : 1n;
       },
     } as unknown as PublicClient;
     const c = rpcMonitorChain(client, CONTRACTS);
-    await c.pool(7n);
+    expect((await c.pool(7n)).maxReservedBps).toBe(2_000);
     await c.markets([A(1), A(2)], 9n);
-    expect(calls.length).toBe(7 + 2 * 6);
-    expect(calls.slice(0, 7).every((x) => x.blockNumber === 7n)).toBe(true);
-    expect(calls.slice(7).every((x) => x.blockNumber === 9n)).toBe(true);
+    expect(calls.length).toBe(8 + 2 * 6);
+    expect(calls.slice(0, 8).every((x) => x.blockNumber === 7n)).toBe(true);
+    expect(calls.slice(8).every((x) => x.blockNumber === 9n)).toBe(true);
     calls.length = 0;
     expect(await c.steps?.(A(3), 11n)).toEqual({
       uiMultiplier: 1n,
@@ -98,9 +100,11 @@ describe("monitor rules (review fixes)", () => {
   test("a zero NAV with reserved capital alerts; nothing reserved does not", () => {
     expect(poolReserve({ reserved: 1n, navInstant: 0n }, 3_500)?.key).toBe("poolReserve");
     expect(poolReserve({ reserved: 0n, navInstant: 0n }, 3_500)).toBeNull();
-    // The launch pool of 100 USDC with a day of three markets of 3, and the same day in the smallest pool that lists it.
-    expect(poolReserve({ reserved: 9_000_000n, navInstant: 100_000_000n }, 3_500)).toBeNull();
-    expect(poolReserve({ reserved: 9_000_000n, navInstant: 60_000_000n }, 3_500)).toBeNull();
+    // The launch: six markets of 2 USDC and a limit of 20%. A pool of 100 is fine, and one below 72 wants a deposit.
+    const day = (navInstant: bigint) =>
+      poolReserve({ reserved: 12_000_000n, navInstant }, reserveAlertBps(undefined, 2_000));
+    expect([day(100_000_000n), day(72_000_000n)]).toEqual([null, null]);
+    expect(day(71_900_000n)?.key).toBe("poolReserve");
   });
 
   test("an unanswered second RPC is its own warn", () => {

@@ -1,18 +1,19 @@
-// The opening weeks: one market a stock of 3 USDC each, a pool of 100 USDC, a bounty fund of 5 USDC and a keeper with 0.003 ETH, at the
+// The opening weeks: one market for each of the launch's stocks, with the budget of contracts/config/assets.8453.json, a pool of 100 USDC, a bounty fund of 5 USDC and a keeper with 0.003 ETH, at the
 // price of gas on chain 8453 in December 2026. What a day costs, and what one transaction asks to have in the wallet.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
+  chain as launch,
   marketFactoryAbi,
   settlement,
   settlementOracleAbi,
-  stockTokenAllowListAbi,
 } from "@closari/core";
 import { type Contracts, discoverContracts, jsonLogger } from "@closari/service";
 import { type Address, createWalletClient, http, parseAbi, toHex, zeroAddress } from "viem";
 import { foundry } from "viem/chains";
+import assets from "../../../../contracts/config/assets.8453.json" with { type: "json" };
 import { loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
 import { createKeeper, type Keeper } from "../../src/keeper.ts";
@@ -24,10 +25,12 @@ const T0 = 1_795_608_000; // Wed 2026-11-25 07:00 ET
 const [WED, MON, TUE, WED2] = [20_782, 20_787, 20_788, 20_789];
 /** As many as strangers can make in a pool of 10,000 USDC at 10 USDC each. */
 const REQUESTS = 980;
-const STOCKS = ["NVDA", "TSLA", "PLTR"];
+const STOCKS = launch.LAUNCH_STOCKS.map((s) => s.ticker);
+const N = STOCKS.length;
+const BUDGET = BigInt(assets.budget);
 const BASE_FEE = 20_000_000n; // 0.02 gwei
 const WALLET = 3_000_000_000_000_000n; // 0.003 ETH
-const RESERVE = 500_000_000_000_000n; // MIN_BALANCE_WEI
+const RESERVE = 1_000_000_000_000_000n; // MIN_BALANCE_WEI
 const usdgAbi = parseAbi([
   "function mint(address to, uint256 amount)",
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -43,6 +46,8 @@ let node: ReturnType<typeof Bun.serve>;
 // Every day closes 5% up: no market ends in its tie band, whatever strikes the profile has.
 const rounds = new MockRounds({ plan: (q) => ({ price8: (q.refPrice8 * 105n) / 100n }) });
 const lines: string[] = [];
+/** What the keeper has asked its node for: each call in a batch counts, as Base's own public node counts them. */
+let calls = 0;
 const TRADER = acct(6);
 const STRANGER = acct(8);
 const log = jsonLogger((l) => lines.push(l), "debug");
@@ -98,7 +103,7 @@ async function idle(): Promise<ExecResult[]> {
     const { results } = await keeper.tick();
     all.push(...results);
     quiet = results.some((x) => x.status === "sent") ? 0 : quiet + 1;
-    if (all.length > 200) throw new Error("the keeper does not come to rest");
+    if (all.length > 300) throw new Error("the keeper does not come to rest");
   }
   expect(
     all
@@ -136,6 +141,7 @@ const withoutTip = (rpc: string) =>
         })
       ).json()) as Answer | Answer[];
       const methods = new Map([body].flat().map((x) => [x.id, x.method]));
+      calls += methods.size;
       const change = (a: Answer): Answer => {
         switch (methods.get(a.id)) {
           case "eth_maxPriorityFeePerGas":
@@ -172,15 +178,6 @@ beforeAll(async () => {
   await write(lock, factory, marketFactoryAbi, "setTemplate", [[0], []]);
   await write(lock, factory, marketFactoryAbi, "setListingBounty", [10_000n]);
   await write(lock, c.oracle, settlementOracleAbi, "setBounties", [20_000n, 10_000n]);
-  for (const t of tokens) {
-    const a = await read<Record<string, unknown>>(c.allowList, stockTokenAllowListAbi, "asset", [
-      t,
-    ]);
-    await write(lock, c.allowList, stockTokenAllowListAbi, "setAsset", [
-      t,
-      { ...a, budgetAbove: 3_000_000n, budgetRange: 3_000_000n },
-    ]);
-  }
   for (const a of [TRADER, acct(0)])
     await write(acct(0), usdg, usdgAbi, "mint", [a.address, 1_000_000_000n]);
   await write(acct(0), usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
@@ -195,7 +192,6 @@ beforeAll(async () => {
       MOCK_ROUNDS: "true",
       MAX_FEE_GWEI: "1",
       MIN_BALANCE_WEI: String(RESERVE),
-      RESERVED_ALERT_BPS: "1800",
       BOUNTY_CLAIM_MIN: "200000",
     }),
     { rounds, log },
@@ -223,7 +219,7 @@ test("the day before: the stocks that are not listed yet get one market each, an
   expect(await read<bigint>(c.pool, housePoolAbi, "navInstant")).toBeLessThan(110_000_000n);
 }, 300_000);
 
-test("a day of three markets, from the listing to the next one, for well under 0.0003 ETH", async () => {
+test("a day of all its markets, from the listing to the next one, for well under 0.0001 ETH a stock", async () => {
   for (const t of tokens) {
     const ms = await markets(t, MON);
     expect(ms.length).toBe(1);
@@ -232,7 +228,7 @@ test("a day of three markets, from the listing to the next one, for well under 0
       iLMSRMarketAbi,
       "config",
     );
-    expect([cfg.budget, cfg.edges.length]).toEqual([3_000_000n, 1]);
+    expect([cfg.budget, cfg.edges.length]).toEqual([BUDGET, 1]);
     await write(TRADER, usdg, usdgAbi, "approve", [ms[0], 2n ** 255n]);
     for (const outcome of [0, 1])
       await write(TRADER, ms[0] as Address, iLMSRMarketAbi, "buy", [
@@ -243,7 +239,7 @@ test("a day of three markets, from the listing to the next one, for well under 0
         zeroAddress,
       ]);
   }
-  expect(await read<bigint>(c.pool, housePoolAbi, "reserved")).toBe(9_000_000n);
+  expect(await read<bigint>(c.pool, housePoolAbi, "reserved")).toBe(BigInt(N) * BUDGET);
   const before = await balance();
   const paid = await read<bigint>(usdg, usdgAbi, "balanceOf", [keeper.address]);
   await chain.at(T0 + 5 * 86_400 + 9 * 3_600 + settlement.SETTLE_DELAY + 5); // Monday 16:05 ET
@@ -251,15 +247,20 @@ test("a day of three markets, from the listing to the next one, for well under 0
   const spent = before - (await balance());
 
   expect(count(rs)).toMatchObject({
-    settleClose: 3,
-    settle: 3,
-    distribute: 3,
-    sweep: 3,
-    claimMany: 3,
-    listDay: 3,
+    settleClose: N,
+    settle: N,
+    distribute: N,
+    sweep: N,
+    claimMany: N,
+    listDay: N,
     claimBounty: 1,
   });
   for (const t of tokens) expect((await markets(t, TUE)).length).toBe(1);
+  // At rest, with the next day listed: 25 calls a second are what one address gets there, and a tick comes every 15 seconds.
+  const before15 = calls;
+  await keeper.tick();
+  console.log(`a tick at rest: ${calls - before15} calls`);
+  expect(calls - before15).toBeLessThan(25 * 15);
   // The bounties of the days so far, out of a fund of 5 USDC.
   expect(await read<bigint>(usdg, usdgAbi, "balanceOf", [keeper.address])).toBeGreaterThan(paid);
 
@@ -273,10 +274,10 @@ test("a day of three markets, from the listing to the next one, for well under 0
       if (asked > most) [most, gas] = [asked, tx.gas];
     }
   console.log(
-    `a day of three markets: ${Number(spent) / 1e18} ETH; the largest transaction: a limit of ${gas} gas, ${Number(most) / 1e18} ETH`,
+    `a day of ${N} markets: ${Number(spent) / 1e18} ETH; the largest transaction: a limit of ${gas} gas, ${Number(most) / 1e18} ETH`,
     keeper.gasReport(),
   );
-  expect(spent).toBeLessThan(300_000_000_000_000n);
+  expect(spent).toBeLessThan(BigInt(N) * 100_000_000_000_000n);
   // Also with the wallet down to its reserve, and at MAX_FEE_GWEI with a full one.
   expect(most).toBeLessThan(RESERVE);
   expect(gas * 1_000_000_000n).toBeLessThan(WALLET);
@@ -340,7 +341,7 @@ test("at the reserve it goes on settling and listing, pays nobody, and says so",
   await chain.test.setBalance({ address: keeper.address, value: RESERVE - 1n });
   await chain.at(T0 + 7 * 86_400 + 9 * 3_600 + settlement.SETTLE_DELAY + 5); // Wednesday 16:05 ET
   const n = count(await idle());
-  expect(n).toMatchObject({ settleClose: 3, settle: 3, distribute: 3, sweep: 3, listDay: 3 });
+  expect(n).toMatchObject({ settleClose: N, settle: N, distribute: N, sweep: N, listDay: N });
   expect([n.claimMany, n.claimBounty, n.claimTreasury]).toEqual([undefined, undefined, undefined]);
   expect([...new Set(alerts())]).toEqual(["balance"]);
 }, 300_000);

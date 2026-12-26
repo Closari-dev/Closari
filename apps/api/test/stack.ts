@@ -1,5 +1,6 @@
 // One anvil chain with Closari deployed, two stakers past the 7-day warm-up, today's markets listed by the keeper,
 // the indexer caught up, and the API wired to all of it.
+
 import {
   clsrStakingAbi,
   exchangeCalendarAbi,
@@ -26,6 +27,7 @@ import { MockRounds } from "@closari/keeper/mock";
 import { discoverAll, type ServiceContracts } from "@closari/service";
 import { type Address, createWalletClient, getAbiItem, http, parseAbi } from "viem";
 import { foundry } from "viem/chains";
+import assets from "../../../contracts/config/assets.8453.json" with { type: "json" };
 import { createApp } from "../src/app.ts";
 import { loadApiConfig } from "../src/config.ts";
 import { type ApiDeps, openApi } from "../src/deps.ts";
@@ -50,8 +52,8 @@ export type Stack = {
   stop(): Promise<void>;
 };
 
-/** What the launch pool of 100 USDC allows: one market a stock, at the price of the listing, with 3 USDC. */
-export const SMALL = { strikeBps: [0], edgeBps: [], budget: 3_000_000n };
+/** What the launch pool of 100 USDC allows: one market a stock, at the price of the listing, with the budget of the launch's configuration. */
+export const SMALL = { strikeBps: [0], edgeBps: [], budget: BigInt(assets.budget) };
 
 /** `template`: the markets of the listed day; without it those of DeployLocal's usual settings. */
 export async function startStack(

@@ -1,5 +1,11 @@
 import { alertStore, getState, setState } from "@closari/db";
-import { ALERT_CODES, type AlertStore, alertRow, safeErrorText } from "@closari/service";
+import {
+  ALERT_CODES,
+  type AlertStore,
+  alertRow,
+  reserveAlertBps,
+  safeErrorText,
+} from "@closari/service";
 import type { Address } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
 import { getCursor, isHalted } from "../meta.ts";
@@ -273,7 +279,9 @@ export function monitorJobs(chain: MonitorChain, cheapEveryMs = 15_000): Job[] {
           const pool = await chain.pool(target);
           await run.raiseAndSettle("poolSolvency:", poolSolvency(pool));
           await run.raiseAndSettle("poolUnbooked", [poolUnbooked(pool)]);
-          await run.raiseAndSettle("poolReserve", [poolReserve(pool, ix.cfg.reservedAlertBps)]);
+          await run.raiseAndSettle("poolReserve", [
+            poolReserve(pool, reserveAlertBps(ix.cfg.reservedAlertBps, pool.maxReservedBps)),
+          ]);
         });
       await setState(ix.sql, "indexer.lastMonitor", Math.floor(Date.now() / 1_000));
       ix.beat?.("checks");

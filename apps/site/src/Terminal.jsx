@@ -723,8 +723,9 @@ function Desk({ asset, format, listing, requestedOutcome }) {
             </div>
             <MarketClock market={sampleDay} now={sampleNow} />
             <p className="settlement-caption">
-              Closari settles on the Chainlink price at the bell, accurate to
-              ±0.5%. A strike within 0.5% of it voids the market. The exchange’s
+              Closari settles on the Chainlink price at the bell, usually
+              within 0.5% of the exchange’s closing price. A strike within 0.5%
+              of the settlement price voids the market. The exchange’s
               closing print may differ.
             </p>
             <button

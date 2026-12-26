@@ -9,6 +9,7 @@ import manifest from "../../../../infra/launch/manifest.example.json" with { typ
 import {
   baseFeeBps,
   contract,
+  example,
   launch,
   launchMarket,
   marketBudget,
@@ -18,6 +19,7 @@ import {
   strikeLevels,
   universe,
 } from "../../src/markets.js";
+import { chapters } from "../../src/stories.js";
 
 const { Dec } = lmsr;
 const ROOT = join(import.meta.dir, "..", "..", "..", "..");
@@ -79,7 +81,7 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect(manifest.template).toEqual({ strikeBps: [0], edgeBps: [] });
     expect(manifest.pool.openingAmount).toBe(String(launch.pool * 1e6));
     expect(manifest.assets.NVDA.tickPrice8).toBe(launch.tick * 1e8);
-    expect(Object.keys(manifest.assets)).toEqual(["NVDA", "TSLA", "PLTR"]);
+    expect(Object.keys(manifest.assets)).toEqual(launch.tickers);
   });
 
   test("the strike is the price at listing, rounded to the tick", () => {
@@ -87,33 +89,46 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     for (const text of [README, STORIES]) expect(text).toContain("above $187.00");
   });
 
-  test("the README, the case study and the strike note show what the contract charges", () => {
+  test("the texts' example is what the contract charges, and the README says the same", () => {
     const total = buy.cost + buy.fee(FEE);
-    const [cost, sum, fee] = [two(buy.cost), two(total), buy.fee(FEE).toFixed(4)];
-    const after = `${(buy.after * 100).toFixed(1)}¢`;
+    const tie = 2 * (nvda.opening[1] as number); // a tie pays the opening price, whatever was paid
+    expect(example).toMatchObject({
+      cost: two(buy.cost),
+      fee: buy.fee(FEE).toFixed(4),
+      total: two(total),
+      average: `${Math.round((buy.cost / 2) * 100)}¢`,
+      after: `${(buy.after * 100).toFixed(1)}¢`,
+      gain: two(2 - total),
+      tie: two(tie),
+      tieLess: two(buy.cost - tie),
+      lateFee: two(buy.fee(FEE + RAMP)),
+    });
     expect(README).toContain(
-      `buying 2 YES costs ${cost} USDC plus the 0.25% launch fee of ${fee} USDC`,
+      `buying 2 YES costs ${example.cost} USDC plus the 0.25% launch fee of ${example.fee} USDC`,
     );
     expect(README).toContain(`and moves YES to about ${two(buy.after)}`);
-    expect(README).toContain(`pays up to ${two(buy.fee(FEE + RAMP))} USDC in fees`);
-    expect(STORIES).toContain(`A ${sum} USDC ticket`);
-    expect(STORIES).toContain(`A 2-share buy costs ${cost} USDC before fees`);
-    expect(STORIES).toContain(`not ${two(2 * Number(two(nvda.opening[1] as number)))}`);
-    expect(STORIES).toContain(`fee adds ${fee} USDC`);
-    expect(STORIES).toContain(`the entry cost at ${sum} USDC`);
-    expect(STORIES).toContain(`the next Yes quote at about ${after}`);
-    expect(STORIES).toContain(`leaves a gain of ${two(2 - total)} USDC`);
-    expect(STORIES).toContain(`loses the ${sum} USDC paid`);
-    // A tie pays the opening price, whatever was paid.
-    const tie = 2 * (nvda.opening[1] as number);
-    expect(STORIES).toContain(`so the ticket gives back ${two(tie)} USDC and the ${fee} USDC fee`);
-    expect(STORIES).toContain(`That is ${two(buy.cost - tie)} USDC less than the shares cost`);
-    expect(EDITORIAL).toContain(`costs about ${cost} USDC before fees`);
-    expect(EDITORIAL).toContain(`${Math.round((buy.cost / 2) * 100)}¢ a share on average`);
-    expect(EDITORIAL).toContain(`the total still rounds to ${sum} USDC`);
-    expect(EDITORIAL).toContain(`quotes Yes at about ${after}`);
-    expect(EDITORIAL).toContain(`would add up to ${two(buy.fee(RAMP))} USDC`);
+    expect(README).toContain(`pays up to ${example.lateFee} USDC in fees`);
     expect(FEE).toBe(25);
+  });
+
+  test("the case study and the liquidity chapter take the example, not numbers of their own", () => {
+    const text = (slug: string) => JSON.stringify(chapters.find((c) => c.slug === slug));
+    const study = text("case-study");
+    for (const words of [
+      `A ${example.total} USDC ticket`,
+      `A 2-share buy costs ${example.cost} USDC before fees, not ${example.tie}: the market holds only ${launch.budget} USDC`,
+      `fee adds ${example.fee} USDC`,
+      `the entry cost at ${example.total} USDC`,
+      `the next Yes quote at about ${example.after}`,
+      `leaves a gain of ${example.gain} USDC`,
+      `so the ticket gives back ${example.tie} USDC and the ${example.fee} USDC fee`,
+      `That is ${example.tieLess} USDC less than the shares cost`,
+    ])
+      expect(study).toContain(words);
+    expect(text("liquidity")).toContain(`each market gets ${launch.budget} USDC`);
+    // An amount written by hand would survive a change of the launch.
+    for (const source of [STORIES, EDITORIAL])
+      expect(source).not.toMatch(/\b[1-9]\.\d\d USDC(?! against)(?<!2\.00 USDC)|\b[2-9] USDC\b/);
   });
 
   test("what 1 USDC does to the price", () => {
@@ -122,9 +137,11 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     const shares = nvda.b * Math.log(1 + Math.expm1(1 / nvda.b) / p);
     const after = nvda.buy(1, shares);
     expect(after.cost).toBeCloseTo(1, 4);
-    expect([Math.round(p * 100), Math.round(after.after * 100)]).toEqual([51, 61]);
-    expect(README).toContain("A buy of 1 USDC moves it from 0.51 to about 0.61.");
-    expect(STORIES).toContain("1 USDC of Yes moves the price from 51¢ to about 61¢");
+    const cents = (x: number) => `${Math.round(x * 100)}¢`;
+    expect([example.yes, example.afterOneUsdc]).toEqual([cents(p), cents(after.after)]);
+    expect(README).toContain(
+      `A buy of 1 USDC moves it from ${two(p)} to about ${two(after.after)}.`,
+    );
   });
 
   test("the depth: b from the budget and the lowest opening price", () => {
@@ -132,12 +149,15 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect(README).toContain(
       `opens at about ${two(yes)} and ${two(no)}, so it has b ≈ ${nvda.b.toFixed(1)} shares`,
     );
-    expect(README).toContain("can lose at most 3 USDC");
+    expect(README).toContain(`can lose at most ${launch.budget} USDC`);
     expect(README).toContain(
-      "A pool of 100 USDC from the team, open to others up to a cap, and 3 USDC for each market.",
+      `A pool of ${launch.pool} USDC from the team, open to others up to a cap, and ${launch.budget} USDC for each market.`,
     );
-    expect(EDITORIAL).toContain(`at about ${Math.round(yes * 100)}¢ and ${Math.round(no * 100)}¢`);
-    expect(EDITORIAL).toContain(`liquidity parameter of about ${nvda.b.toFixed(1)} shares`);
+    expect([example.no, example.yesUsdc, example.shares]).toEqual([
+      `${Math.round(no * 100)}¢`,
+      two(yes),
+      nvda.b.toFixed(1),
+    ]);
     expect(LAUNCH.b).toBeCloseTo(nvda.b, 4);
     expect(quote(LAUNCH, [], 0, 2, "Buy")?.total).toBeCloseTo(buy.cost + buy.fee(FEE), 5);
     for (const text of [README, EDITORIAL, STORIES])
@@ -158,7 +178,7 @@ describe("the worked example: 2 Yes shares of the launch market on NVDA", () => 
     expect(paperTemplate).toContain(`seven markets a stock with ${marketBudget} USDC each`);
     expect(paperTemplate).toContain(`one market a stock with ${launch.budget} USDC`);
     expect(strikeLevels.length + 1).toBe(7);
-    expect(STORIES).toContain(paperTemplate);
+    expect(JSON.stringify(chapters)).toContain(paperTemplate);
     for (const f of ["Terminal.jsx", "MarketInstruments.jsx"])
       expect(file(`apps/site/src/${f}`)).toContain("{paperTemplate}");
   });

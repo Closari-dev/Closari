@@ -76,6 +76,7 @@ describe("ALERT_CODES", () => {
         "stepListEnded",
         "stockMismatch",
         "stockTwice",
+        "stockTouched",
         "chainVeryLate",
         "feedUnreadable",
         "feedAccessController",
@@ -105,12 +106,7 @@ describe("ALERT_CODES", () => {
         "multiplierChanged",
       ].sort() as AlertCode[],
     );
-    expect(of("info")).toEqual([
-      "leftOutOpen",
-      "multiplierStep",
-      "poolUnbooked",
-      "proofLevelSameBlock",
-    ]);
+    expect(of("info")).toEqual(["multiplierStep", "poolUnbooked", "proofLevelSameBlock"]);
   });
 
   test("meaning and action are filled in, and an action is one sentence", () => {

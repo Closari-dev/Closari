@@ -27,7 +27,7 @@ describe("loadConfig", () => {
     expect(c.logChunkBlocks).toBe(10_000n);
     expect(c.rpcBatchSize).toBe(100);
     expect(c.txTimeoutSeconds).toBe(120);
-    expect(c.reservedAlertBps).toBe(3_500);
+    expect(c.reservedAlertBps).toBeUndefined();
     expect(c.startBlock).toBeUndefined();
     expect(c.mockRounds).toBe(true);
     expect(loadConfig({ ...base, MOCK_ROUNDS: undefined }).mockRounds).toBe(false);

@@ -10,8 +10,8 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ServiceConfigError } from "./env.ts";
-import { rpcHttp } from "./rpc.ts";
-import { type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
+import { LAST_LIMIT_TRIES, rpcHttp } from "./rpc.ts";
+import { type RpcName, type TwoRpcs, twoRpcs } from "./two-rpcs.ts";
 
 export type Contracts = {
   factory: Address;
@@ -41,13 +41,16 @@ export async function connect(
   cfg: ConnectConfig,
   opts: { headTimeoutMs?: number } = {},
 ): Promise<Clients> {
-  const batched = (url: string, retryCount: number) =>
-    rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount });
+  const batched = (url: string, retryCount: number, limitTries?: number) =>
+    rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount, limitTries });
   // Only when both have failed is there another round.
   const two = cfg.rpcUrl2
-    ? twoRpcs({ primary: batched(cfg.rpcUrl, 0), secondary: batched(cfg.rpcUrl2, 0) })
+    ? twoRpcs(
+        { primary: batched(cfg.rpcUrl, 0), secondary: batched(cfg.rpcUrl2, 0, LAST_LIMIT_TRIES) },
+        { transactions: cfg.txRpc },
+      )
     : undefined;
-  const transport = two?.transport ?? batched(cfg.rpcUrl, 2);
+  const transport = two?.transport ?? batched(cfg.rpcUrl, 2, LAST_LIMIT_TRIES);
   // One short try: these answer whether an RPC is there now, once a tick.
   const alone = (url: string) =>
     createPublicClient({
@@ -106,6 +109,8 @@ export type ConnectConfig = {
   rpcUrl2?: string;
   privateKey: Hex;
   rpcBatchSize: number;
+  /** Which RPC is asked before the other for nonces, sends and receipts. */
+  txRpc?: RpcName;
 };
 
 export type ReadClients = {
@@ -125,10 +130,15 @@ export async function connectRead(cfg: {
   /** Fail at once when the RPC takes no more requests: the API answers visitors, and has a pace of its own. */
   impatient?: boolean;
 }): Promise<ReadClients> {
-  const of = (url: string, retryCount: number) =>
-    rpcHttp(url, { batchSize: cfg.rpcBatchSize, retryCount, impatient: cfg.impatient });
+  const of = (url: string, retryCount: number, limitTries?: number) =>
+    rpcHttp(url, {
+      batchSize: cfg.rpcBatchSize,
+      retryCount,
+      impatient: cfg.impatient,
+      limitTries,
+    });
   const two = cfg.rpcUrl2
-    ? twoRpcs({ primary: of(cfg.rpcUrl, 0), secondary: of(cfg.rpcUrl2, 0) })
+    ? twoRpcs({ primary: of(cfg.rpcUrl, 0), secondary: of(cfg.rpcUrl2, 0, LAST_LIMIT_TRIES) })
     : undefined;
   const one = (url: string) => createPublicClient({ transport: of(url, 1) }) as PublicClient;
   const alone = cfg.rpcUrl2 ? one(cfg.rpcUrl) : undefined;
@@ -141,7 +151,7 @@ export async function connectRead(cfg: {
     throw new ServiceConfigError("rpc", [
       `the two RPCs serve different chains (${ids[0]}, ${ids[1]})`,
     ]);
-  const transport = two?.transport ?? of(cfg.rpcUrl, 2);
+  const transport = two?.transport ?? of(cfg.rpcUrl, 2, LAST_LIMIT_TRIES);
   const chainId = ids[0] ?? ids[1] ?? (await createPublicClient({ transport }).getChainId());
   two?.serves(chainId);
   two?.proven("primary", ids[0] !== undefined);

@@ -257,7 +257,7 @@ function Study({ story }) {
             {
               [
                 "Buying and selling end when the US market opens. The market keeps its reserved budget.",
-                "The last Chainlink round written at or before the bell sets the price, accurate to ±0.5%.",
+                "The last Chainlink round written at or before the bell sets the price, usually within 0.5% of the exchange’s closing price.",
                 "If nobody settled a stock within two hours of the bell, or a guard refused its price, its markets void for the day.",
               ][setting]
             }
