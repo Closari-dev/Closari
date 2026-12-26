@@ -16,7 +16,7 @@
       "manifestSha256": "7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014"
     },
     "contracts": {
-      "commit": "d01f081c4d7195528993e8d5f24592c5fc38ece2",
+      "commit": "4e8c3e8a543ea273ebb15e81ae2aef36a33c0b7f",
       "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2"
     }
   },
@@ -406,7 +406,10 @@
       "ticker": "INTC",
       "iso": "2026-10-30"
     },
-    "otherSide": 0
+    "withWinner": 474,
+    "otherSide": 0,
+    "ties": 92,
+    "tiesOtherSide": 16
   },
   "notMeasured": [
     "The bounties and the gas of a day.",
