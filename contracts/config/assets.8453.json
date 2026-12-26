@@ -2,21 +2,29 @@
   "tickers": [
     "NVDA",
     "TSLA",
-    "AAPL",
     "AMZN",
     "GOOGL",
-    "META"
+    "INTC",
+    "MSTR"
   ],
-  "tickPrice8": 50000000,
+  "tickPrice8": {
+    "NVDA": 50000000,
+    "TSLA": 50000000,
+    "AMZN": 50000000,
+    "GOOGL": 50000000,
+    "INTC": 10000000,
+    "MSTR": 10000000,
+    "PLTR": 50000000
+  },
   "tieBandBps": 50,
   "budget": 2000000,
   "volBps": {
     "NVDA": 300,
     "TSLA": 380,
-    "AAPL": 160,
     "AMZN": 190,
     "GOOGL": 175,
-    "META": 220,
+    "INTC": 350,
+    "MSTR": 580,
     "PLTR": 410
   },
   "assets": {
@@ -28,10 +36,6 @@
       "token": "0xb2000000000000000000001e800a7f5189430cD0",
       "clFeed": "0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4"
     },
-    "AAPL": {
-      "token": "0xb200000000000000000000C2e324d24d7eEcd1fb",
-      "clFeed": "0x787f13dEa48Db0897CbCDD985de77809D837F988"
-    },
     "AMZN": {
       "token": "0xb200000000000000000000d9192b6B456483C2E8",
       "clFeed": "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295"
@@ -40,9 +44,13 @@
       "token": "0xb2000000000000000000002D0BA3164cc74f58B7",
       "clFeed": "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2"
     },
-    "META": {
-      "token": "0xb2000000000000000000008bC8786B856E61707C",
-      "clFeed": "0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D"
+    "INTC": {
+      "token": "0xB2000000000000000000004AFF16039bA04bdFBc",
+      "clFeed": "0xAB657C39bac0D5886250D70849e2E3E008F2EECB"
+    },
+    "MSTR": {
+      "token": "0xb2000000000000000000004884b426556b92883d",
+      "clFeed": "0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a"
     },
     "PLTR": {
       "token": "0xb2000000000000000000007d16372840dF4dAbbe",

@@ -224,11 +224,13 @@ contract SmallPoolTest is SmallPoolFixture {
         assertTrue(factory.listDay(stocks[5], FRI)[0] != address(0));
     }
 
-    /// Every price from 50 to 5,000 USD opens the one market, for each launch stock, with b of 2 shares or more.
+    /// Every price from 100 to 10,000 strike steps opens the one market, for each launch stock, with b of 2 shares or more:
+    /// 50 to 5,000 USD at a step of 0.50, 10 to 1,000 USD at 0.10.
     function testFuzz_everyPriceOpens(uint256 ref, uint8 which) public view {
-        int256 ref8 = int256(bound(ref, 50e8, 5_000e8));
-        int64[] memory strike = StrikeMath.positional(ref8, new int16[](1), TICK);
-        uint256[] memory prior = PriorMath.floorNormalize(PriorMath.raw(ref8, strike, volBps[which % STOCKS]));
+        uint256 k = which % STOCKS;
+        int256 ref8 = int256(bound(ref, 100 * uint256(ticks[k]), 10_000 * uint256(ticks[k])));
+        int64[] memory strike = StrikeMath.positional(ref8, new int16[](1), ticks[k]);
+        uint256[] memory prior = PriorMath.floorNormalize(PriorMath.raw(ref8, strike, volBps[k]));
         uint256 b = PriorMath.liquidity(2e6, prior);
         assertGe(b, 2e6);
     }

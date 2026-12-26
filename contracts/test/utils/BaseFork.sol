@@ -50,6 +50,10 @@ abstract contract BaseFork is Test {
         return vm.parseJsonAddress(cfg, string.concat(".assets.", ticker, ".clFeed"));
     }
 
+    function _tick(string memory ticker) internal view returns (uint32) {
+        return uint32(vm.parseJsonUint(cfg, string.concat(".tickPrice8.", ticker)));
+    }
+
     function _registry() internal view returns (address) {
         return vm.parseJsonAddress(chainCfg, ".oracleRegistry.address");
     }
