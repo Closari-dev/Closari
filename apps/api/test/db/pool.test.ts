@@ -93,7 +93,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     expect(poolReturn.note).toContain("not annualised and not a forecast");
   });
 
-  describe("USDG that the depositor booked without new shares is no profit", () => {
+  describe("USDC that the depositor booked without new shares is no profit", () => {
     beforeEach(async () => {
       await empty.sql`delete from pool_events`;
     });
@@ -196,7 +196,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       return [d.status, d.cap, d.room];
     };
     test("open, full, closed, frozen, not read", async () => {
-      // The stub's pool is worth 301,000 USDG for deposits.
+      // The stub's pool is worth 301,000 USDC for deposits.
       expect(await state({})).toEqual(["open", "310000000000", "9000000000"]);
       expect(await state({ depositCap: 301_000_000_001n })).toEqual(["open", "301000000001", "1"]);
       expect(await state({ depositCap: 301_000_000_000n })).toEqual(["full", "301000000000", "0"]);
@@ -242,7 +242,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
       expect(above).toBeGreaterThan(0n);
       await template([-150, 150], [-150, 150], 900_001);
       expect((await get(seeded)).deposits.dayBudget).toBe((2n * above + range).toString());
-      // The launch of 100 USDG: one strike and no range.
+      // The launch of 100 USDC: one strike and no range.
       await template([0], [], 900_002);
       const one = await get(seeded);
       expect(one.deposits.dayBudget).toBe(above.toString());
@@ -285,7 +285,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
 
     test("a deposit comes with its least shares, an exact approval and everything that has to be read", async () => {
       const { data: d } = await build(deposit("100000000"));
-      // 100 USDG at 301,000 USDG for 300,000 shares.
+      // 100 USDC at 301,000 USDC for 300,000 shares.
       const q = poolMath.depositQuote(await stubChain().pool(), 100_000_000n);
       expect([d?.expectedShares, d?.worthAfter]).toEqual(["99667774", "99667884"]);
       // 99.9% of the shares now.
@@ -338,7 +338,7 @@ describe.skipIf(noPg())("the pool page's fields", () => {
     });
 
     test("a price stretched by open trades is refused with its figures, and the pool answer shows it", async () => {
-      // 1,000 USDG into a pool of 200 whose best case and worst case lie 67 apart.
+      // 1,000 USDC into a pool of 200 whose best case and worst case lie 67 apart.
       const stretched = poolWith({
         totalSupply: 200_000_000n,
         navInstant: 133_124_000n,

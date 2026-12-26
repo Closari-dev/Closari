@@ -38,7 +38,7 @@ export const poolGet = proc({
     const nps = (nav: bigint, supply: bigint) => (supply > 0n ? (nav * E6) / supply : null);
     const nowI = nps(p.navInstant, p.totalSupply);
     const nowD = nps(p.navDeposit, p.totalSupply);
-    // USDG that the depositor booked without new shares (bookTransfer) raises the value per share and is no profit.
+    // USDC that the depositor booked without new shares (bookTransfer) raises the value per share and is no profit.
     // It is taken out as if it had been a deposit at that moment: what the pool is worth later counts for the part
     // that it was worth before the booking. A plain subtraction would show a loss of more than everything when the
     // bookings are bigger than the pool.
@@ -184,13 +184,13 @@ export const poolGet = proc({
         days7: await at("7 days"),
         days30: await at("30 days"),
         sinceStart: await at(null),
-        note: "past changes over the stated windows, without USDG that the depositor booked for no new shares; not annualised and not a forecast",
+        note: "past changes over the stated windows, without USDC that the depositor booked for no new shares; not annualised and not a forecast",
       },
       poolReturn: {
         days7: await returnOver(7),
         days30: await returnOver(30),
         sinceLaunch: returnBetween(launch),
-        note: "measured between two moments when every traded market was settled, without USDG that the depositor booked for no new shares; not annualised and not a forecast",
+        note: "measured between two moments when every traded market was settled, without USDC that the depositor booked for no new shares; not annualised and not a forecast",
       },
       // A market costs the pool its budget at most, so a day costs it at most the budgets of that day's markets.
       dayLoss: day
@@ -205,7 +205,7 @@ export const poolGet = proc({
             ? change(nowI, launchPrice, withoutBookings(launch.block, p.block, "nav_instant"))
                 .changeBps
             : null,
-        note: "USDG per share, at the value for withdrawals and before the exit fee; the change leaves out USDG that the team booked for no new shares; not annualised and not a forecast",
+        note: "USDC per share, at the value for withdrawals and before the exit fee; the change leaves out USDC that the team booked for no new shares; not annualised and not a forecast",
       },
       deposits: {
         status: deposits.status,
@@ -215,7 +215,7 @@ export const poolGet = proc({
         freezeFrom: deposits.freezeFrom,
         reopensAfter: deposits.reopensAfter,
         dayBudget: budget === null ? null : budget.toString(),
-        /** What 100 USDG would be worth right after a deposit now: less while open trades stretch the price. */
+        /** What 100 USDC would be worth right after a deposit now: less while open trades stretch the price. */
         entry: {
           assets: ENTRY_SAMPLE.toString(),
           worth: entry.worth.toString(),

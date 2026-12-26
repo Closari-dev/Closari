@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { chain } from "@closari/core";
 import { contractAt, fakeRpc } from "@closari/service/testing";
 
 const HOOK = "https://hooks.check.invalid/services/T0k3nT0k3n";
@@ -11,7 +12,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   for (const r of [a, b]) {
-    Object.assign(r, { chainId: 4663, age: 1, balance: 10n ** 18n, deployed: true, broken: false });
+    Object.assign(r, { chainId: 8453, age: 1, balance: 10n ** 18n, deployed: true, broken: false });
     r.asked.clear();
   }
 });
@@ -44,11 +45,11 @@ async function check(env: Record<string, string>, ...args: string[]) {
 
 describe("keeper --check", () => {
   test("passes, ends, sends nothing, and shows no setting", async () => {
-    const r = await check(env(), "4663");
+    const r = await check(env(), "8453");
     expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
     expect(r.out).toContain("keeper check passed");
     a.balance = 6n * 10n ** 16n;
-    expect((await check(env(), "4663")).out).toContain("(0.0600 ETH, better 0.1000 ETH)");
+    expect((await check(env(), "8453")).out).toContain("(0.0600 ETH, better 0.1000 ETH)");
     expect(r.out).toMatch(/gas money of 0x[0-9a-fA-F]{40} \(1\.0000 ETH\)/);
     expect(r.out).not.toMatch(/Pr0vider|T0k3n|5e5e5e|check\.invalid/);
     for (const x of [a, b])
@@ -58,28 +59,36 @@ describe("keeper --check", () => {
   }, 30_000);
 
   test("a stock without a date in the list of ex-days is a fault on the live chain", async () => {
-    const nvda = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";
-    const known = await check(env({ TOKENS: nvda }), "4663");
+    const nvda = `0x${"1f".repeat(20)}`;
+    const other = `0x${"12".repeat(20)}`;
+    for (const r of [a, b])
+      r.stocks = {
+        [nvda]: chain.LAUNCH_STOCKS[0]?.token as string,
+        [other]: `0x${"13".repeat(20)}`,
+      };
+    const known = await check(env({ TOKENS: nvda }), "8453");
     expect([known.missing, known.code]).toEqual([[], 0]);
     expect(known.out).toMatch(/the known ex-days of TOKENS \(NVDA until \d{4}-\d\d-\d\d\)/);
-    const other = `0x${"12".repeat(20)}`;
-    const r = await check(env({ TOKENS: `${nvda},${other}` }), "4663");
+    // The line names both addresses: the one in the settings and the stock token behind it.
+    expect(known.out).toContain(`the stocks behind TOKENS (`);
+    expect(known.out).toContain(` is ${chain.LAUNCH_STOCKS[0]?.token}`);
+    const r = await check(env({ TOKENS: `${nvda},${other}` }), "8453");
     expect([r.missing.length, r.code]).toEqual([1, 1]);
-    expect(r.missing[0]).toContain(other);
-    expect(r.missing[0]).not.toContain(nvda);
+    expect(r.missing[0]?.toLowerCase()).toContain(`${other} stands for 0x13`);
+    expect(r.missing[0]).toContain("not in LAUNCH_STOCKS");
     // The test network has tokens of its own.
     a.chainId = b.chainId = 31337;
     expect((await check(env({ TOKENS: other }), "31337")).missing).toEqual([]);
   }, 30_000);
 
   test("no heartbeat is a notice and no fault; one that is set is never shown", async () => {
-    const none = await check(env(), "4663");
+    const none = await check(env(), "8453");
     expect(none.out).toContain("  notice   no heartbeat: without HEARTBEAT_URL nobody outside");
     expect([none.missing, none.code]).toEqual([[], 0]);
-    const set = await check(env({ HEARTBEAT_URL: "https://beat.check.invalid/T0k3n" }), "4663");
+    const set = await check(env({ HEARTBEAT_URL: "https://beat.check.invalid/T0k3n" }), "8453");
     expect(set.out).toContain("  notice   HEARTBEAT_URL is set (nothing was sent)");
     expect([set.missing, set.code]).toEqual([[], 0]);
-    const bad = await check(env({ HEARTBEAT_URL: "http://beat.check.invalid/T0k3n" }), "4663");
+    const bad = await check(env({ HEARTBEAT_URL: "http://beat.check.invalid/T0k3n" }), "8453");
     expect(bad.missing[0]).toEndWith("HEARTBEAT_URL must be an https URL without a user");
     expect(set.out + bad.out + set.err + bad.err).not.toMatch(/T0k3n|check\.invalid/);
   }, 60_000);
@@ -87,7 +96,7 @@ describe("keeper --check", () => {
   test("names everything that does not hold in one run", async () => {
     b.age = 600;
     a.balance = 49n * 10n ** 15n;
-    const r = await check(env({ ALERT_WEBHOOK_URL: "" }), "4663");
+    const r = await check(env({ ALERT_WEBHOOK_URL: "" }), "8453");
     expect(r.code).toBe(1);
     expect(r.missing).toHaveLength(3);
     expect(r.missing[0]).toMatch(/RPC_URL_SECONDARY: its newest block is 60\d s old/);
@@ -98,15 +107,15 @@ describe("keeper --check", () => {
   test("the wanted chain decides which settings are needed, whatever the RPC serves", async () => {
     a.chainId = b.chainId = 31337;
     const { MAX_FEE_GWEI: _, ...rest } = env();
-    const r = await check(rest, "4663");
-    expect(r.missing[0]).toContain("MAX_FEE_GWEI is required on chain 4663");
-    const wrong = await check(env(), "4663");
-    expect(wrong.missing.join()).toContain("RPC_URL: it serves chain 31337, not 4663");
+    const r = await check(rest, "8453");
+    expect(r.missing[0]).toContain("MAX_FEE_GWEI is required on chain 8453");
+    const wrong = await check(env(), "8453");
+    expect(wrong.missing.join()).toContain("RPC_URL: it serves chain 31337, not 8453");
     expect((await check(env(), "mainnet")).missing.join()).toContain("must be a chain id");
   }, 30_000);
 
   test("a key that belongs to another service", async () => {
-    const r = await check(env({ DATABASE_URL: "postgres://closari_api:x1x2x3@h/closari" }), "4663");
+    const r = await check(env({ DATABASE_URL: "postgres://closari_api:x1x2x3@h/closari" }), "8453");
     expect(r.missing[0]).toContain("DATABASE_URL is not the keeper's");
     expect(r.out).not.toContain("x1x2x3");
   }, 30_000);

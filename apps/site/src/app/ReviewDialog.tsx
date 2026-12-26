@@ -33,19 +33,22 @@ import { requireAllowed } from "../live/geo.ts";
 import type { MarketView } from "../live/markets.ts";
 import { moveWarning } from "../live/size.ts";
 import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
-import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
+import { SENT_TEXT, type TxStep } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
 import { OTHER_VOIDS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../voids.js";
 import { useLive } from "./context.ts";
 import type { Review } from "./LiveTicket.tsx";
 
 // Verbatim from the paper review in Terminal.jsx.
-const WIN_SENTENCE = "A winning share pays 1 USDG. A losing share pays 0. ";
+const WIN_SENTENCE = "A winning share pays 1 USDC. A losing share pays 0. ";
 
 const WALLET_PATH =
-  "Sent from your wallet. Your wallet shows the most the network fee can be; gas that is not used is not paid.";
+  "Sent from your wallet, which shows its estimate of the network fee before you confirm.";
 const FALLBACK_PATH =
-  "Send from your wallet. It shows the most the network fee can be; gas that is not used is not paid.";
+  "Send from your wallet. It shows its estimate of the network fee before you confirm.";
+
+const SMART_WALLET =
+  "This account has code of its own (a smart wallet), and USDC may refuse its signature. The order goes from your wallet as a normal transaction instead.";
 
 /** An order under review together with the market as it was when the review opened. */
 export type ReviewItem = { r: Review; view: MarketView };
@@ -71,13 +74,13 @@ function stepText(s: TxStep): string {
     case "wallet":
       return "waiting for the wallet";
     case "sent":
-      return "sent, waiting for a block";
+      return "sent, waiting for confirmation";
     case "confirmed":
       return s.block !== null ? `confirmed in block ${s.block}` : "done";
     case "cancelled":
       return "cancelled in the wallet";
     case "unknown":
-      return "not confirmed yet";
+      return s.hash ? "sent, waiting for confirmation" : "not confirmed yet";
     default:
       return s.error ?? s.status;
   }
@@ -133,7 +136,22 @@ export default function ReviewDialog({
   const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
   // The quote asked for when this review opened; null when it did not come.
   const [fresh, setFresh] = useState<{ item: ReviewItem; q: Quote | null } | null>(null);
-  const relayOn = !!status?.relay.enabled && !status.relay.paused;
+  // The flow asks the same again before it sends (flows.ts); this is for the line that says how the order goes.
+  const [hasCode, setHasCode] = useState(false);
+  const account = wallet?.status === "connected" ? wallet.account : null;
+  useEffect(() => {
+    setHasCode(false);
+    if (!account || !item) return;
+    let alive = true;
+    reader.getCode({ address: account }).then(
+      (code) => alive && setHasCode(code !== undefined && code !== "0x"),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [reader, account, item]);
+  const relayOn = !!status?.relay.enabled && !status.relay.paused && !hasCode;
 
   // A new review starts clean; closing (item null) also stops any intent polling below.
   useEffect(() => {
@@ -379,9 +397,11 @@ export default function ReviewDialog({
       ? FALLBACK_PATH
       : buying && relayAllowed && phase.kind === "idle"
         ? relayPathText(status?.usdg.mode ?? null)
-        : buying && least !== null
-          ? `Orders under ${formatUsdg(least)} are too small to be gas-free. ${WALLET_PATH}`
-          : WALLET_PATH;
+        : buying && hasCode
+          ? `${SMART_WALLET} ${WALLET_PATH}`
+          : buying && least !== null
+            ? `Orders under ${formatUsdg(least)} are too small to be gas-free. ${WALLET_PATH}`
+            : WALLET_PATH;
 
   const endButtons = (
     <div className="live-desk-actions">
@@ -398,7 +418,7 @@ export default function ReviewDialog({
   if (phase.kind === "unknown") {
     body = (
       <div className="live-desk-refusal" role="alert">
-        <p>{UNKNOWN_TEXT}</p>
+        <p>{SENT_TEXT}</p>
         <TxHash hash={phase.hash} explorerUrl={cfg.explorerUrl} />
         {endButtons}
       </div>
@@ -430,6 +450,7 @@ export default function ReviewDialog({
           </>
         )}
         {(signedState === "expired" ||
+          signedState === "late" ||
           signedState === "reverted" ||
           signedState === "unknown" ||
           signedState === "used") &&

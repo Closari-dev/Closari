@@ -393,7 +393,7 @@ export function feeShare(fee: bigint, gross: bigint): string {
   return `${s.slice(0, -2)}.${s.slice(-2)}%`;
 }
 
-/** The value of `shares` at a WAD mark, in USDG base units. */
+/** The value of `shares` at a WAD mark, in USDC base units. */
 export function markValue(shares: bigint, markWad: bigint): bigint {
   return (shares * markWad) / WAD;
 }
@@ -530,12 +530,12 @@ export function tooSmallToRelay(
 }
 
 /**
- * The review's path line for a relayed buy. Gas-free only when USDG signs with EIP-3009: in Permit2
- * mode (or before the API has probed USDG) an exact Permit2 approval may be sent from the wallet first.
+ * The review's path line for a relayed buy. Gas-free only when USDC signs with EIP-3009: in Permit2
+ * mode (or before the API has probed USDC) an exact Permit2 approval may be sent from the wallet first.
  */
 export function relayPathText(usdgMode: "eip3009" | "permit2" | "unknown" | null): string {
   if (usdgMode === "eip3009") return "Signed order, sent by the Closari relayer: no gas from you";
-  return "Signed order, sent by the Closari relayer. If USDG first needs a Permit2 approval, your wallet sends it and shows its network fee.";
+  return "Signed order, sent by the Closari relayer. If USDC first needs a Permit2 approval, your wallet sends it and shows its network fee.";
 }
 
 export const UNCONFIRMED_TEXT =
@@ -689,6 +689,7 @@ export type SignedState =
   | "filled" // the site proved the fill on its own RPC (§6.4 relay receipt): done
   | "used" // the authorization was used or replaced: never resend
   | "offer" // nothing was broadcast and it is still valid: "Send this signed order from your wallet"
+  | "late" // nothing was broadcast, and the chain's clock is behind real time: not offered, new quote later
   | "expired" // nothing was broadcast and the deadline passed: new quote
   | "reverted" // the relay's transaction did not fill: new quote, never this intent again
   | "unknown"; // cannot tell: no resend, show the hash
@@ -752,6 +753,8 @@ function decide(i: SignedInput): SignedState {
   // No relay record.
   if (!s.stored && s.deadline === null) return "unknown";
   if (!refusedOutright(i.code) || !unused || open === null) return "unknown";
+  // Whoever trades now may know prices from after the end of trading: the site does not help an order past that.
+  if (i.code === "CHAIN_TIME_LATE") return "late";
   return open ? "offer" : "expired";
 }
 
@@ -797,6 +800,8 @@ export function signedText(state: SignedState): string {
       return USED_TEXT;
     case "offer":
       return "This signed order was not sent. You can send it from your wallet; it can fill at most once.";
+    case "late":
+      return "This signed order was not sent. Review a new quote once the chain has caught up.";
     case "expired":
       return SIGNED_EXPIRED_TEXT;
     case "reverted":

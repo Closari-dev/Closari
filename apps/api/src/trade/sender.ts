@@ -1,20 +1,25 @@
 import { gas as gasRules } from "@closari/core";
-import { withErrors } from "@closari/service";
+import { LIVE_CHAIN_ID, withErrors } from "@closari/service";
 import {
   type Abi,
   type Address,
+  BaseError,
   createWalletClient,
   encodeFunctionData,
   type Hex,
   http,
   keccak256,
   type PublicClient,
+  parseAbi,
+  RpcRequestError,
+  size,
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
 export type Call = { address: Address; abi: Abi; functionName: string; args: readonly unknown[] };
-/** A signed relayer transaction, not yet broadcast. `reserveWei` (gas limit × max fee) is its worst-case cost. */
+/** A signed relayer transaction, not yet broadcast. `reserveWei` is its worst-case cost: gas limit × max fee, and on Base the
+ *  fee for its data on the parent chain, which comes on top and which no field of the transaction limits. */
 export type Prepared = {
   hash: Hex;
   raw: Hex;
@@ -45,13 +50,26 @@ export class FeeCapError extends Error {
   }
 }
 
+/** Base's own contract for the fee of a transaction's data on the parent chain. */
+const GAS_PRICE_ORACLE = "0x420000000000000000000000000000000000000F" as Address;
+const gasPriceOracleAbi = parseAbi([
+  "function getL1FeeUpperBound(uint256 unsignedTxSize) view returns (uint256)",
+]);
 const GWEI = 1_000_000_000n;
+/** Base includes a transaction within a second or two. One that is still out after this long is the chain's to count. */
+export const NONCE_KEPT_MS = 20_000;
+/** The node read the transaction and said no. */
+const answered = (e: unknown): boolean =>
+  e instanceof BaseError && e.walk((x) => x instanceof RpcRequestError) !== null;
 
 /** The relayer's transactions (spec §8.4 step 7): simulated from the relayer, the gas limit with its margin and never
  *  above the ceiling, the fee cap, the pending nonce. `prepare` signs locally so the hash is known (and stored) before
  *  the broadcast. The key stays inside the wallet client: it is never stored on this object, logged or returned. */
 export class TxSender {
   readonly address: Address;
+  /** The nonce after the last one sent, for a moment: on a chain without a public list of pending transactions (Base) a node
+   *  may not count a transaction that waits at the sequencer, and may be some blocks behind. */
+  private next: { nonce: number; until: number } | null = null;
   private readonly wallet: WalletClient;
   private readonly o: {
     client: PublicClient;
@@ -106,7 +124,9 @@ export class TxSender {
     const maxPriorityFeePerGas =
       // biome-ignore lint/complexity/useMathMinMax: bigints
       fees.maxPriorityFeePerGas < maxFeePerGas ? fees.maxPriorityFeePerGas : maxFeePerGas;
-    const nonce = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
+    const counted = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
+    const mine = this.next && Date.now() < this.next.until ? this.next.nonce : 0;
+    const nonce = Math.max(counted, mine);
     const raw = await this.wallet.signTransaction({
       account: this.wallet.account,
       chain: c.chain,
@@ -118,10 +138,35 @@ export class TxSender {
       maxFeePerGas,
       maxPriorityFeePerGas,
     } as never);
-    return { hash: keccak256(raw), raw, nonce, gas, maxFeePerGas, reserveWei: gas * maxFeePerGas };
+    const reserveWei = gas * maxFeePerGas + (await this.dataFee(size(raw)));
+    return { hash: keccak256(raw), raw, nonce, gas, maxFeePerGas, reserveWei };
   }
 
-  broadcast(p: Prepared): Promise<Hex> {
-    return this.o.client.sendRawTransaction({ serializedTransaction: p.raw });
+  /** The most that the parent chain's part can be for a transaction of so many bytes, with half as much again for a rise until
+   *  the block. A read that fails fails the relay: a cost that is not known must not count as none. */
+  private async dataFee(bytes: number): Promise<bigint> {
+    if (this.o.client.chain?.id !== LIVE_CHAIN_ID) return 0n;
+    const most = await this.o.client.readContract({
+      address: GAS_PRICE_ORACLE,
+      abi: gasPriceOracleAbi,
+      functionName: "getL1FeeUpperBound",
+      args: [BigInt(bytes)],
+    });
+    return (most * 3n) / 2n;
+  }
+
+  /** A send whose answer was lost may have arrived, so its nonce counts as used too; one that a node refused does not. After
+   *  NONCE_KEPT_MS the chain knows better. */
+  async broadcast(p: Prepared): Promise<Hex> {
+    const used = { nonce: p.nonce + 1, until: Date.now() + NONCE_KEPT_MS };
+    try {
+      const hash = await this.o.client.sendRawTransaction({ serializedTransaction: p.raw });
+      this.next = used;
+      return hash;
+    } catch (e) {
+      if (answered(e)) this.next = null;
+      else this.next = used;
+      throw e;
+    }
   }
 }

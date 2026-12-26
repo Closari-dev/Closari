@@ -1,6 +1,7 @@
+import { BASE, LAUNCH_STOCKS } from "@closari/core/chain";
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
-import type { AlertRow, StatusSettlement } from "../live/api/types.ts";
+import type { AlertRow, ApiMarket, StatusSettlement } from "../live/api/types.ts";
 import { isTxHash, shortAddress } from "../live/format.ts";
 import { ageText, proofCell, statusRecomputeCell, voidText } from "../live/proof.ts";
 import { SEVERITY_TEXT, settlementPath } from "../live/records.ts";
@@ -63,6 +64,30 @@ export function ShortAddress({ address }: { address: string }) {
     >
       {shortAddress(full)}
     </a>
+  );
+}
+
+/** Both addresses of a stock, as the API gives them: `token` is what Closari's contracts call it, on Base the reader contract
+ *  (`tokenIsView`), and `stockToken` what people hold. A visitor sees Coinbase's token as the token and the reader as what it is.
+ *  Coinbase is named only for a token of this build's own list. */
+export type StockAddresses = Pick<ApiMarket, "token" | "tokenIsView" | "stockToken">;
+export function StockToken({ s }: { s: StockAddresses }) {
+  const { cfg } = useLive();
+  const stock =
+    cfg.chainId === BASE.id
+      ? LAUNCH_STOCKS.find((x) => x.token.toLowerCase() === s.stockToken.toLowerCase())
+      : undefined;
+  return (
+    <>
+      {stock ? `Token ${stock.symbol}, issued by Coinbase: ` : "Token "}
+      <ShortAddress address={s.stockToken} />
+      {s.tokenIsView && (
+        <>
+          . Read through Closari’s own reader contract, which is not a token and not for sale:{" "}
+          <ShortAddress address={s.token} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -154,7 +179,7 @@ export function SettlementTable({ rows, caption }: { rows: StatusSettlement[]; c
                   s.date
                 )}
               </td>
-              <td>{s.ticker ?? <AddressText address={s.token} />}</td>
+              <td>{s.ticker ?? <AddressText address={s.stockToken} />}</td>
               <td>{s.roundAgeAtBellSec === null ? "—" : ageText(s.roundAgeAtBellSec)}</td>
               <td>{s.final ? "Final" : "Not final"}</td>
               <td>{voidText(s.dayVoid)}</td>

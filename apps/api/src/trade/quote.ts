@@ -1,6 +1,6 @@
-import { iLMSRMarketAbi, lmsr } from "@closari/core";
+import { iLMSRMarketAbi, iStockTokenAbi, lmsr } from "@closari/core";
 import { fromTs, type Sql, toAddress } from "@closari/db";
-import { MOCK_CHAIN_ID, withErrors } from "@closari/service";
+import { LIVE_CHAIN_ID, MOCK_CHAIN_ID, secondsLate, withErrors } from "@closari/service";
 import type { Abi, Address } from "viem";
 import { TRADE_TOO_LARGE } from "../copy/messages.ts";
 import type { ApiDeps } from "../deps.ts";
@@ -22,6 +22,8 @@ export type MarketMeta = {
   openTs: number;
   haltTs: number;
   closeTs: number;
+  /** The stock token's multiplier when the day was listed. */
+  multiplier: bigint;
 };
 export type Quote = {
   block: number;
@@ -54,8 +56,9 @@ export async function marketMeta(sql: Sql, market: Address): Promise<MarketMeta>
       open_ts: string;
       halt_ts: string;
       close_ts: string;
+      multiplier: string;
     }[]
-  >`select token, day_id, kind, n, b_wad::text, open_ts, halt_ts, close_ts from markets
+  >`select token, day_id, kind, n, b_wad::text, open_ts, halt_ts, close_ts, multiplier::text from markets
     where address = ${Buffer.from(market.slice(2), "hex")}`;
   if (!m) throw new ApiError("NOT_FOUND", { market });
   return {
@@ -68,6 +71,7 @@ export async function marketMeta(sql: Sql, market: Address): Promise<MarketMeta>
     openTs: secs(m.open_ts),
     haltTs: secs(m.halt_ts),
     closeTs: secs(m.close_ts),
+    multiplier: BigInt(m.multiplier),
   };
 }
 
@@ -85,6 +89,21 @@ export const tradingTime = (
   head: { timestamp: number },
 ): number =>
   deps.chainId === MOCK_CHAIN_ID ? head.timestamp : Math.max(head.timestamp, deps.now());
+
+/** So many seconds late is no quote given. More than the monitor's warning: a head is used for up to ten seconds when the RPC
+ *  gives no newer one. */
+export const LATE_LIMIT_S = 20;
+/** Base builds a block every 200 ms and leaves none out, so after a halt it runs on time that is over. Its markets then trade
+ *  past the real end of trading, and whoever gets a quote here would trade against people who know more. */
+export function assertChainOnTime(
+  deps: Pick<ApiDeps, "chainId" | "now" | "realTime">,
+  head: { timestamp: number },
+): void {
+  // Another chain builds a block only when somebody sends something, and a local one has a time of its own.
+  if (deps.chainId !== LIVE_CHAIN_ID) return;
+  const late = secondsLate(head.timestamp, (deps.realTime ?? deps.now)());
+  if (late > LATE_LIMIT_S) throw new ApiError("CHAIN_TIME_LATE", { secondsLate: late });
+}
 
 type Settled<T> = { ok: true; v: T } | { ok: false; e: unknown };
 const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
@@ -111,9 +130,10 @@ export async function quoteAt(
   if (i.shares <= 0n) throw new ApiError("BAD_REQUEST", { field: "shares" });
   const shared = readsOf(client);
   const head = await deps.chain.head();
+  assertChainOnTime(deps, head);
   const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
     settle(shared.read<T>({ address, abi, functionName, args }, head.number));
-  const [state, prices, q, discount] = await Promise.all([
+  const [state, prices, q, discount, multiplier] = await Promise.all([
     read<number>(m.address, MARKET_ABI, "state"),
     read<readonly bigint[]>(m.address, MARKET_ABI, "prices"),
     read<readonly [bigint, bigint]>(
@@ -123,10 +143,15 @@ export async function quoteAt(
       [i.outcome, i.shares, i.account ?? ZERO],
     ),
     settle(i.account ? deps.chain.discountBps(i.account, head.number) : Promise.resolve(0)),
+    read<bigint>(m.token, iStockTokenAbi, "uiMultiplier"),
   ]);
   // The state is checked first: a final market's quote can revert, and that is MARKET_NOT_TRADING.
   if (Number(value(state)) !== 0) throw new ApiError("MARKET_NOT_TRADING", { market: m.address });
   assertNotHalted(m, tradingTime(deps, head));
+  // The market's own quote does not look at the token, but its trade does: with another multiplier than at the listing it is
+  // refused (LMSRMarket, CorporateActionVisible). A quote for it would be a price that nobody can get.
+  if (value(multiplier) !== m.multiplier)
+    throw new ApiError("CORPORATE_ACTION_STOP", { market: m.address });
   const before = value(prices);
   // The market quotes trades that it then refuses, and in a small one an ordinary size is such a trade. What is only just
   // too large is left to the chain, for the prices are rounded.

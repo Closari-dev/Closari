@@ -76,7 +76,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   expect(await chain.getBalance({ address: visitor.address })).toBe(0n);
   const get = testPanel(page).getByRole("button", { name: "Get test money" });
   await get.click();
-  await expect(testPanel(page)).toContainText("You got 0.05 test ETH and 1,000 test USDG.", {
+  await expect(testPanel(page)).toContainText("You got 0.05 test ETH and 1,000 test USDC.", {
     timeout: 30_000,
   });
   expect(await chain.getBalance({ address: visitor.address })).toBe(50_000_000_000_000_000n);
@@ -92,7 +92,7 @@ test("a stranger adds the network, gets test money, trades and sells; the pool a
   await buy.click();
   const review = page.getByRole("dialog", { name: /^(Buy|Sell) [\d.]+ shares$/ });
   await review.getByRole("button", { name: "Confirm buy" }).click();
-  await confirmed(page, "Approve USDG");
+  await confirmed(page, "Approve USDC");
   await confirmed(page, "Buy shares");
   await expect(t).toContainText(`Bought ${SIZE.buy} Yes shares.`);
 

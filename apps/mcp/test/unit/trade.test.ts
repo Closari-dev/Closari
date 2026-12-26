@@ -73,8 +73,8 @@ describe("closari_build_trade", () => {
     expect(sc.data.direct.gas).toBe(BUILD_EIP3009.direct.gas);
     expect(sc.data.intentId).toBe(BUILD_EIP3009.intentId);
     expect(sc.display).toMatchObject({
-      limit: "63.03 USDG",
-      total: "62.72 USDG",
+      limit: "63.03 USDC",
+      total: "62.72 USDC",
       deadline: isoTime(Number(INTENT.deadline)),
     });
     expect(sc.nextSteps[0]).toContain("Sign typedData");
@@ -109,7 +109,7 @@ describe("closari_build_trade", () => {
       mode: "permit2",
     });
     expect(structured<{ nextSteps: string[] }>(r).nextSteps[0]).toContain(
-      "Permit2 needs a USDG allowance",
+      "Permit2 needs a USDC allowance",
     );
     await s.close();
   });
@@ -160,7 +160,7 @@ describe("closari_build_trade", () => {
     expect(e[2]).toContain("mode direct");
     expect(e.join(" ")).not.toContain("Permit2 needs");
     const p = nextStepsFor({ ...BUILD_PERMIT2, approve: { to: M, data: "0x", gas: "1" } as never });
-    expect(p[0]).toContain("Permit2 needs a USDG allowance");
+    expect(p[0]).toContain("Permit2 needs a USDC allowance");
     expect(p[1]).toContain("Sign typedData");
     expect(p.at(-1)).toContain("closari_build_trade again with mode direct");
     for (const x of [...e, ...p]) expect(x).not.toContain("approve when present, then direct");
@@ -230,7 +230,7 @@ describe("closari_relay_signed_trade", () => {
       [
         "RELAY_ORDER_TOO_SMALL",
         422,
-        "in units of 0.000001 USDG). Build a larger trade, or this one again with mode direct",
+        "in units of 0.000001 USDC). Build a larger trade, or this one again with mode direct",
       ],
       [
         "RELAY_OWNER_CONTRACT",
@@ -442,14 +442,14 @@ describe("closari_build_claim", () => {
       arguments: { account: OWNER },
     });
     expect(s.calls[0]?.body).toEqual({ account: OWNER });
-    expect(textOf(all).startsWith("2 claim transactions for 25.00 USDG in total.")).toBe(true);
+    expect(textOf(all).startsWith("2 claim transactions for 25.00 USDC in total.")).toBe(true);
     const one = await s.client.callTool({
       name: "closari_build_claim",
       arguments: { account: OWNER, markets: ["0x00000000000000000000000000000000000000e5"] },
     });
     const sc = structured<{ data: { calls: unknown[] }; display: { total: string } }>(one);
     expect(sc.data.calls.length).toBe(1);
-    expect(sc.display.total).toBe("0.005000 USDG");
+    expect(sc.display.total).toBe("0.005000 USDC");
     await s.close();
   });
   test("nothing to claim", async () => {

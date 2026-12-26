@@ -22,7 +22,7 @@ const text = (el: ReactElement): string =>
 describe("pool page", () => {
   const live = (over: Partial<Live> = {}) =>
     ({
-      cfg: { chainId: 4663, explorerUrl: null },
+      cfg: { chainId: 8453, explorerUrl: null },
       wallet: { status: "disconnected", account: null },
       geo: { kind: "open" },
       geoChecked: true,
@@ -101,12 +101,12 @@ describe("pool page", () => {
       const html = renderToStaticMarkup(form(state()));
       expect(html).toContain('type="checkbox"');
       expect(html).not.toMatch(/checked/);
-      expect(t).toContain("Room for deposits now: 9,900.00 USDG. The cap is 10,000.00 USDG");
-      expect(t).toContain("A deposit is at least 12 USDG.");
+      expect(t).toContain("Room for deposits now: 9,900.00 USDC. The cap is 10,000.00 USDC");
+      expect(t).toContain("A deposit is at least 12 USDC.");
       expect(t).toContain(
         "Deposits work best between the evening's settlement and the first trade of the next day. During trading they are often refused.",
       );
-      expect(t).toContain("must be worth at least 10 USDG at the current value");
+      expect(t).toContain("must be worth at least 10 USDC at the current value");
     });
 
     test("closed, full, frozen and unread: the sentence instead of the button, the points still there", () => {
@@ -138,9 +138,9 @@ describe("pool page", () => {
 
   test("the size, what is reserved and the most a day can cost", () => {
     const t = text(<PoolInfo pool={pool()} />);
-    expect(t).toContain("Size of the pool 1,000.00 USDG");
-    expect(t).toContain("Reserved for open markets 100.00 USDG");
-    expect(t).toContain("The most a day can cost the pool 100.00 USDG");
+    expect(t).toContain("Size of the pool 1,000.00 USDC");
+    expect(t).toContain("Reserved for open markets 100.00 USDC");
+    expect(t).toContain("The most a day can cost the pool 100.00 USDC");
     expect(t).toContain("the 14 markets listed for 2026-11-25, 10% of the pool now");
     const none = text(<PoolInfo pool={pool({ dayLoss: null })} />);
     expect(none).toContain("The most a day can cost the pool No market listed yet");
@@ -152,7 +152,7 @@ describe("pool page", () => {
     const t = text(el);
     expect(t).toContain("Since the launch: −1.35%");
     expect(t).toContain(
-      "One pool share was worth 1.000000 USDG at the launch and is worth 1.020408 USDG now",
+      "One pool share was worth 1.000000 USDC at the launch and is worth 1.020408 USDC now",
     );
     expect(t).toContain("Last 7 days: +0.41%");
     expect(renderToStaticMarkup(el)).toContain('<b class="live-negative">−2.10%</b>');
@@ -189,8 +189,8 @@ describe("pool page", () => {
   test("the cap and the room, closed and unread", () => {
     const at = (cap: string | null, room: string | null) =>
       text(<PoolInfo pool={pool({ deposits: { ...pool().deposits, cap, room } })} />);
-    expect(at("10000000000", "8995000000")).toContain("Cap for the whole pool 10,000.00 USDG");
-    expect(at("10000000000", "8995000000")).toContain("Room for deposits 8,995.00 USDG");
+    expect(at("10000000000", "8995000000")).toContain("Cap for the whole pool 10,000.00 USDC");
+    expect(at("10000000000", "8995000000")).toContain("Room for deposits 8,995.00 USDC");
     expect(at("0", "0")).toContain("Cap for the whole pool Deposits are closed");
     expect(at(null, null)).toContain("Cap for the whole pool Not read");
   });

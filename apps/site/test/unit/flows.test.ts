@@ -9,6 +9,7 @@ import {
   hashDomain,
   type PublicClient,
   parseSignature,
+  WaitForTransactionReceiptTimeoutError,
   type WalletClient,
 } from "viem";
 import { type ApiClient, ApiError } from "../../src/live/api/client.ts";
@@ -70,6 +71,7 @@ const cfg: LiveConfig = {
   apiUrl: "http://127.0.0.1:18702",
   chainId: 31337,
   rpcUrl: "http://127.0.0.1:18701",
+  fallbackRpcUrl: null,
   factory: contracts.factory,
   explorerUrl: null,
   faucetUrl: null,
@@ -77,7 +79,7 @@ const cfg: LiveConfig = {
   walletConnectProjectId: null,
 };
 const usdgDomain = {
-  name: "Mock USDG",
+  name: "Mock USDC",
   version: "1",
   chainId: 31337,
   verifyingContract: contracts.usdg,
@@ -303,7 +305,7 @@ function harness(o: Opts = {}) {
     },
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       log.push("waitForTransactionReceipt");
-      if (o.receiptFails) throw new Error("timed out");
+      if (o.receiptFails) throw new WaitForTransactionReceiptTimeoutError({ hash: hash });
       return {
         status: o.receiptStatus ?? "success",
         blockNumber: 9n,
@@ -1020,10 +1022,10 @@ describe("pool", () => {
   test("deposit stops before the approval when the pool has changed since the page was read", async () => {
     for (const [over, text] of [
       [{ depositCap: 0n }, "Deposits are closed."],
-      [{ navDeposit: 9_996_000_000n }, "There is room for 4.00 USDG."],
+      [{ navDeposit: 9_996_000_000n }, "There is room for 4.00 USDC."],
       [{ navDeposit: 10_000_000_000n }, "reached its cap"],
       [{ freezeFrom: BigInt(BLOCK_TS), tradedLiveMarkets: 1n }, "Deposits are paused"],
-      [{ balanceOf: 1_000_000n }, "Your wallet holds 1.00 USDG."],
+      [{ balanceOf: 1_000_000n }, "Your wallet holds 1.00 USDC."],
     ] as const) {
       const h = harness({ answers: { ...poolAnswers, ...over } });
       await expect(deposit(h.d, five, h.onStep)).rejects.toThrow(text);
@@ -1087,7 +1089,7 @@ describe("pool", () => {
     }
   });
   test("deposit above 1% goes only as far as the cost that was confirmed", async () => {
-    // 2% apart: 5 USDG are worth 4.90.
+    // 2% apart: 5 USDC are worth 4.90.
     const answers = { ...poolAnswers, navDeposit: 204_000_000n };
     const { costBps, worth } = entryOf(five.assets, {
       navDeposit: 204_000_000n,
@@ -1178,10 +1180,10 @@ describe("without a staking contract", () => {
       expect([h.reads, h.writes, h.signs, h.steps]).toEqual([[], [], [], []]);
     }
   });
-  test("an approval of USDG keeps its name", async () => {
+  test("an approval of USDC keeps its name", async () => {
     const h = without({ answers: { limits: [500, 2_000, 25] } });
     await ensureAllowance(h.d, contracts.usdg, contracts.pool, 5n, h.onStep);
-    expect(h.steps[0]?.label).toBe("Approve USDG");
+    expect(h.steps[0]?.label).toBe("Approve USDC");
   });
 });
 

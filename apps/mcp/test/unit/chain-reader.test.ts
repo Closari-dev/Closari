@@ -89,7 +89,7 @@ describe("ChainReader: discovery (D33)", () => {
     const { port, reader } = setup();
     expect(await reader.contracts()).toEqual({ ...CONTRACTS });
     const n = port.readCalls.length;
-    expect(n).toBe(8); // six factory reads, USDG and CLSR (the oracle has no pyth() since M8s)
+    expect(n).toBe(8); // six factory reads, USDC and CLSR (the oracle has no pyth() since M8s)
     await reader.contracts();
     expect(port.readCalls.length).toBe(n);
   });
@@ -165,7 +165,7 @@ describe("ChainReader: discovery (D33)", () => {
 });
 
 describe("ChainReader: an account's markets (D33, M5a D10)", () => {
-  test("Trade logs by owner topic, any address; a spoofed log from an unknown address is dropped", async () => {
+  test("Trade logs by owner topic, of the listed markets; a spoofed log from an unknown address is dropped", async () => {
     const { port, reader } = setup(10n);
     port.logs.push(
       dayListedLog(20n, [M1, M2]),
@@ -179,7 +179,7 @@ describe("ChainReader: an account's markets (D33, M5a D10)", () => {
     const t = tradeCalls(port);
     expect(t.length).toBeGreaterThan(0);
     for (const q of t) {
-      expect(q.address).toBeUndefined();
+      expect(q.address).toEqual([M1, M2]);
       expect(q.topic1).toBe(pad(OWNER.toLowerCase() as `0x${string}`, { size: 32 }));
       expect(q.events.map((e) => toEventSelector(e))).toEqual([TRADE_TOPIC]);
     }
@@ -196,6 +196,34 @@ describe("ChainReader: an account's markets (D33, M5a D10)", () => {
     expect((await reader.accountMarkets(OWNER)).sort()).toEqual([M1, M2].sort());
     const later = tradeCalls(port).slice(before);
     expect(covers(later, 1_001n, 2_000n)).toBe(true);
+  });
+});
+
+describe("ChainReader: requests for logs that public RPCs take", () => {
+  test("no request goes out without an address, not even before anything is listed", async () => {
+    const { port, reader } = setup(10n);
+    expect(await reader.accountMarkets(OWNER)).toEqual([]);
+    expect(tradeCalls(port)).toEqual([]);
+    port.head = { number: 2_000n, timestamp: port.head.timestamp };
+    port.logs.push(dayListedLog(1_500n, [M1]), tradeLog(M1, 1_600n, OWNER));
+    expect(await reader.accountMarkets(OWNER)).toEqual([M1]);
+    expect(port.logCalls.every((q) => q.address?.length)).toBe(true);
+  });
+
+  test("many markets are asked for ten at a time, and those that closed long ago not again", async () => {
+    const { port, reader } = setup(10n);
+    const many = Array.from({ length: 23 }, (_, i) => addr(0x9000 + i));
+    port.logs.push(dayListedLog(20n, many), tradeLog(many[22] as Address, 30n, OWNER));
+    expect(await reader.accountMarkets(OWNER)).toEqual([many[22] as Address]);
+    expect(tradeCalls(port).map((q) => q.address?.length)).toEqual([10, 10, 3]);
+    const before = tradeCalls(port).length;
+    port.head = { number: 5_000_000n, timestamp: port.head.timestamp };
+    await reader.accountMarkets(OWNER);
+    const first = tradeCalls(port).length;
+    expect(first).toBeGreaterThan(before);
+    port.head = { number: 5_000_100n, timestamp: port.head.timestamp };
+    expect(await reader.accountMarkets(OWNER)).toEqual([many[22] as Address]);
+    expect(tradeCalls(port).length).toBe(first);
   });
 });
 
@@ -407,6 +435,8 @@ const rpc = Bun.serve({
       switch (b.method) {
         case "eth_chainId":
           return ok("0x7a69");
+        case "eth_blockNumber":
+          return ok("0x3e8");
         case "eth_getBlockByNumber":
           return ok({ number: "0x3e8", timestamp: "0x6b49d200", hash: pad("0x01", { size: 32 }) });
         case "eth_call":
@@ -416,10 +446,23 @@ const rpc = Bun.serve({
             ? ok("0x5208")
             : err(callError.code, callError.message, callError.data);
         case "eth_getLogs": {
-          const p = b.params[0] as { fromBlock: string; toBlock: string };
+          const p = b.params[0] as { fromBlock: string; toBlock: string; topics: unknown[] };
           if (BigInt(p.toBlock) - BigInt(p.fromBlock) + 1n > 100n)
             return err(-32005, "query returned more than 10000 results");
-          return ok([]);
+          // One day is listed, in block 700.
+          if (p.topics.length > 1 || BigInt(p.fromBlock) > 700n || BigInt(p.toBlock) < 700n)
+            return ok([]);
+          const { address, topics, data } = dayListedLog(700n, [M1]);
+          return ok([
+            {
+              address,
+              topics,
+              data,
+              blockNumber: "0x2bc",
+              logIndex: "0x0",
+              transactionIndex: "0x0",
+            },
+          ]);
         }
         default:
           return err(-32601, "method not found");
@@ -488,14 +531,14 @@ describe("viemPort (a real viem client against a local stand-in)", () => {
     const reader = new ChainReader(viemPort(url, { timeoutMs: 2_000 }), FACTORY, 600n, () => {}, {
       sleep: async () => {},
     });
-    expect((await reader.markets()).size).toBe(0);
+    expect([...(await reader.markets())]).toEqual([M1]);
     expect(await reader.accountMarkets(OWNER)).toEqual([]);
     const logs = rpcCalls.filter((c) => c.method === "eth_getLogs");
     type P = { topics: unknown[]; address?: unknown };
     const owner = logs.map((c) => c.params[0] as P).find((p) => p.topics.length === 2);
     expect(owner).toBeDefined();
     expect(owner?.topics[1]).toBe(pad(OWNER.toLowerCase() as `0x${string}`, { size: 32 }));
-    expect(owner?.address).toBeUndefined();
+    expect(owner?.address).toEqual([M1]);
     expect(logs.length).toBeGreaterThan(2); // the 401-block range was refused and paged
     expect(reader.scanned().toBlock).toBe(1_000n);
   });
@@ -519,7 +562,7 @@ describe("fix round 1: pool state for LP withdrawals (item 3)", () => {
     ...o,
   });
   test("instantWithdrawQuote mirrors HousePool.withdrawInstant: floor gross, fee rounded up, free cash after the queue", () => {
-    // 10 shares of 1,000 at a NAV of 1,000 USDG: gross 10 USDG, fee 0.5% rounded up = 0.05, assets 9.95.
+    // 10 shares of 1,000 at a NAV of 1,000 USDC: gross 10 USDC, fee 0.5% rounded up = 0.05, assets 9.95.
     expect(instantWithdrawQuote(view(), 10n * 10n ** 6n)).toEqual({
       gross: 10_000_000n,
       fee: 50_000n,

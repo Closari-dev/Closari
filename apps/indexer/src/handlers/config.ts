@@ -37,7 +37,12 @@ export const CONFIG_HANDLERS: Record<string, Handler> = {
           ...base(ev, pc),
           contract: ev.address,
           kind: "AssetSet",
-          args: { ...json(ev.args), ticker: t.ticker, tickerSource: t.source },
+          args: {
+            ...json(ev.args),
+            ticker: t.ticker,
+            tickerSource: t.source,
+            stockToken: t.stockToken,
+          },
         })
         .onConflictDoNothing();
       pc.touched.assets.add(argsOf(ev).addr("token"));

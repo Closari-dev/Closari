@@ -41,12 +41,8 @@
   padding: 8px 12px;
   display: block;
   background: transparent;
-}
-.network-sign img {
-  height: 21px;
-  width: auto;
-  max-width: none;
-  display: block;
+  color: inherit;
+  font: 550 12px var(--mono);
 }
 .market-detail-line .directory-strike {
   display: grid;
@@ -56,15 +52,6 @@
 .directory-strike small {
   font: 9px var(--mono);
   color: var(--muted);
-}
-.network-sign .network-day {
-  display: none;
-}
-:root[data-theme="light"] .network-night {
-  display: none;
-}
-:root[data-theme="light"] .network-day {
-  display: block;
 }
 .find-market,
 .finder-head,
@@ -209,9 +196,6 @@
   .gallery .network-sign {
     right: var(--gutter);
     bottom: 11px;
-  }
-  .network-sign img {
-    height: 20px;
   }
   .network-sign {
     padding: 6px 9px;

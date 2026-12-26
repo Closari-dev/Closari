@@ -1,6 +1,7 @@
 // `main.ts --check [chain id]`: would the service start with these settings, and do its work? Each part says how it went on a
 // line of its own. A check changes nothing: it sends no transaction, posts to no webhook and only reads the database. No
 // line holds a value of a setting: the operator pastes them into a chat.
+import { chain } from "@closari/core";
 import {
   type Address,
   BaseError,
@@ -13,11 +14,11 @@ import type { AlertWebhooks } from "./alerts.ts";
 import { type Contracts, discoverAll, discoverContracts } from "./chain.ts";
 import { ServiceConfigError } from "./env.ts";
 import { safeErrorText } from "./errors.ts";
-import { type LogFilter, rawGetLogs } from "./logs.ts";
+import { inParts, LOG_ADDRESSES_MAX, type LogFilter, rawGetLogs } from "./logs.ts";
 import { isNodeBehind, rpcHttp } from "./rpc.ts";
 
-/** Robinhood Chain. */
-export const LIVE_CHAIN_ID = 4663;
+/** Closari's mainnet: Base. */
+export const LIVE_CHAIN_ID: number = chain.BASE.id;
 /** anvil: its clock is whatever a test sets it to. */
 export const MOCK_CHAIN_ID = 31337;
 /** The newest block may be this old on the wall clock. */
@@ -143,9 +144,9 @@ export async function checkChain(
   return contracts && { ...first, contracts };
 }
 
-/** Staking, USDG and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
+/** Staking, USDC and CLSR. On mainnet the staking contract comes after the others: that is said, and it is no fault. */
 export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Address) =>
-  check.part("staking, USDG and CLSR", async (note) => {
+  check.part("staking, USDC and CLSR", async (note) => {
     const c = await discoverAll(client, factory);
     if (c.clsr === null) note("staking is not deployed yet, so there is no CLSR");
     return c;
@@ -174,6 +175,7 @@ export function checkLogs(
     filters: readonly LogFilter[];
     startBlock: bigint;
     span: bigint;
+    maxAddresses?: number;
     confirmations?: number;
     /** Between two tries of a node that is behind. */
     pauseMs?: number;
@@ -192,9 +194,11 @@ export function checkLogs(
     for (let tries = 1; ; tries++)
       try {
         await Promise.all(
-          o.filters.map((f) =>
-            getLogs({ address: f.address, events: f.events, fromBlock: from, toBlock: to }),
-          ),
+          o.filters
+            .flatMap((f) => inParts(f, o.maxAddresses ?? LOG_ADDRESSES_MAX))
+            .map((f) =>
+              getLogs({ address: f.address, events: f.events, fromBlock: from, toBlock: to }),
+            ),
         );
         note(`${blocks} blocks in one request`);
         return true as const;

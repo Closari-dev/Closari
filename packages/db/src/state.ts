@@ -18,7 +18,7 @@ async function set(sql: Sql, table: StateTable, key: string, value: unknown): Pr
 export const getState = <T>(sql: Sql, key: string) => get<T>(sql, "service_state", key);
 export const setState = (sql: Sql, key: string, value: unknown) =>
   set(sql, "service_state", key, value);
-/** The API's own state: the relay's pause and the USDG probe's result. */
+/** The API's own state: the relay's pause and the USDC probe's result. */
 export const getApiState = <T>(sql: Sql, key: string) => get<T>(sql, "api_state", key);
 export const setApiState = (sql: Sql, key: string, value: unknown) =>
   set(sql, "api_state", key, value);

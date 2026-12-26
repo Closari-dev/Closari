@@ -64,7 +64,7 @@ export const intentsGet = proc({
           head.number,
         );
       } catch (e) {
-        // Unknown: an RPC failure, or USDG's EIP-3009 facet removed (authorizationState reverts).
+        // Unknown: an RPC failure, or USDC's EIP-3009 facet removed (authorizationState reverts).
         deps.log("warn", "intent nonce read failed", { error: safeErrorText(e) });
       }
     }

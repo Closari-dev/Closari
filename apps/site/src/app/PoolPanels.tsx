@@ -84,13 +84,13 @@ function Payouts() {
     <Panel title="Where a payout comes from">
       <div className="live-prose">
         <p>
-          Each market holds its own USDG from the moment it is listed: a budget from the pool, and
+          Each market holds its own USDC from the moment it is listed: a budget from the pool, and
           what traders pay for their shares. That covers every winning share, so a payout does not
           wait for the pool.
         </p>
         <p>
           The pool can lose on a day, and many markets can lose on the same day. That is the pool's
-          loss: a winning share still pays 1 USDG.
+          loss: a winning share still pays 1 USDC.
         </p>
       </div>
     </Panel>

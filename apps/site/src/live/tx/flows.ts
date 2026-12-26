@@ -77,7 +77,7 @@ export type SellInput = {
 };
 type OnStep = (s: TxStep) => void;
 
-// USDG's EIP-712 domain separator: not in iUSDGAbi, so a one-function local ABI.
+// USDC's EIP-712 domain separator: not in iUSDGAbi, so a one-function local ABI.
 const domainSeparatorAbi = [
   {
     type: "function",
@@ -88,7 +88,7 @@ const domainSeparatorAbi = [
   },
 ] as const;
 
-// Minimal ERC-20 surface for exact approvals of USDG and CLSR (no core ABI covers CLSR).
+// Minimal ERC-20 surface for exact approvals of USDC and CLSR (no core ABI covers CLSR).
 const erc20Abi = [
   {
     type: "function",
@@ -175,7 +175,7 @@ function deadlineAt(blockTs: number, haltTs: number): bigint {
 
 function approveLabel(d: FlowDeps, token: Address): string {
   const t = token.toLowerCase();
-  if (t === d.contracts.usdg.toLowerCase()) return "Approve USDG";
+  if (t === d.contracts.usdg.toLowerCase()) return "Approve USDC";
   if (t === d.contracts.clsr?.toLowerCase()) return "Approve CLSR";
   return "Approve";
 }

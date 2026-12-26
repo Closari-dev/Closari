@@ -136,12 +136,12 @@ describe("loadConfig", () => {
       maxFeeGwei: 1n,
     };
     expect(() => assertChain(mock, MOCK_CHAIN_ID)).not.toThrow();
-    for (const id of [1, 4663]) expect(() => assertChain(mock, id)).toThrow(ConfigError);
-    expect(() => assertChain({ ...mock, mockRounds: false }, 4663)).not.toThrow();
+    for (const id of [1, 8453]) expect(() => assertChain(mock, id)).toThrow(ConfigError);
+    expect(() => assertChain({ ...mock, mockRounds: false }, 8453)).not.toThrow();
   });
 
-  test("chain 4663 needs a second RPC, START_BLOCK and MAX_FEE_GWEI: one refusal names what is missing, and no value", () => {
-    const problems = (env: Record<string, string>, id = 4663) => {
+  test("chain 8453 needs a second RPC, START_BLOCK and MAX_FEE_GWEI: one refusal names what is missing, and no value", () => {
+    const problems = (env: Record<string, string>, id = 8453) => {
       try {
         assertChain(
           loadConfig({ ...base, MOCK_ROUNDS: "false", ...env }, () => {}),
@@ -155,7 +155,7 @@ describe("loadConfig", () => {
     };
     const none = problems({ RPC_URL: "https://rpc.example/v2/k3y" });
     expect(none).toBe(
-      "keeper configuration: RPC_URL_SECONDARY is required on chain 4663; START_BLOCK is required on chain 4663; MAX_FEE_GWEI is required on chain 4663",
+      "keeper configuration: RPC_URL_SECONDARY is required on chain 8453; START_BLOCK is required on chain 8453; MAX_FEE_GWEI is required on chain 8453",
     );
     expect(problems({ RPC_URL_SECONDARY: "http://b.invalid" })).not.toContain("RPC_URL_SECONDARY");
     expect(problems({ START_BLOCK: "5" })).not.toContain("START_BLOCK");

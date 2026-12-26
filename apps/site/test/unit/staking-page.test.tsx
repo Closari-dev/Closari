@@ -7,7 +7,7 @@ import Staking from "../../src/app/Staking.tsx";
 const A = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as const;
 const page = (contracts: object | null, wallet: object) => {
   const live = {
-    cfg: { chainId: 4663, explorerUrl: null },
+    cfg: { chainId: 8453, explorerUrl: null },
     wallet,
     contracts,
     contractsError: false,

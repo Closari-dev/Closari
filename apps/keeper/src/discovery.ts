@@ -4,6 +4,7 @@ import {
   type LogFilter,
   type Logger,
   LogPager,
+  MULTIPLIER_EVENT,
 } from "@closari/service";
 import {
   type AbiEvent,
@@ -24,7 +25,11 @@ const MARKET_EVENTS = [
   getAbiItem({ abi: iLMSRMarketAbi, name: "Trade" }),
   getAbiItem({ abi: iLMSRMarketAbi, name: "ClaimDeferred" }),
 ] as const;
-export const DISCOVERY_EVENTS: readonly AbiEvent[] = [...CORE_EVENTS, ...MARKET_EVENTS];
+export const DISCOVERY_EVENTS: readonly AbiEvent[] = [
+  ...CORE_EVENTS,
+  ...MARKET_EVENTS,
+  MULTIPLIER_EVENT,
+];
 
 export type SeenLog = {
   eventName: string;
@@ -42,14 +47,23 @@ export const REREAD_BLOCKS = 300n;
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 
+/** A change of a stock token's multiplier, by the token's own event. `at`: from when on, in unix seconds. */
+export type MultiplierStep = { from: bigint; to: bigint; at: number; block: bigint };
+
 export type DiscoveryOptions = {
   getLogs: GetLogs;
+  /** The stock token behind an address of the allow-list; undefined while it is not known. */
+  stockToken?: (token: Address) => Address | undefined;
+  /** Stocks that are watched whatever the logs say (TOKENS). */
+  watched?: readonly Address[];
   initialSpan?: bigint;
+  /** Addresses in one request for logs. */
+  maxAddresses?: number;
   log?: Logger;
   sleep?: (ms: number) => Promise<void>;
 };
 
-/** The core contracts by address; market events by topic only, since the set of markets grows every day. */
+/** The core contracts. The markets and the stock tokens follow from their logs (Discovery.follow). */
 export const discoveryFilters = (
   c: Pick<Contracts, "factory" | "allowList" | "pool">,
 ): LogFilter[] => [
@@ -58,8 +72,9 @@ export const discoveryFilters = (
     address: [c.factory, c.allowList, c.pool].map((a) => getAddress(a)),
     events: CORE_EVENTS,
   },
-  { name: "markets", events: MARKET_EVENTS },
 ];
+const DAY_LISTED = CORE_EVENTS[0];
+const ASSET_SET = CORE_EVENTS[1];
 
 /** What the keeper learns from logs (M4 spec §4.2): listing blocks and markets, the allow-list's tokens, traders,
  *  deferred claims and deferred LP receivers. In memory only; a restart rescans from START_BLOCK. */
@@ -76,6 +91,8 @@ export class Discovery {
   /** Every token ever in an AssetSet, listed or not, with the block of its earliest one: a token taken off the list can
    *  have a day that is not finished. */
   readonly tokens = new Map<Address, bigint>();
+  /** Stock token → the changes of its multiplier, oldest first. */
+  readonly multiplierSteps = new Map<Address, MultiplierStep[]>();
   /** Trades of known markets that nobody has taken yet. */
   trades: TradeSeen[] = [];
   private readonly start: bigint;
@@ -96,7 +113,29 @@ export class Discovery {
     this.pool = getAddress(c.pool);
     this.start = startBlock;
     this.cursor = startBlock - 1n;
-    this.pager = new LogPager({ ...o, filters: discoveryFilters(c) });
+    this.pager = new LogPager({
+      ...o,
+      filters: discoveryFilters(c),
+      follow: (logs) => this.follow(logs, o),
+    });
+  }
+
+  /** Markets and stock tokens by address, those that this page names too: public RPCs refuse a request for logs without one. */
+  private follow(logs: Log[], o: DiscoveryOptions): LogFilter[] {
+    const named = parseEventLogs({ abi: [DAY_LISTED, ASSET_SET], logs, strict: true });
+    const markets = new Set(this.markets.keys());
+    const tokens = new Set([...(o.watched ?? []), ...this.tokens.keys()]);
+    for (const l of named) {
+      const at = getAddress(l.address);
+      if (l.eventName === "DayListed" && at === this.factory)
+        for (const m of l.args.markets) if (m !== ZERO) markets.add(getAddress(m));
+      if (l.eventName === "AssetSet" && at === this.allowList) tokens.add(getAddress(l.args.token));
+    }
+    const stocks = [...tokens].flatMap((t) => o.stockToken?.(t) ?? []);
+    return [
+      { name: "markets", address: [...markets], events: MARKET_EVENTS },
+      { name: "stocks", address: [...new Set(stocks)], events: [MULTIPLIER_EVENT] },
+    ];
   }
 
   apply(logs: SeenLog[]): TradeSeen[] {
@@ -129,6 +168,19 @@ export class Discovery {
             if (known === undefined || l.blockNumber < known) this.tokens.set(token, l.blockNumber);
           }
           break;
+        case "UIMultiplierUpdated": {
+          // Only asked of stock tokens. A page that is read again brings the same change again.
+          const steps = this.multiplierSteps.get(at) ?? [];
+          const step = {
+            from: a.oldMultiplier as bigint,
+            to: a.newMultiplier as bigint,
+            at: Number(a.at),
+            block: l.blockNumber,
+          };
+          if (!steps.some((s) => s.block === step.block && s.to === step.to)) steps.push(step);
+          this.multiplierSteps.set(at, steps);
+          break;
+        }
         case "Trade":
           if (this.markets.has(at)) {
             const owner = getAddress(a.owner as Address);

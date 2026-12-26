@@ -123,7 +123,7 @@ async function idle(chain: Chain, k: Keeper, lines: string[]): Promise<void> {
 export type SetupOptions = {
   /** Start a day earlier and settle SETTLED_DAY_ID (listed, opened, closed, final and swept) before DAY_ID. */
   settledDay?: boolean;
-  /** DeployLocal's launch profile: one market a stock, 3 USDG each, a pool of 100 USDG (template.ts). */
+  /** DeployLocal's launch profile: one market a stock, 3 USDC each, a pool of 100 USDC (template.ts). */
   small?: boolean;
 };
 
@@ -286,7 +286,7 @@ async function setup(chain: Chain, start: number, opts: SetupOptions): Promise<S
     markets.push(...listed);
   }
 
-  // The trader: 10,000 USDG and 1,000,000 CLSR (from DeployLocal's distribution multisig).
+  // The trader: 10,000 USDC and 1,000,000 CLSR (from DeployLocal's distribution multisig).
   await write(chain, acct(0), usdg, usdgAbi, "mint", [TRADER.address, USDG_FUND]);
   const clsrHeld = await read<bigint>(clsr, erc20Abi, "balanceOf", [TRADER.address]);
   if (clsrHeld < CLSR_FUND) {

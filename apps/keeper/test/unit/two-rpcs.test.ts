@@ -297,9 +297,9 @@ describe("N4: the queue is worked off down to half the reserve", () => {
     c.balance = milliEth * 10n ** 15n;
     c.queue.tail = 1;
     c.refuse.listDay = "QueuePending";
-    // The reserve of chain 4663 at 1 gwei: 0.05 ETH.
+    // The reserve of chain 8453 at 1 gwei: 0.05 ETH.
     const env = { RPC_URL_SECONDARY: c.secondaryUrl, START_BLOCK: "1", MAX_FEE_GWEI: "1" };
-    const k = await boot(c, env, {}, 4663);
+    const k = await boot(c, env, {}, 8453);
     for (; c.now < 900; c.now += 60) {
       await k.keeper.tick();
       if (c.queue.head === 1) c.refuse.listDay = undefined;

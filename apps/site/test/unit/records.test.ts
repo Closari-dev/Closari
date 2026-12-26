@@ -59,7 +59,7 @@ describe("status wording", () => {
     expect(ethText("0")).toBe("0 ETH");
   });
 
-  test('the USDG mode reads "Not probed yet" before the first probe', () => {
+  test('the USDC mode reads "Not probed yet" before the first probe', () => {
     expect(USDG_MODE_TEXT.unknown).toBe("Not probed yet");
     expect(USDG_MODE_TEXT.permit2).toBe("Permit2");
   });
@@ -71,7 +71,7 @@ describe("stats wording", () => {
   });
 
   test("threshold figures and results (M5a statuses)", () => {
-    expect(thresholdFigure("cumulativeVolume", "500000000000")).toBe("500,000 USDG");
+    expect(thresholdFigure("cumulativeVolume", "500000000000")).toBe("500,000 USDC");
     expect(thresholdFigure("uniqueWallets", 250)).toBe("250");
     expect(thresholdFigure("activeMarkets7dAvg", "14.285714285714286")).toBe("14.3");
     expect(thresholdFigure("activeMarkets7dAvg", null)).toBe("—");
@@ -103,12 +103,12 @@ describe("stats wording", () => {
   });
 
   test("amounts of a small launch keep their cents", () => {
-    expect(thresholdFigure("cumulativeVolume", "12340000")).toBe("12.34 USDG");
+    expect(thresholdFigure("cumulativeVolume", "12340000")).toBe("12.34 USDC");
     const [, loss] = safetyRows({
       ...emptySafety,
       voidLossWindows: [{ from: "2026-12-28", budget: "9000000", loss: "1250000", over25: false }],
     });
-    expect(loss?.[1]).toBe("1.25 USDG of 9 USDG from 2026-12-28");
+    expect(loss?.[1]).toBe("1.25 USDC of 9 USDC from 2026-12-28");
   });
 
   test("safety stops", () => {
@@ -122,7 +122,7 @@ describe("stats wording", () => {
       recomputeMismatches: 3,
     });
     expect(rows[0]?.[1]).toStartWith("On");
-    expect(rows[1]?.[1]).toBe("200 USDG of 800 USDG from 2026-12-01");
+    expect(rows[1]?.[1]).toBe("200 USDC of 800 USDC from 2026-12-01");
     expect(rows.map((r) => r[1]).slice(2)).toEqual(["0", "1", "2", "3"]);
     const off = safetyRows(emptySafety);
     expect(off[0]?.[1]).toBe("Off");
@@ -145,7 +145,7 @@ describe("stats wording", () => {
     ]);
     expect(loss).toEqual([
       `Void loss over the latest ${voidLoss.days} trading days, of budgets`,
-      `201 USDG of 800 USDG from 2026-12-01, above ${voidLoss.abovePct}%`,
+      `201 USDC of 800 USDC from 2026-12-01, above ${voidLoss.abovePct}%`,
     ]);
   });
 });
@@ -161,6 +161,8 @@ const emptySafety: Stats["safety"] = {
 describe("settlement table", () => {
   const final: StatusSettlement = {
     token: "0x0000000000000000000000000000000000007001",
+    tokenIsView: false,
+    stockToken: "0x0000000000000000000000000000000000007001",
     ticker: "NVDA",
     date: "2026-11-24",
     final: true,
@@ -212,6 +214,8 @@ describe("settlement table", () => {
 describe("the settlement table claims no match that was not checked", () => {
   const row: StatusSettlement = {
     token: "0x0000000000000000000000000000000000007001",
+    tokenIsView: false,
+    stockToken: "0x0000000000000000000000000000000000007001",
     ticker: "NVDA",
     date: "2026-11-24",
     final: true,

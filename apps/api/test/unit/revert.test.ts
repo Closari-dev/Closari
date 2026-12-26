@@ -62,6 +62,7 @@ describe("a node's failure is not the contract's answer", () => {
       openTs: 0,
       haltTs: 9,
       closeTs: 99,
+      multiplier: 10n ** 18n,
     };
     const deps = { client, chain: stubChain(), chainId: 31_337 } as never;
     return quoteAt(deps, m, { outcome: 0, shares: 1n, side: "buy" }).then(

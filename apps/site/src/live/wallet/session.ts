@@ -6,7 +6,7 @@ import {
   toHex,
   type WalletClient,
 } from "viem";
-import { CHAIN_NAMES, chainFor } from "../chains.ts";
+import { CHAIN_NAMES, chainFor, rpcUrls } from "../chains.ts";
 import type { LiveConfig } from "../config.ts";
 import type { Discovered, Eip1193, WalletDiscovery } from "./discovery.ts";
 
@@ -207,7 +207,7 @@ export function createSession(
             chainId: toHex(cfg.chainId),
             chainName: CHAIN_NAMES[cfg.chainId],
             nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-            rpcUrls: [cfg.rpcUrl],
+            rpcUrls: rpcUrls(cfg),
             blockExplorerUrls: cfg.explorerUrl ? [cfg.explorerUrl] : undefined,
           },
         ],

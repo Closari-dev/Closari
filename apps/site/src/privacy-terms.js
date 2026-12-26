@@ -8,12 +8,20 @@ import {
   LOSE_ALL,
   SIMULATION,
 } from "./pool-words.js";
+import {
+  CHAIN_CLOCK,
+  CLOSE_DISTANCE,
+  COINBASE_TRUST,
+  stockTokens,
+  TOKEN_PRICE,
+} from "./site-words.js";
 
 /** Whom the API and the site refuse new positions and pool deposits (packages/core/src/geo/list.ts). */
 export const BLOCKED_PLACES =
   "the United States and its territories, Canada, the United Kingdom with Gibraltar and the Crown Dependencies, the EU and the EEA with their outermost regions, Switzerland, the United Arab Emirates, Australia, Singapore, Thailand, Taiwan, Brazil, Argentina, South Korea and Ukraine, and from countries under sanctions: Cuba, Iran, North Korea, Syria, Russia, Belarus, Venezuela, Myanmar, Afghanistan, Iraq, Lebanon, Libya, Somalia, South Sudan, Sudan, Yemen, the Central African Republic, the Democratic Republic of the Congo and Mali";
 
-export const privacy = (site) => ({
+/** `nodes`: the RPC servers of this build. */
+export const privacy = (site, nodes) => ({
   title: "Privacy",
   intro:
     "What Closari keeps, what stays in your browser and what others can see. There is no account and no e-mail address to give. The site sets no cookies and loads no analytics.",
@@ -44,7 +52,7 @@ export const privacy = (site) => ({
     [
       "What others see",
       (site === "mainnet"
-        ? "Your browser reads the chain directly, through a public RPC server that Closari does not run. That server gets your IP address and sees what is read, including your wallet’s address."
+        ? `Your browser reads the chain directly, through a public RPC server that Closari does not run: ${nodes.map((u) => new URL(u).host).join(" or, when that one gives no answer, ")}. That server gets your IP address and sees what is read, including your wallet’s address.`
         : "On this test network your browser reads the chain through a server of Closari’s own, which gets your IP address and sees what is read, including your wallet’s address.") +
         " Your wallet sees this site and what you sign, and sends your own transactions through the server that is set in it. A link to a block explorer, to X or to the code opens another site, which then sees your visit. Fonts and pictures come from this site itself.",
     ],
@@ -53,14 +61,14 @@ export const privacy = (site) => ({
 
 const PAPER = [
   "Paper session",
-  "All balances, fills, charts and positions in the paper terminal are illustrative. Paper USDG has no monetary value. The paper terminal sends no transaction to a chain.",
+  "All balances, fills, charts and positions in the paper terminal are illustrative. Paper USDC has no monetary value. The paper terminal sends no transaction to a chain.",
 ];
 const MARKS = [
   "Names and marks",
-  "Company and fund names identify the underlying assets. The editorial photographs are original visual studies. No affiliation or endorsement by the issuers, chain, or oracle providers is represented.",
+  "Company and fund names identify the underlying assets. The editorial photographs are original visual studies. No affiliation or endorsement by the issuers, chain, or oracle providers is represented: Base, Coinbase, Circle and Chainlink have neither reviewed nor approved Closari.",
 ];
 
-export const terms = () => ({
+export const terms = (site) => ({
   title: "Terms & risks",
   intro: "What Closari is today, and what you can lose with it.",
   sections: [
@@ -70,13 +78,16 @@ export const terms = () => ({
     ],
     [
       "What a trade can lose",
-      "A position can lose everything that you paid for it. If your outcome does not win, its shares pay nothing. If a market voids, what you get back can be less than what you paid.",
+      "A position can lose everything that you paid for it. If your outcome does not win, its shares pay nothing. If a market voids, what you get back can be less than what you paid: after a tie, a dividend or a split each share pays its opening price, and whoever paid more loses the difference.",
     ],
+    ["The stock tokens", `${stockTokens(site)} ${TOKEN_PRICE}`],
+    ["Trust in Coinbase", COINBASE_TRUST],
+    ["The price that counts", CLOSE_DISTANCE],
     ["What a pool deposit can lose", `${LOSE_ALL} ${SIMULATION}`],
     ["What the team can do", `${CHANGES} ${GUARDIAN_VOID} ${CLOSING}`],
     [
       "What can change or stop",
-      "The fees, sizes and strikes of new markets can change; a market that is listed keeps its own. The site, the API and the relayer can stop at any time. The contracts stay on the chain, and the page “If Closari stops” says how to sell, claim and withdraw without us.",
+      `The fees, sizes and strikes of new markets can change; a market that is listed keeps its own. The site, the API and the relayer can stop at any time. If the chain stops or is slow, trades, claims and withdrawals have to wait, and a day that nobody can settle within two hours of the bell voids. ${CHAIN_CLOCK} The contracts stay on the chain, and the page “If Closari stops” says how to sell, claim and withdraw without us.`,
     ],
     [
       "Where it is closed",

@@ -1,11 +1,16 @@
 import { type Address, getAddress, zeroAddress } from "viem";
+// By its path: Vite loads this file with its configuration, and would hand Node the package's TypeScript otherwise.
+import { BASE } from "../../../../packages/core/src/chain.ts";
 
-export type ChainId = 4663 | 31337;
+export type ChainId = typeof BASE.id | 31337;
 export type LiveConfig = {
   mode: "live";
   apiUrl: string;
   chainId: ChainId;
   rpcUrl: string;
+  /** Asked when `rpcUrl` gives no answer or refuses one: the public nodes of Base limit their rate. Asked first about a
+   *  transaction, so it has to answer null for a hash that it does not know (chain/client.ts). */
+  fallbackRpcUrl: string | null;
   factory: Address;
   explorerUrl: string | null;
   /** The test network's faucet: chain 31337 only, on the RPC's own origin (the one the CSP allows). */
@@ -50,7 +55,7 @@ function address(v: string | undefined): Address | null {
 
 function chainId(v: string | undefined): ChainId | null {
   const t = v?.trim();
-  return t === "4663" ? 4663 : t === "31337" ? 31337 : null;
+  return t === String(BASE.id) ? BASE.id : t === "31337" ? 31337 : null;
 }
 
 export function parseConfig(env: EnvLike): SiteConfig {
@@ -74,8 +79,10 @@ export function parseConfig(env: EnvLike): SiteConfig {
     apiUrl,
     chainId: id,
     rpcUrl,
+    fallbackRpcUrl: httpUrl(env.VITE_CLOSARI_RPC_FALLBACK_URL),
     factory,
-    explorerUrl: httpUrl(env.VITE_CLOSARI_EXPLORER_URL),
+    explorerUrl:
+      httpUrl(env.VITE_CLOSARI_EXPLORER_URL) ?? (id === BASE.id ? BASE.explorerUrl : null),
     faucetUrl: id === 31337 ? sameOrigin(httpUrl(env.VITE_CLOSARI_FAUCET_URL), rpcUrl) : null,
     builder: address(env.VITE_CLOSARI_BUILDER) ?? zeroAddress,
     walletConnectProjectId: env.VITE_WALLETCONNECT_PROJECT_ID?.trim() || null,

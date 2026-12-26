@@ -106,6 +106,8 @@
     "rpc": "none",
     "verifiedAtBlock": 1204
   },
+  "tokenIsView": false,
+  "stockToken": "0x62247d74531e6A957Bad976A5b84613471Df1152",
   "summary": {
     "level": 1,
     "verifyOk": true,

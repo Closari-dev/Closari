@@ -86,12 +86,46 @@ const CHECKS_4663: readonly StepCheck[] = [
   },
 ];
 
-/** The dates are what the companies' own pages say about their dividends and splits, and so the same for every token of the
- *  stock. They do not cover the day on which a dividend is paid, nor about a change for another reason. */
+type CompanyCheck = Pick<StepCheck, "ticker" | "checkedUntil" | "source">;
+/** How far the companies' own news was read, by ticker and not by token. A launch stock without an entry here has none in
+ *  STEP_CHECKS, and the launch check refuses it. A date ends before the week in which the company publishes its next results, by
+ *  the dates of the year before. Read on 2026-12-26:
+ *  - GOOGL and NVDA pay a dividend each quarter; the days are in left-out.ts.
+ *  - INTC paid none in 2025 (annual report). MSTR never paid one on its common stock (quarterly report of June 2026).
+ *  - AMZN: the parts of its annual report that could be read name no dividend; that it never paid one was read elsewhere only.
+ *  - No announced split was found for any of the six. */
+const COMPANY_CHECKS: readonly CompanyCheck[] = [
+  {
+    ticker: "AMZN",
+    checkedUntil: "2027-01-26",
+    source: "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000004/amzn-20251231.htm",
+  },
+  {
+    ticker: "GOOGL",
+    checkedUntil: "2027-01-26",
+    source:
+      "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000080/googexhibit991q32026.htm",
+  },
+  {
+    ticker: "INTC",
+    checkedUntil: "2027-01-20",
+    source:
+      "https://www.intc.com/filings-reports/all-sec-filings/content/0000050863-26-000011/intc-20251227.htm",
+  },
+  {
+    ticker: "MSTR",
+    checkedUntil: "2027-01-26",
+    source: "https://www.sec.gov/Archives/edgar/data/1050446/000105044626000044/mstr-20260630.htm",
+  },
+  ...CHECKS_4663,
+];
+
+/** What the companies say about their dividends and splits is the same for every token of the stock. It does not cover the
+ *  day on which a dividend is paid, nor a change for another reason. */
 const OPEN_ON_BASE =
   "The token takes a dividend in on its payment day, not on the ex-day, and sets no time for it before; left-out.ts has those days. The issuer also names fees and taxes as reasons for a change.";
 const CHECKS_BASE: readonly StepCheck[] = LAUNCH_STOCKS.flatMap(({ ticker, token }) => {
-  const company = CHECKS_4663.find((c) => c.ticker === ticker);
+  const company = COMPANY_CHECKS.find((c) => c.ticker === ticker);
   return company ? [{ ...company, token, open: OPEN_ON_BASE }] : [];
 });
 

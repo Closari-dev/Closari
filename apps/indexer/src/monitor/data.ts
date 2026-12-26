@@ -7,7 +7,15 @@ import {
   type steps,
 } from "@closari/core";
 import { toAddress } from "@closari/db";
-import { type BothHeads, headsOf, mapLimit, type ServiceContracts } from "@closari/service";
+import {
+  type BothHeads,
+  headsOf,
+  MOCK_CHAIN_ID,
+  mapLimit,
+  resolveStocks,
+  type ServiceContracts,
+  StockMismatchError,
+} from "@closari/service";
 import { sql as dsql } from "drizzle-orm";
 import { type Address, type PublicClient, parseAbi } from "viem";
 import type { IndexerCtx } from "../context.ts";
@@ -34,7 +42,10 @@ export type MonitorChain = {
   feeds?: FeedChain;
   /** What a stock token says about its multiplier; absent in stubs, which then have no steps. */
   steps?(token: Address, block: bigint): Promise<steps.StepState>;
-  /** The stock token's own flag for its price oracle, which the settlement reads; absent in stubs. */
+  /** What is wrong with these addresses of stocks, or null; absent in stubs. */
+  stocks?(named: { address: Address; ticker: string }[]): Promise<string | null>;
+  /** Whether the stock token's price is paused, as the settlement reads it; absent in stubs. A read that fails throws: it says
+   *  nothing about a pause. */
   oraclePaused?(token: Address, block: bigint): Promise<boolean>;
 };
 
@@ -115,6 +126,7 @@ export function rpcMonitorChain(
   client: PublicClient,
   c: ServiceContracts,
   heads: () => Promise<BothHeads> = headsOf({ client }),
+  chainId = MOCK_CHAIN_ID,
 ): MonitorChain {
   const r = <T>(
     blockNumber: bigint,
@@ -136,6 +148,14 @@ export function rpcMonitorChain(
       ]);
       return { uiMultiplier, newUIMultiplier, effectiveAt };
     },
+    stocks: (named) =>
+      resolveStocks(client, chainId, c.allowList, named).then(
+        () => null,
+        (e) => {
+          if (e instanceof StockMismatchError) return e.message;
+          throw e;
+        },
+      ),
     oraclePaused: (token, block) => r<boolean>(block, token, iStockTokenAbi, "oraclePaused"),
     heads,
     async pool(block) {

@@ -3,6 +3,8 @@ import {
   alertWebhooks,
   envReader,
   heartbeatUrl,
+  LOG_ADDRESSES_MAX,
+  LOG_SPAN_MAX,
   ServiceConfigError,
 } from "@closari/service";
 import type { Address } from "viem";
@@ -18,6 +20,8 @@ export type IndexerConfig = {
   pollMs: number;
   logSpanInitial: bigint;
   logSpanMax: bigint;
+  /** Addresses in one request for logs. Public RPCs take 10. */
+  logAddressesMax: number;
   rpcBatchSize: number;
   rpcConcurrency: number;
   launchDate?: string;
@@ -67,7 +71,8 @@ export function loadIndexerConfig(env: Record<string, string | undefined>): Inde
     reorgWindow: r.int("REORG_WINDOW", 64, 1),
     pollMs: r.int("POLL_MS", 1_000, 50),
     logSpanInitial: r.big("LOG_SPAN_INITIAL", 2_000n) ?? 2_000n,
-    logSpanMax: r.big("LOG_SPAN_MAX", 100_000n) ?? 100_000n,
+    logSpanMax: r.big("LOG_SPAN_MAX", LOG_SPAN_MAX) ?? LOG_SPAN_MAX,
+    logAddressesMax: r.int("LOG_ADDRESSES_MAX", LOG_ADDRESSES_MAX, 1),
     rpcBatchSize: r.int("RPC_BATCH_SIZE", 100, 1),
     rpcConcurrency: r.int("RPC_CONCURRENCY", 8, 1),
     launchDate,

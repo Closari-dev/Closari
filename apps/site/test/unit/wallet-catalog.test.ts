@@ -11,7 +11,6 @@ const off = { walletConnectAvailable: false };
 describe("wallet catalog", () => {
   test("order and ids are the B40 list", () => {
     expect(WALLET_CATALOG.map((e) => e.id)).toEqual([
-      "robinhood",
       "metamask",
       "coinbase",
       "rabby",
@@ -21,7 +20,6 @@ describe("wallet catalog", () => {
       "phantom",
     ]);
     expect(WALLET_CATALOG.map((e) => e.name)).toEqual([
-      "Robinhood Wallet",
       "MetaMask",
       "Coinbase Wallet",
       "Rabby",

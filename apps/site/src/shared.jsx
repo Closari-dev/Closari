@@ -278,7 +278,7 @@ export function Footer() {
       </div>
       <div className="footer-floor">
         <span>Closari · {stage(SITE)}</span>
-        <span>{network(SITE)} / USDG</span>
+        <span>{network(SITE)} / USDC</span>
       </div>
     </footer>
   );

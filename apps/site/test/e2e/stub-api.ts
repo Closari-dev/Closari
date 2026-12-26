@@ -120,6 +120,7 @@ const STATUS_OF: Partial<Record<ErrorCode, number>> = {
   RELAY_OWNER_CONTRACT: 422,
   RELAY_GAS_LIMIT: 422,
   RELAY_FEE_CAP: 503,
+  CHAIN_TIME_LATE: 503,
   INTERNAL: 500,
 };
 const CORS = {
@@ -355,7 +356,10 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
     const zones = cfg.edges.map((e) => settlement.tieZoneBounds(e, l.day.tieBandBps));
     const m: ApiMarket = {
       address: getAddress(l.address),
+      // The local chain lists the mock stock itself, without a view.
       token: getAddress(l.token),
+      tokenIsView: false,
+      stockToken: getAddress(l.token),
       ticker: l.ticker,
       date,
       dayId: o.dayId,
@@ -488,7 +492,7 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
         } as Parameters<typeof hashDomain>[0]);
         if (h.toLowerCase() === separator.toLowerCase()) return domain;
       }
-      throw new HttpError("INTERNAL", "USDG domain not derivable");
+      throw new HttpError("INTERNAL", "USDC domain not derivable");
     })().catch((e) => {
       usdgDomain = null;
       throw e;
@@ -882,6 +886,8 @@ export function startStubApi(o: StubOptions): { stop(): void; url: string; state
   function status(h: number, ts: number): Status {
     const nvda: StatusSettlement = {
       token: getAddress(o.tokens.NVDA ?? zeroAddress),
+      tokenIsView: false,
+      stockToken: getAddress(o.tokens.NVDA ?? zeroAddress),
       ticker: "NVDA",
       date,
       roundAgeAtBellSec: 600,

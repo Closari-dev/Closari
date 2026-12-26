@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { isTxHash } from "../live/format.ts";
-import { type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
+import { SENT_TEXT, type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 
 function sentence(s: TxStep): string {
@@ -9,7 +9,7 @@ function sentence(s: TxStep): string {
     case "wallet":
       return "Waiting for the wallet";
     case "sent":
-      return "Sent";
+      return "Sent, waiting for confirmation";
     case "confirmed":
       return s.block !== null ? `Confirmed in block ${s.block}` : "Confirmed";
     case "reverted":
@@ -19,7 +19,7 @@ function sentence(s: TxStep): string {
     case "failed":
       return `Failed${detail}`;
     case "unknown":
-      return UNKNOWN_TEXT;
+      return s.hash ? SENT_TEXT : UNKNOWN_TEXT;
   }
 }
 

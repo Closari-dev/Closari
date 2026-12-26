@@ -441,7 +441,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     ).toBeGreaterThan(0n);
   }, 600_000);
 
-  test("7: closari_build_claim gives one claim per market; sent, the user's USDG rises by the claimable amount", async () => {
+  test("7: closari_build_claim gives one claim per market; sent, the user's USDC rises by the claimable amount", async () => {
     const onChain = [
       await read<bigint>(marketA, iLMSRMarketAbi, "claimable", [USER.address]),
       await read<bigint>(marketB, iLMSRMarketAbi, "claimable", [USER.address]),
@@ -477,7 +477,7 @@ describe.skipIf(!HAVE)("recovery mode on anvil with no API (spec D37)", () => {
     expect((again.data as { calls: unknown[] }).calls).toEqual([]);
   }, 120_000);
 
-  test("8, instant part: an instant LP withdrawal is sent: LP shares drop and USDG rises by the quote", async () => {
+  test("8, instant part: an instant LP withdrawal is sent: LP shares drop and USDC rises by the quote", async () => {
     const shares = 1_000n * E6;
     const lpBefore = await lpOf(LP.address);
     const usdgBefore = await usdgOf(LP.address);

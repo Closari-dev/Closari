@@ -246,7 +246,7 @@ describe.skipIf(noPg())("a withdrawal request whose WithdrawQueued row is flagge
   });
 
   test("an earlier WithdrawDeferred in the same transaction that is not adjacent (claimWithdrawal) does not count", async () => {
-    // claimWithdrawal re-defers the same receiver and amount, then a payout succeeds (a USDG Transfer log between).
+    // claimWithdrawal re-defers the same receiver and amount, then a payout succeeds (a USDC Transfer log between).
     const logs = scenarioLogs().map((l) =>
       Number(l.blockNumber) === 28 && l.logIndex === 1 ? { ...l, logIndex: 2 } : l,
     );

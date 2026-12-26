@@ -12,7 +12,7 @@ import buyQuote from "../fixtures/api/quote-buy.json" with { type: "json" };
 
 const day = markets.data as unknown as ApiMarket[];
 const live = {
-  cfg: { chainId: 4663, explorerUrl: null },
+  cfg: { chainId: 8453, explorerUrl: null },
   status: null,
   geo: { kind: "open" },
 } as unknown as Live;
@@ -50,10 +50,10 @@ describe("order review", () => {
       expect(render(side, [day[0] as ApiMarket])).toContain(`${TIE_RULE} ${TIE_PAST}`);
     }
   });
-  test("a buy says what a tie pays in USDG, before anybody confirms", () => {
+  test("a buy says what a tie pays in USDC, before anybody confirms", () => {
     // 10 shares at 42.2 cents on average; the fixture's market opened at 50 cents.
     expect(render("buy")).toContain(
-      "If it is a tie, you get about 0.50 USDG a share, 5.00 USDG for this order, and the fee back.",
+      "If it is a tie, you get about 0.50 USDC a share, 5.00 USDC for this order, and the fee back.",
     );
     expect(render("sell")).not.toContain("If it is a tie, you get");
   });

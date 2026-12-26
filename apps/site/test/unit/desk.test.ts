@@ -574,8 +574,8 @@ describe("numbers", () => {
   test("mark value, b, trade cash", () => {
     expect(markValue(100_000_000n, 580_000_000_000_000_000n)).toBe(58_000_000n);
     expect(bAsShares("50000000000000000000")).toBe("50");
-    expect(tradeCash({ side: "BUY", gross: "41800000", fee: "418000" })).toBe("−42.22 USDG");
-    expect(tradeCash({ side: "SELL", gross: "41200000", fee: "418000" })).toBe("+40.78 USDG");
+    expect(tradeCash({ side: "BUY", gross: "41800000", fee: "418000" })).toBe("−42.22 USDC");
+    expect(tradeCash({ side: "SELL", gross: "41200000", fee: "418000" })).toBe("+40.78 USDC");
   });
 });
 
@@ -673,6 +673,9 @@ describe("refusals and errors", () => {
   test("relay refusal sentences", () => {
     expect(refusalText("UNCONFIRMED")).toBe(UNCONFIRMED_TEXT);
     expect(refusalText("NOT_FILLED")).toBe(NOT_FILLED_TEXT);
+    expect(refusalText("CHAIN_TIME_LATE")).toBe(
+      "The chain's clock is behind real time. Trading here and signed orders wait until it has caught up.",
+    );
     expect(refusalText("RELAY_FEE_CAP")).toBe(
       "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
     );
@@ -689,7 +692,7 @@ describe("refusals and errors", () => {
       "This order is too small to be gas-free. Make it larger, or send from your wallet.",
     );
     expect(refusalText("RELAY_ORDER_TOO_SMALL", { gross: "100000", minGross: "250000" })).toBe(
-      "This order is too small to be gas-free: the least is 0.25 USDG. Make it larger, or send from your wallet.",
+      "This order is too small to be gas-free: the least is 0.25 USDC. Make it larger, or send from your wallet.",
     );
     expect(refusalText("BODY_TOO_LARGE")).toBe("The request is too large.");
     expect(refusalText("UNKNOWN")).toBe("The request could not be completed.");
@@ -734,10 +737,10 @@ describe("refusals and errors", () => {
     const at = (average: number) =>
       tieText({ shares: 2_000_000n, averageWad: wad(average), openingWad: wad(50) });
     expect(at(45)).toBe(
-      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back.",
+      "If it is a tie, you get about 0.50 USDC a share, 1.00 USDC for this order, and the fee back.",
     );
     expect(at(80)).toBe(
-      "If it is a tie, you get about 0.50 USDG a share, 1.00 USDG for this order, and the fee back. That is less than the 0.80 USDG a share that you pay.",
+      "If it is a tie, you get about 0.50 USDC a share, 1.00 USDC for this order, and the fee back. That is less than the 0.80 USDC a share that you pay.",
     );
   });
   test("flow errors", () => {
@@ -916,6 +919,9 @@ describe("signedNext", () => {
     );
     // An outright refusal (the relay never took it): offer.
     expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({}, null) }))).toBe("offer");
+    // While the chain runs on time that is over, the site offers no way to send it.
+    expect(signedNext(input({ code: "CHAIN_TIME_LATE", status: st({}, null) }))).toBe("late");
+    expect(signedText("late")).toContain("once the chain has caught up");
     // A relay answer after which it may have submitted: unknown.
     expect(signedNext(input({ code: "TIMEOUT", status: st({}, null) }))).toBe("unknown");
     expect(signedNext(input({ code: "UNKNOWN", status: st({}, null) }))).toBe("unknown");
@@ -988,7 +994,7 @@ describe("signedNext", () => {
 const hash2 = `0x${"33".repeat(32)}` as const;
 
 describe("relayPathText", () => {
-  test("no gas from the user only when USDG signs with EIP-3009 (no approval)", () => {
+  test("no gas from the user only when USDC signs with EIP-3009 (no approval)", () => {
     expect(relayPathText("eip3009")).toBe(
       "Signed order, sent by the Closari relayer: no gas from you",
     );

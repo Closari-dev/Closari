@@ -52,11 +52,32 @@ export const LAUNCH_STOCKS: readonly LaunchStock[] = [
     feed: "0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",
   },
   {
-    ticker: "PLTR",
-    symbol: "PLTRc",
-    token: "0xb2000000000000000000007d16372840dF4dAbbe",
+    ticker: "AMZN",
+    symbol: "AMZNc",
+    token: "0xb200000000000000000000d9192b6B456483C2E8",
     view: null,
-    feed: "0xe4A7ae370fbaed5B05F9bA1af56D2B5E10c8A0a5",
+    feed: "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",
+  },
+  {
+    ticker: "GOOGL",
+    symbol: "GOOGLc",
+    token: "0xb2000000000000000000002D0BA3164cc74f58B7",
+    view: null,
+    feed: "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
+  },
+  {
+    ticker: "INTC",
+    symbol: "INTCc",
+    token: "0xB2000000000000000000004AFF16039bA04bdFBc",
+    view: null,
+    feed: "0xAB657C39bac0D5886250D70849e2E3E008F2EECB",
+  },
+  {
+    ticker: "MSTR",
+    symbol: "MSTRc",
+    token: "0xb2000000000000000000004884b426556b92883d",
+    view: null,
+    feed: "0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a",
   },
 ];
 

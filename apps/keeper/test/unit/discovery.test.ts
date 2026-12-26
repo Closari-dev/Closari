@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MULTIPLIER_EVENT } from "@closari/service";
 import {
   type Address,
   encodeAbiParameters,
@@ -115,22 +116,22 @@ describe("Discovery.sync", () => {
         const inRange = logs.filter(
           (l) => (l.blockNumber ?? 0n) >= q.fromBlock && (l.blockNumber ?? 0n) <= q.toBlock,
         );
-        return q.address
-          ? inRange.filter((l) => q.address?.includes(getAddress(l.address)))
-          : inRange.filter((l) => l.address === M1);
+        // As Base's public RPCs do.
+        if (!q.address?.length || q.address.length > 10) throw new Error("addresses");
+        return inRange.filter((l) => q.address?.includes(getAddress(l.address)));
       },
     });
     return { d, queries };
   }
 
-  test("the core contracts are asked by address, markets by topic; the last blocks are read again", async () => {
+  test("everything is asked by address, a market in the page that lists it; the last blocks are read again", async () => {
     const { d, queries } = over([listed(20n), traded(30n)]);
     expect(await d.sync(1_500n, 1_000)).toBe(true);
-    expect(queries.map((q) => [q.address?.length ?? 0, q.fromBlock, q.toBlock])).toEqual([
-      [3, 10n, 1_009n],
-      [0, 10n, 1_009n],
-      [3, 1_010n, 1_500n],
-      [0, 1_010n, 1_500n],
+    expect(queries.map((q) => [q.address, q.fromBlock, q.toBlock])).toEqual([
+      [[getAddress(F), AL, P], 10n, 1_009n],
+      [[M1], 10n, 1_009n],
+      [[getAddress(F), AL, P], 1_010n, 1_500n],
+      [[M1], 1_010n, 1_500n],
     ]);
     expect(d.takeTrades()).toEqual([{ market: M1, owner: ALICE, blockNumber: 30n }]);
     expect(d.takeTrades()).toEqual([]);
@@ -196,6 +197,36 @@ describe("Discovery.sync", () => {
     release();
     expect(await d.sync(60n, 1_000)).toBe(true);
     expect(most).toBe(1);
+  });
+
+  test("before anything is listed no request goes out without an address", async () => {
+    const { d, queries } = over([]);
+    expect(await d.sync(100n, 1_000)).toBe(true);
+    expect(queries.map((q) => q.address?.length)).toEqual([3]);
+  });
+
+  test("a stock token's own event says when its multiplier changed; read twice, it is one change", async () => {
+    const S = "0x00000000000000000000000000000000000000AB" as Address;
+    const step: Log = {
+      address: S,
+      blockNumber: 40n,
+      logIndex: 1,
+      topics: encodeEventTopics({ abi: [MULTIPLIER_EVENT] }),
+      data: encodeAbiParameters(parseAbiParameters("uint256, uint256, uint256"), [5n, 6n, 1_000n]),
+    } as unknown as Log;
+    const queries: Query[] = [];
+    const d = new Discovery({ factory: F, allowList: AL, pool: P }, 10n, {
+      watched: [T],
+      stockToken: (t) => (t === T ? S : undefined),
+      getLogs: async (q) => {
+        queries.push(q);
+        return q.address?.includes(S) && q.fromBlock <= 40n && q.toBlock >= 40n ? [step] : [];
+      },
+    });
+    await d.sync(50n, 1_000);
+    await d.sync(51n, 1_000);
+    expect(d.multiplierSteps.get(S)).toEqual([{ from: 5n, to: 6n, at: 1_000, block: 40n }]);
+    expect(queries.filter((q) => q.address?.includes(S))).toHaveLength(2);
   });
 
   test("a log with a market's topic that does not decode is another contract's", async () => {

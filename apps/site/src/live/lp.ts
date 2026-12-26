@@ -48,7 +48,7 @@ export function returnLines(r: Pool["poolReturn"]): ReturnLine[] {
   ];
 }
 
-/** The most the newest listed day can cost, and its share of the pool's USDG (rounded up); null before any listing. */
+/** The most the newest listed day can cost, and its share of the pool's USDC (rounded up); null before any listing. */
 export function lossView(
   p: Pick<Pool, "dayLoss" | "freeCash" | "reserved">,
 ): { date: string; markets: number; budget: bigint; percent: number | null } | null {
@@ -61,9 +61,9 @@ export function lossView(
   return { date: p.dayLoss.date, markets: p.dayLoss.markets, budget, percent };
 }
 
-/** NAV per share (6-decimal USDG per share), or a dash when the pool has no shares. */
+/** NAV per share (6-decimal USDC per share), or a dash when the pool has no shares. */
 export function navPerShareText(v: string | null): string {
-  return v === null ? "—" : `${formatUnits6(BigInt(v), 6)} USDG`;
+  return v === null ? "—" : `${formatUnits6(BigInt(v), 6)} USDC`;
 }
 
 /**

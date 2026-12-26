@@ -30,10 +30,13 @@ const keys = (fs: ({ key: string } | null)[]) =>
 const severity = (f: Finding | null) => f && ALERT_CODES[f.code].severity;
 
 describe("monitor rules (spec §7)", () => {
-  test("head gap: more than 20 blocks apart", () => {
-    expect(headGap(100n, 80n)).toBeNull();
-    expect(headGap(100n, 79n)?.key).toBe("headGap");
-    expect(headGap(100n, null)).toBeNull();
+  test("head gap: more than 15 seconds apart, however many blocks that is", () => {
+    const gap = (apart: number | null | undefined, secondary: bigint | null = 1n) =>
+      headGap({ primary: 100n, secondary, secondaryDown: false, apart });
+    expect(gap(15)).toBeNull();
+    expect(gap(16)?.key).toBe("headGap");
+    expect(gap(16)?.detail).toMatchObject({ seconds: 16 });
+    for (const unknown of [null, undefined]) expect(gap(unknown, null)).toBeNull();
   });
 
   test("indexer lag only after 2 minutes over the limit, and it clears", () => {
@@ -98,7 +101,7 @@ describe("monitor rules (spec §7)", () => {
       "poolSolvency:usdg",
       "poolSolvency:lp",
     ]);
-    // It is an info from 1 USDG on: anybody can send dust.
+    // It is an info from 1 USDC on: anybody can send dust.
     expect(poolUnbooked(p)).toBeNull();
     expect(poolUnbooked({ ...p, usdgBalance: 99n })).toBeNull();
     expect(poolUnbooked({ ...p, usdgBalance: 100n + UNBOOKED_MIN - 1n })).toBeNull();

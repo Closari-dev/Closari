@@ -143,6 +143,8 @@ describe("api fixtures", () => {
     const MARKET = [
       "address",
       "token",
+      "tokenIsView",
+      "stockToken",
       "ticker",
       "date",
       "dayId",

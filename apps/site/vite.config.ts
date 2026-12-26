@@ -15,7 +15,10 @@ const CHARSET = '<meta charset="utf-8" />';
 
 function closariHeaders(mode: string, envDir: string): Plugin {
   const cfg = parseConfig(loadEnv(mode, envDir, "VITE_"));
-  const live = cfg.mode === "live" ? { apiUrl: cfg.apiUrl, rpcUrl: cfg.rpcUrl } : null;
+  const live =
+    cfg.mode === "live"
+      ? { apiUrl: cfg.apiUrl, rpcUrl: cfg.rpcUrl, fallbackRpcUrl: cfg.fallbackRpcUrl }
+      : null;
   let hashes: string[] = [];
   return {
     name: "closari-headers",

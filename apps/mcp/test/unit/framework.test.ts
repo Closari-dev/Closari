@@ -18,7 +18,7 @@ const probe = defineTool({
       summary: "Pool read.",
       data: r.data,
       meta: r.meta,
-      display: { x: "1.00 USDG" },
+      display: { x: "1.00 USDC" },
       nextSteps: ["step"],
     };
   },
