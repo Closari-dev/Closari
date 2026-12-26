@@ -3,9 +3,9 @@
 import type { StateName, VoidReasonName } from "./enums.ts";
 
 /** Each of the MCP server's tool descriptions ends with this rule and has 2,048 characters at most: a longer sentence here breaks
- *  apps/mcp/test/unit/catalogue.test.ts. The 0.76% is from docs/measurements/2026-12-25-base-feeds.md. */
+ *  apps/mcp/test/unit/catalogue.test.ts. The 1.37% is INTC's on 2026-10-30 (docs/measurements). */
 export const SETTLEMENT_RULE =
-  "Close means Closari's settlement price, not the exchange's closing print: the Chainlink price at the bell, usually within 0.5% of that print (up to 0.76% off on Base so far). It is the last round at or before 16:00 ET (13:00 on early-close days), in token terms.";
+  "Close means Closari's settlement price, not the exchange's closing print: the Chainlink price at the bell, usually within 0.5% of that print (up to 1.37% off on Base so far). It is the last round at or before 16:00 ET (13:00 on early-close days), in token terms.";
 /** Said wherever a price could be taken for the share's. */
 export const TOKEN_PRICE =
   "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
@@ -19,7 +19,7 @@ export const CHAIN_CLOCK =
   "If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.";
 /** docs/measurements/2026-12-25-base-feeds.md: differences and counts only. */
 export const CLOSE_DISTANCE =
-  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 204 stock days on Base, from August to December 2026, it lay at most 0.76% from the exchange's closing price, and on none of them on the other side of the strike. That does not rule it out: the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
+  "The result follows the feed's last round at or before 16:00 ET (13:00 on early-close days). On 570 stock days on Base, from August to December 2026, it lay within 0.42% of the exchange's closing price on 95% of them and 1.37% away at most, on a day when the price moved fast into the bell. On none of them did it lie on the other side of the strike. That does not rule it out: the sample is small, and a sudden move at the bell counts. Nothing in the contracts would catch an error of the feed at the close that is smaller than a factor of two.";
 export const HALT_RULE =
   "Trading ends at each market's haltTs, when the US market opens on that day (9:30 ET); the result follows after the close.";
 export const VOID_RULE =
