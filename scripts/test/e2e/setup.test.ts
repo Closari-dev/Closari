@@ -56,6 +56,8 @@ const MINUTES = 60_000;
 // Bun's five seconds are too few for a command on a slow disk, and a test that times out takes the node down for all others.
 setDefaultTimeout(2 * MINUTES);
 const USDC = PINNED.usdg.address;
+/** One test changes the pinned registry; other test files in the same process read it. */
+const REGISTRY = { ...PINNED.oracleRegistry };
 const HOUR = 3_600;
 
 type Role = keyof CompleteManifest["multisigs"];
@@ -177,6 +179,7 @@ const madeViews = () =>
   );
 
 afterAll(async () => {
+  Object.assign(PINNED.oracleRegistry, REGISTRY);
   await node?.stop();
   rmSync(folder, { recursive: true, force: true });
   for (const file of [LOCAL_DEPLOYED_PATH, notedPath(LOCAL_DEPLOYED_PATH)])
@@ -837,7 +840,7 @@ describe("after the launch day", () => {
       const former = m.assets;
       const registry = await node.create("MockOracleRegistry", [], "MockB20");
       const code = (await node.client.getCode({ address: registry })) as Hex;
-      // As when contracts/config/chain.8453.json has the new one.
+      // As when contracts/config/chain.8453.json has the new one. afterAll puts the real one back.
       Object.assign(PINNED.oracleRegistry, { address: registry, codeHash: keccak256(code) });
       await expect(madeViews()).rejects.toThrow("the hub still has the registry");
       const moves = await propose({ name: "registry" }, 172_800);

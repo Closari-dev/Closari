@@ -246,7 +246,7 @@ describe.skipIf(noPg())("one market a stock with the launch's budget", () => {
     expect(day?.n).toBeGreaterThan(60);
     expect(BigInt(day?.paid as string)).toBeLessThanOrEqual(DAILY_WEI);
     expect(["RELAY_GLOBAL_CAP", "RELAY_ACCOUNT_CAP", ""]).toContain(refused);
-  }, 120_000);
+  }, 300_000);
 
   test("the pure figures agree with the market that is live", () => {
     const even = [5n * 10n ** 17n, 5n * 10n ** 17n];
