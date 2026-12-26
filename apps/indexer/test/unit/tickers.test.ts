@@ -86,8 +86,9 @@ describe("TickerBook", () => {
         s.ticker,
       );
     expect(assetsOf(31337).size).toBe(0);
-    expect(new Set(assetsOf(8453).values())).toEqual(
-      new Set(chain.LAUNCH_STOCKS.map((s) => s.ticker)),
+    // The file also knows a stock that joins later.
+    expect([...assetsOf(8453).values()]).toEqual(
+      expect.arrayContaining(chain.LAUNCH_STOCKS.map((s) => s.ticker)),
     );
   });
 });

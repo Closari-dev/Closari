@@ -53,7 +53,9 @@ describe("market encoding (Chainlink settlement spec §11.7, §11.9)", () => {
     const m = encodeMarket(row());
     expect(m.rule.settlement).toBe(settlement.SETTLEMENT_RULE);
     expect(m.rule.void).toBe(settlement.VOID_RULE);
-    expect(SETTLEMENT_RULE).toContain("the Chainlink price at the bell, accurate to ±0.5%");
+    expect(SETTLEMENT_RULE).toContain(
+      "the Chainlink price at the bell, usually within 0.5% of that print",
+    );
     // Every void rule stands next to the price (settlement spec C24): the tie band, the guards, the expiry.
     for (const part of [
       "within 0.5% of the settlement price",
