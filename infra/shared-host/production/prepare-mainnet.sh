@@ -6,8 +6,8 @@
 #   sudo infra/shared-host/production/prepare-mainnet.sh --dry-run    what it would do; changes nothing
 #   sudo infra/shared-host/production/prepare-mainnet.sh
 #
-# Before it: the checkout of the release in /opt/closari-mainnet/repo, with its dependencies and the site build for chain
-# 4663, and Bun in /opt/closari-mainnet/bin/bun (infra/README.md, "Mainnet on the shared host").
+# Before it: the checkout of the release in /opt/closari-mainnet/repo, with its dependencies and the site build for Base,
+# and Bun in /opt/closari-mainnet/bin/bun (infra/README.md, "Mainnet on the shared host").
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=infra/shared-host/production/lib.sh
@@ -29,7 +29,14 @@ need "the checkout $REPO" test -d "$REPO/.git"
 need "the dependencies are installed" test -d "$REPO/node_modules"
 need "$BUN" test -x "$BUN"
 # Before the contracts are deployed there is no factory to build the site for: everything else is prepared all the same.
-if [ -e "$DEPLOYED" ]; then need "the site build for the deployed factory in $REPO/apps/site/dist" site_built; fi
+no_old_record() { [ ! -e "$OLD_DEPLOYED" ]; }
+need "no deployment of Robinhood Chain (contracts/deployments/4663.json): Closari's mainnet is Base" no_old_record
+if [ -e "$DEPLOYED" ]; then
+  need "contracts/deployments/$CHAIN.json is a deployment on Base, with a factory" record_of_base
+  need "the record's views are the ones in packages/core/src/chain.ts (bun run launch:docs, and the commit after it)" views_agree
+  need "the site build for the deployed factory in $REPO/apps/site/dist" site_built
+  need "that build is for Base, with a view for every stock (bundle-check.mjs --mainnet)" build_for_base
+fi
 need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
 # The migrations below can take rights away that an older API still uses.
@@ -121,7 +128,7 @@ gas_key() {
     die "$name in $env.env is not a private key"
   say "  $who: $address"
 }
-step "The gas keys of the keeper and the relayer; these addresses need ETH on chain 4663"
+step "The gas keys of the keeper and the relayer; these addresses need ETH on Base"
 gas_key keeper KEEPER_PRIVATE_KEY "keeper "
 gas_key api RELAYER_PRIVATE_KEY "relayer"
 
@@ -130,6 +137,13 @@ if [ -s "$DEPLOYED" ]; then
   for s in indexer api keeper; do set_env "$s" FACTORY_ADDRESS "$(deployed_factory)"; done
   for s in indexer keeper; do set_env "$s" START_BLOCK "$(deployed_block)"; done
   say "  factory $(deployed_factory), block $(deployed_block)"
+  # The contracts call a stock's view the token, so the keeper has to know it by that address. Compare the right column with Coinbase's
+  # own list: only the address says that a token is Coinbase's.
+  set_env keeper TOKENS "$(views_list)"
+  say "  TOKENS in keeper.env, the views of the stocks, each with Coinbase's token behind it:"
+  core_stocks | while read -r ticker token view; do
+    if [ "$view" != null ]; then printf '    %-6s view %s   token %s\n' "$ticker" "$view" "$token"; fi
+  done
 else
   say "  $DEPLOYED does not exist yet: run this again after the mainnet deploy"
 fi
@@ -168,6 +182,14 @@ if [ "$DRY" = 1 ] || [ -e "$DEPLOYED" ]; then
   run ln -sfn "$WEB" "$NGX/mainnet/site"
 else
   say "  no contracts yet: the site comes when this runs again after the deploy"
+fi
+
+# A host that was prepared for the old chain keeps its settings, and they are the operator's to change.
+if [ "$DRY" = 0 ]; then
+  for s in "${SERVICES[@]}"; do
+    old=$(old_nodes "$s")
+    if [ -n "$old" ]; then say "CHANGE in $ENVS/$s.env, a node of Robinhood Chain where one of Base belongs: $old"; fi
+  done
 fi
 
 step "Done"

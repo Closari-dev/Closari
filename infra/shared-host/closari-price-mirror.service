@@ -1,4 +1,4 @@
-# Closari's price mirror (apps/testnet, src/mirror): copies the rounds of the real Chainlink feeds on chain 4663 to the
+# Closari's price mirror (apps/testnet, src/mirror): copies the rounds of the real Chainlink feeds on Robinhood Chain (4663) to the
 # devnet's stand-in feeds, so the test network runs on real prices and the keeper runs with MOCK_ROUNDS=false. It opens
 # no port. Install by hand, after review, with __USER__, __REPO__, __BUN__ and __ENV__ filled in. The env file holds
 # the mirror's own key, which has a value on the test network only, and lives outside the repository (mode 600).

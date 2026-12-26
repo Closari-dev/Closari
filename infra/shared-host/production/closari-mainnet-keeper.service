@@ -1,7 +1,7 @@
-# The keeper on chain 4663. Its env file holds the keeper's key: gas money, no role.
+# The keeper on Base. Its env file holds the keeper's key: gas money, no role.
 # Installed and started by switch-to-mainnet.sh, which also runs the service's --check with exactly these limits.
 [Unit]
-Description=Closari keeper (chain 4663)
+Description=Closari keeper (Base)
 Wants=network-online.target
 After=network-online.target docker.service
 # Tried again for as long as it takes: after a night without its provider the service must come back by itself.
@@ -15,6 +15,8 @@ WorkingDirectory=/opt/closari-mainnet/repo
 Environment=NODE_ENV=production
 Environment=BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 EnvironmentFile=/etc/closari/keeper.env
+# Local files only: it never waits for a node or a provider.
+ExecStartPre=/bin/bash /opt/closari-mainnet/repo/infra/shared-host/production/on-base.sh
 ExecStart=/opt/closari-mainnet/bin/bun run apps/keeper/src/main.ts
 Restart=always
 RestartSec=30

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The names below are for the scripts that read this file.
 # shellcheck disable=SC2034
-# Shared by prepare-mainnet.sh, switch-to-mainnet.sh and switch-to-devnet.sh. The host also serves other projects:
+# Shared by prepare-mainnet.sh, switch-to-mainnet.sh, switch-to-devnet.sh and on-base.sh. The host also serves other projects:
 # nothing here touches a unit or a container whose name does not start with "closari-", and no vhost is edited.
 
 MAIN=/opt/closari-mainnet      # root-owned: the checkout, Bun, the database's files
@@ -9,9 +9,12 @@ REPO=$MAIN/repo
 BUN=$MAIN/bin/bun
 ENVS=/etc/closari              # one env file per service: root's alone; systemd reads them before it changes to the user
 NGX=/etc/nginx/closari         # devnet/ and mainnet/, and "active", a link to one of them, which the vhost includes
-WEB=/var/www/closari-mainnet   # the live site build for chain 4663
+WEB=/var/www/closari-mainnet   # the live site build for Base
 STATE=/var/lib/closari-switch  # which devnet units ran before the switch
-DEPLOYED=$REPO/contracts/deployments/4663.json
+CHAIN=8453                     # Base
+DEPLOYED=$REPO/contracts/deployments/$CHAIN.json
+# Until 25 December 2026 mainnet was to be Robinhood Chain. Nothing was deployed there, so a record of it is a mistake.
+OLD_DEPLOYED=$REPO/contracts/deployments/4663.json
 PG_DEVNET=closari-postgres
 PG_MAINNET=closari-mainnet-postgres
 PG_PORT=18633
@@ -142,7 +145,71 @@ start_container() { ours "$1"; if [ "$DRY" = 1 ] || container_exists "$1"; then 
 # The values of a deployment. JSON.stringify keeps the order of the keys: the deploy's own "block" is the earliest one, and
 # "factory" is an address (40 digits) in one place and a transaction (64) in the other.
 deployed_factory() { grep -oE '"factory": *"0x[0-9a-fA-F]{40}"' "$DEPLOYED" | grep -oE '0x[0-9a-fA-F]{40}' | sed -n 1p; }
+# launch:views writes one entry for each stock: "TICKER": "0x...". Closari's contracts, their events and the keeper call this address, the
+# view, the token; Coinbase's own token stands behind it. Prints one "TICKER 0x..." a line.
+deployed_views() {
+  tr -d '\r\n' <"$DEPLOYED" | grep -oE '"views": *\{[^}]*\}' | grep -oE '"[A-Z][A-Z0-9.]*": *"0x[0-9a-fA-F]{40}"' | sed -E 's/"([^"]*)": *"([^"]*)"/\1 \2/'
+}
 deployed_block() { grep -oE '"block": *[0-9]+' "$DEPLOYED" | grep -oE '[0-9]+' | sed -n 1p; }
+
+# A record of Base: its own word for the chain, and a factory in it.
+record_of_base() { grep -qE '"chainId": *'"$CHAIN"'[,} ]*$|"chainId": *'"$CHAIN"'[,}]' "$DEPLOYED" 2>/dev/null && [ -n "$(deployed_factory)" ]; }
+# Nothing must not equal nothing.
+same_address() { [ -n "$1" ] && [ "${1,,}" = "${2,,}" ]; }
+# The host's name in a node's address. What stands behind it is a provider's key. printf is a part of the shell: no other process sees it.
+node_host() {
+  local host=${1#*://}
+  host=${host%%[/?#]*}
+  printf '%s' "${host##*@}" | tr '[:upper:]' '[:lower:]'
+}
+# Whether it is a node of Robinhood Chain, by its host's name.
+old_node() {
+  case $(node_host "$1") in *robinhood* | *4663*) return 0 ;; esac
+  return 1
+}
+# The settings of a service's file that hold a node of Robinhood Chain, by name.
+old_nodes() {
+  local name
+  for name in RPC_URL RPC_URL_SECONDARY CLOSARI_RPC_URL; do
+    if old_node "$(env_value "$1" "$name")"; then printf '%s ' "$name"; fi
+  done
+}
+# base-rpc.publicnode.com refuses to say anything about a transaction that it does not know yet (measured on 25 December 2026), so nobody
+# who sends one may ask it: the keeper sends through the node that TX_RPC names, the API through its only one.
+answers_for_transactions() { [ -n "$1" ] && [ "$(node_host "$1")" != base-rpc.publicnode.com ]; }
+keeper_sends_well() {
+  case $(env_value keeper TX_RPC) in
+    secondary) answers_for_transactions "$(env_value keeper RPC_URL_SECONDARY)" ;;
+    "" | primary) answers_for_transactions "$(env_value keeper RPC_URL)" ;;
+    *) return 1 ;;
+  esac
+}
+api_sends_well() { [ "$(env_value api RELAY_ENABLED)" = false ] || answers_for_transactions "$(env_value api RPC_URL)"; }
+# The stocks in packages/core/src/chain.ts, from which the site and the MCP server tell which stock a market is on:
+# "TICKER <Coinbase's token> <view or null>" a line.
+core_stocks() {
+  tr -d '\r\n' <"$REPO/packages/core/src/chain.ts" |
+    grep -oE 'ticker: "[A-Z0-9.]+", +symbol: "[A-Za-z0-9.]+", +token: +"0x[0-9a-fA-F]{40}", +view: +(null|"0x[0-9a-fA-F]{40}")' |
+    sed -E 's/ticker: "([^"]*)".*token: +"([^"]*)".*view: +"?(null|0x[0-9a-fA-F]*)"?/\1 \2 \3/'
+}
+# Every stock of the record is in core's list with the same view, and core's list has no view that the record lacks.
+views_agree() {
+  local a b
+  a=$(deployed_views | tr '[:upper:]' '[:lower:]' | sort) || return 1
+  b=$(core_stocks | awk '$3 != "null" { print $1, $3 }' | tr '[:upper:]' '[:lower:]' | sort) || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+# The views in the order of the record, as TOKENS wants them.
+views_list() { deployed_views | cut -d' ' -f2 | paste -sd, -; }
+# The site's own check of a build for Base: right chain and coin, nothing of the old one or of the test network, and a view for every
+# stock. It runs with no rights at all.
+build_for_base() {
+  local out
+  [ -x "$BUN" ] && [ -s "$REPO/apps/site/dist/index.html" ] || return 1
+  out=$(systemd-run --quiet --wait --pipe --collect -p DynamicUser=yes -p PrivateNetwork=yes -p WorkingDirectory="$REPO" \
+    "$BUN" run apps/site/verification/bundle-check.mjs --mainnet) || return 1
+  [[ $out != *"NOT READY"* ]]
+}
 
 # set_env <file> <KEY> <value>: replaces or appends KEY=value in /etc/closari/<file>.env, and keeps the file's owner and mode. The
 # value passes through shell builtins only, never through an argument list that other users of the host could read.

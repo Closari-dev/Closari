@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The whole switch to mainnet and back on a machine that is thrown away afterwards (a CI runner): the real scripts, systemd,
-# nginx, database container and services, against a made-up chain 4663 (rehearsal-rpc.ts). It shows what test.sh cannot:
+# nginx, database container and services, against a made-up Base (rehearsal-rpc.ts). It shows what test.sh cannot:
 # that Bun runs under every limit of the units.
 #
 #   CLOSARI_REHEARSAL=disposable infra/shared-host/production/rehearse.sh
@@ -20,6 +20,10 @@ HERE=$REPO/infra/shared-host/production
 RPC_PORT=18999
 WEB_PORT=18680
 FACTORY=0x00000000000000000000000000000000000000f0
+# A view for each stock of core's list, in its order; rehearsal-rpc.ts knows which stock token stands behind each.
+mapfile -t TICKERS < <(sed -nE 's/^ +ticker: "([A-Z0-9.]+)",$/\1/p' "$SRC/packages/core/src/chain.ts")
+VIEWS=()
+for i in "${!TICKERS[@]}"; do VIEWS+=("$(printf '0x%040x' $((0xd1 + i)))"); done
 UNITS=(closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper)
 step() { printf '\n######## %s\n' "$*"; }
 fail() { echo "FAIL: $*"; exit 1; }
@@ -42,11 +46,19 @@ sudo install -d -o "$(id -un)" "$MAIN" "$MAIN/bin"
 git clone --quiet --no-local "$SRC" "$REPO"
 install -m 755 "$(readlink -f "$(command -v bun)")" "$MAIN/bin/bun"
 (cd "$REPO" && bun install --frozen-lockfile --ignore-scripts)
-mkdir -p "$REPO/apps/site/dist/assets"
-echo '<!doctype html><title>rehearsal</title>' >"$REPO/apps/site/dist/index.html"
-echo "export const factory='$FACTORY'" >"$REPO/apps/site/dist/assets/index.js"
-echo 'add_header X-Rehearsal "mainnet" always;' >"$REPO/apps/site/dist/security-headers.conf"
-printf '{"chainId":4663,"addresses":{"factory":"%s"},"block":900,"staking":null}\n' "$FACTORY" >"$REPO/contracts/deployments/4663.json"
+views=
+for i in "${!TICKERS[@]}"; do views+=${views:+$',\n'}"    \"${TICKERS[$i]}\": \"${VIEWS[$i]}\""; done
+printf '{\n  "chainId": 8453,\n  "addresses": {\n    "factory": "%s"\n  },\n  "views": {\n%s\n  },\n  "block": 900,\n  "staking": null\n}\n' \
+  "$FACTORY" "$views" >"$REPO/contracts/deployments/8453.json"
+# What launch:docs and the commit after it do: core's list gets the views. The switch refuses a checkout with local changes.
+for i in "${!TICKERS[@]}"; do
+  sed -i "0,/view: null/s//view: \"${VIEWS[$i]}\"/" "$REPO/packages/core/src/chain.ts"
+done
+git -C "$REPO" -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit --quiet -am "the views"
+# The real site for Base, as in the runbook, with addresses that nobody serves.
+(cd "$REPO" && VITE_CLOSARI_API_URL=https://closari.example/api VITE_CLOSARI_CHAIN_ID=8453 VITE_CLOSARI_RPC_URL=https://base-rpc.publicnode.com \
+  VITE_CLOSARI_RPC_FALLBACK_URL=https://mainnet.base.org VITE_CLOSARI_FACTORY=$FACTORY bun run site:build:live) >"$RUNNER_TEMP/site.log" 2>&1 ||
+  { tail -n 30 "$RUNNER_TEMP/site.log"; fail "the site build"; }
 
 step "A chain, and a devnet and a vhost as the host has them"
 echo "127.0.0.1 rpc-a.test rpc-b.test alerts.test" | sudo tee -a /etc/hosts >/dev/null
@@ -114,9 +126,16 @@ set_key indexer REORG_WINDOW 64
 set_key indexer LAUNCH_DATE 2026-12-23
 set_key indexer TIMELOCK_FINAL_DELAY_BY 2026-12-30
 set_key mcp MCP_ALLOWED_HOSTS localhost,127.0.0.1
+[ "$(sudo sed -n 's/^TOKENS=//p' /etc/closari/keeper.env)" = "$(IFS=,; echo "${VIEWS[*]}")" ] || fail "TOKENS are not the views"
+
+step "The probe of the registered node runs without any right, and gets the address on stdin"
+printf '%s' "http://rpc-b.test:$RPC_PORT/v2/rehearsal" | sudo systemd-run --quiet --wait --pipe --collect -p DynamicUser=yes -p WorkingDirectory="$REPO" \
+  "$MAIN/bin/bun" run infra/shared-host/production/try-node.ts >"$RUNNER_TEMP/node.log" 2>&1 && fail "the made-up chain has none of Base's history, and passed"
+grep -q '^  ok       it is a node of Base' "$RUNNER_TEMP/node.log" || { cat "$RUNNER_TEMP/node.log"; fail "the probe does not run"; }
+if grep -q rehearsal "$RUNNER_TEMP/node.log"; then fail "the probe shows the address"; fi
 
 step "Without a backup the switch refuses, and the devnet goes on"
-if echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
+if echo 8453 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/refused.log" 2>&1; then fail "it did not refuse"; fi
 grep -q "a whole backup of the mainnet database" "$RUNNER_TEMP/refused.log" || fail "it does not name the backup"
 grep -q "a country map that is not older" "$RUNNER_TEMP/refused.log" || fail "it does not name the country map"
 [ "$(grep -c '^  MISSING' "$RUNNER_TEMP/refused.log")" = 7 ] || { cat "$RUNNER_TEMP/refused.log"; fail "something else is missing too"; }
@@ -180,7 +199,7 @@ refused "a port" "" "${fetcher[@]}" -W 127.0.0.1:18633 closari-fetch@127.0.0.1
 has "$("${fetcher[@]}" closari-fetch@127.0.0.1 list)" closari-weekly- || fail "the fetch key does not get in any more"
 
 step "The switch, with each service's own check under its unit's limits"
-echo 4663 | sudo "$HERE/switch-to-mainnet.sh"
+echo 8453 | sudo "$HERE/switch-to-mainnet.sh"
 
 step "The services run, and go on running"
 sleep 30
@@ -197,8 +216,10 @@ if has "$(sudo journalctl -u closari-mainnet-keeper -o cat)" '"tick failed"'; th
 
 step "nginx serves mainnet"
 site=http://127.0.0.1:$WEB_PORT
-has "$(curl -fsS -D "$RUNNER_TEMP/headers" "$site/terminal/nvda")" rehearsal || fail "not the mainnet site"
-grep -qi '^x-rehearsal: mainnet' "$RUNNER_TEMP/headers" || fail "not the mainnet headers"
+has "$(curl -fsS -D "$RUNNER_TEMP/headers" "$site/terminal/nvda")" "Closari" || fail "not the mainnet site"
+grep -i '^content-security-policy:' "$RUNNER_TEMP/headers" >"$RUNNER_TEMP/csp" || fail "not the mainnet headers"
+for node in https://base-rpc.publicnode.com https://mainnet.base.org; do grep -q "connect-src[^;]*$node" "$RUNNER_TEMP/csp" || fail "a browser may not ask $node"; done
+if grep -qi robinhood "$RUNNER_TEMP/csp"; then fail "a browser may ask the old chain"; fi
 status=$(curl -fsS "$site/api/v1/status")
 [[ $status =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer through nginx"
 # The made-up chain has no token, and the critical alert about that is the one thing that is wrong.
@@ -246,11 +267,27 @@ kept_from "Docker" /usr/bin/curl -fsS -m 5 --unix-socket /run/docker.sock http:/
 [ "$(inside /usr/bin/stat -c %a /run/docker.sock)" = 0 ] || reached+=("Docker's own socket")
 [ ${#reached[@]} = 0 ] || fail "a service reaches: ${reached[*]}"
 
+step "A host that is half changed does not start against the old chain, and a node that is away stops no start"
+start_says() { # what the check before the start said the last time
+  sudo journalctl -u closari-mainnet-keeper -o cat "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value closari-mainnet-keeper)" || true
+}
+sudo cp -p /etc/closari/keeper.env /etc/closari/keeper.before
+set_key keeper RPC_URL_SECONDARY https://rpc.mainnet.chain.robinhood.com
+if sudo systemctl restart closari-mainnet-keeper; then fail "the keeper started with a node of Robinhood Chain"; fi
+has "$(start_says)" "NOT STARTED, Closari runs on Base (8453): RPC_URL_SECONDARY is a node of Robinhood Chain" || fail "it does not say why"
+sudo systemctl stop closari-mainnet-keeper
+set_key keeper RPC_URL http://nobody.invalid
+set_key keeper RPC_URL_SECONDARY http://nobody-either.invalid
+sudo systemctl restart closari-mainnet-keeper || fail "without its nodes the keeper is not even started"
+if has "$(start_says)" "NOT STARTED"; then fail "the check before the start asked for a node"; fi
+sudo mv /etc/closari/keeper.before /etc/closari/keeper.env
+sudo systemctl restart closari-mainnet-keeper || fail "the keeper does not start again"
+
 step "The devnet's deploy script keeps off"
 if "$REPO/infra/shared-host/deploy.sh" example.invalid; then fail "deploy.sh did not refuse"; fi
 
 step "Repeated while mainnet runs: its own ports are no obstacle"
-echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/repeat.log" 2>&1 || { cat "$RUNNER_TEMP/repeat.log"; fail "the repeated switch"; }
+echo 8453 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/repeat.log" 2>&1 || { cat "$RUNNER_TEMP/repeat.log"; fail "the repeated switch"; }
 
 step "And back"
 echo "stop mainnet" | sudo "$HERE/switch-to-devnet.sh"
@@ -268,7 +305,7 @@ sudo touch -d '3 days ago' /var/lib/closari-backup/last-success
 if echo no | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/declined.log" 2>&1; then fail "it went on without the chain id"; fi
 [ "$(docker container inspect -f '{{.State.Running}}' closari-mainnet-postgres)" = false ] || fail "a switch that was declined left the database running"
 [ -n "$(find /var/lib/closari-backup/last-success -newermt '10 minutes ago')" ] || { cat "$RUNNER_TEMP/declined.log"; fail "it made no new backup"; }
-echo 4663 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }
+echo 8453 | sudo "$HERE/switch-to-mainnet.sh" >"$RUNNER_TEMP/again.log" 2>&1 || { cat "$RUNNER_TEMP/again.log"; fail "the second switch"; }
 [[ $(curl -fsS "$site/api/v1/status") =~ \"cursor\":\ *[0-9]+ ]] || fail "the API does not answer after the second switch"
 passed=1
 echo

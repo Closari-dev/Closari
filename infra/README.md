@@ -86,7 +86,7 @@ The indexer (`apps/indexer`) ingests every Closari event into Postgres 16 + Time
 
    `RPC_ARCHIVE` (in `indexer.env`, see `infra/shared-host/indexer.env.example` and `apps/indexer/README.md`) says
    whether one of the two RPCs serves historical state, which settlement records need for level 3. Unset, the indexer
-   probes it at start; `true` or `false` overrides the probe. On chain 4663 a non-archive RPC refuses to start
+   probes it at start; `true` or `false` overrides the probe. On mainnet (Base) a non-archive RPC refuses to start
    unless `RPC_ARCHIVE=false` is set explicitly.
 3. Fill `__USER__`, `__REPO__`, `__BUN__` and `__ENV__` in `closari-indexer.service` and `closari-api.service`, install both in `/etc/systemd/system/`, first check that no dry-run process is left (`pgrep -fa 'apps/(indexer|api)/src/main.ts'` prints nothing), then `sudo systemctl enable --now closari-indexer closari-api`. Start the indexer first: it migrates; the API refuses an older schema.
 4. Add the two locations of `infra/shared-host/nginx-closari-api.conf` (and the one-line `map` it names, in the `http` context) to the site's HTTPS server block by hand, copying any server-level `add_header` lines into them, `sudo nginx -t && sudo systemctl reload nginx`. Check: `curl -s https://<domain>/api/v1/status` shows the cursor at the head and no open critical alert.
@@ -318,7 +318,7 @@ At a fresh deploy the feeds can start at the real prices, which gives the day th
 
 #### The launch settings on the test network
 
-`CLOSARI_LOCAL_PROFILE=launch` in the environment of `deploy.sh`, with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,PLTR`, deploys what the launch manifest says: one market per stock ("closes above the price at listing"), 3 USDG per market, bounties of 0.02, 0.01 and 0.01 USDG, fees of 0.25% plus the ramp, pool limits of 500 / 5,000 / 25, each stock's own volatility, and a pool of 100 test USDG that takes anybody's deposits up to 10,000 in all. Without it everything is as before. An unknown name stops the script before it changes anything.
+`CLOSARI_LOCAL_PROFILE=launch` in the environment of `deploy.sh`, with `CLOSARI_LOCAL_TOKENS=NVDA,TSLA,PLTR`, deploys the launch in small: one market per stock ("closes above the price at listing"), here three stocks and 3 test coins per market (the launch itself has six stocks and 2 USDC), bounties of 0.02, 0.01 and 0.01 USDG, fees of 0.25% plus the ramp, pool limits of 500 / 2,000 / 25, each stock's own volatility, and a pool of 100 test USDG that takes anybody's deposits up to 10,000 in all. Without it everything is as before. An unknown name stops the script before it changes anything.
 
 - The timelock ends with a delay of one hour, and nothing waits in it. A later change of a setting is proposed by anvil account 1, waits an hour and is then executed, as during the launch. Listing, trading, settlement, the faucet and the price mirror need no timelock.
 - `DeployLocal` lists NVDA's day only; the keeper lists the other stocks. It leaves out early-close days unless its env file says `LIST_EARLY_CLOSE=true`, so after a reset on the evening before one, only NVDA has markets until that day is over.
@@ -328,15 +328,16 @@ If the real feed or its RPC does not answer, the mirror writes nothing, tries ag
 
 ### Mainnet on the shared host
 
-Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and five scripts. The first three have a `--dry-run` that changes nothing and names everything that is missing:
+Mainnet runs on the same host as the devnet and takes its place: the two never run together. `infra/shared-host/production/` holds four units (`closari-mainnet-indexer`, `-api`, `-mcp`, `-keeper`), a database container of their own (`closari-mainnet-postgres`, `127.0.0.1:18633`) and six scripts. The first three have a `--dry-run` that changes nothing and names everything that is missing:
 
 | Script | What it does |
 | --- | --- |
-| `prepare-mainnet.sh` | Beside the running devnet: a user for each service, the folders, the database, the env files, the gas keys of the keeper and the relayer, the migrations, nginx's files. Serves nothing. Can be run again at any time: it keeps every key, password and setting that exists |
-| `switch-to-mainnet.sh` | Runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet, points nginx at it |
+| `prepare-mainnet.sh` | Beside the running devnet: a user for each service, the folders, the database, the env files, the gas keys of the keeper and the relayer, the migrations, nginx's files. Serves nothing. Can be run again at any time: it keeps every key, password and setting that exists. `FACTORY_ADDRESS`, `START_BLOCK` and `TOKENS` come from the deployment's record each time |
+| `switch-to-mainnet.sh` | Refuses what is not Base, runs every service's `--check`, asks for the chain id, stops the devnet and the public test network, starts mainnet's services, and points nginx at the site last |
 | `switch-to-devnet.sh` | The way back |
 | `country/update.sh` | Gets this month's country map for nginx ([below](#the-country-map)) |
-| `enter-secrets.sh` | For the owner of the alert channel, the backup key and the outside service's account, in a terminal of their own: asks for the webhook's address, the public backup key and the two heartbeat addresses, shows none, sends one test message to the webhook, and saves them |
+| `enter-secrets.sh` | For the owner of the alert channel, the backup key and the outside service's account, in a terminal of their own: asks for the webhook's address, the public backup key, the two heartbeat addresses and the registered node's address, shows none, sends one test message to the webhook, tries the node (`try-node.ts`), and saves them. With the word `node` it asks for the node only |
+| `on-base.sh` | Runs before each unit starts, also after a reboot: a node, a factory or a deployment of Robinhood Chain keeps the unit down. It reads the settings and the record, and asks nobody, so a provider that is away never stops a restart |
 
 Each service runs as a user of its own (`closari-indexer`, `-api`, `-mcp`, `-keeper`): no login, no sudo, not in the `docker` group, no capability, a read-only file system, a system call filter, and memory limits that stay under 1.5 GB with the database. The env files in `/etc/closari` are root's alone (mode 600): systemd reads them before it changes to the service's user. A service that is broken into can read its own environment, and neither the files nor the environment of the other three. The two keys there, the keeper's and the relayer's, hold gas money only and have no role. No other project's vhost, container or unit is touched.
 
@@ -348,23 +349,23 @@ A code change never authorizes a switch: run this only on the team's go-ahead. [
 2. The checkout, in the commit to launch: `sudo install -d -o "$USER" /opt/closari-mainnet /opt/closari-mainnet/bin`, `git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo`, `git checkout <commit>` and `bun install --frozen-lockfile --ignore-scripts` in it (no package may run a script of its own on this host), and `install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun`. `prepare-mainnet.sh` then gives all of it to root.
 3. `sudo /opt/closari-mainnet/repo/infra/shared-host/production/prepare-mainnet.sh`. Where `KEEPER_PRIVATE_KEY` and `RELAYER_PRIVATE_KEY` are empty it makes them, and it prints the two addresses only: those need the gas money. Then `sudo .../country/update.sh` and `sudo systemctl enable --now closari-country.timer`.
 4. Fill in the other empty keys of `/etc/closari/*.env`, in an editor (`sudoedit`), never in a command. `production.env.example` explains each one. The webhook's address and the public backup key come from their owner, in a terminal of their own: `ssh -t <host> sudo /opt/closari-mainnet/repo/infra/shared-host/production/enter-secrets.sh`. It posts one message before it saves the address, and that message must appear in the channel and on a phone.
-5. The gas money for three markets a day: 0.003 ETH for the keeper, 0.001 ETH for the relayer. The settings go with it (`MIN_BALANCE_WEI`, `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`); a larger launch needs larger ones, and `production.env.example` says how much. If the webhooks were not entered with `enter-secrets.sh`, or to try the saved ones again (no check does that, because a check sends nothing): this posts one message to each and prints the answers (200 or 204).
+5. The gas money for six markets a day, on Base: 0.003 ETH for the keeper, 0.001 ETH for the relayer, both to be confirmed by the rehearsal. The settings go with it (`MIN_BALANCE_WEI`, `RELAY_DAILY_GAS_WEI`, `RELAY_MIN_BALANCE_WEI`); a larger launch needs larger ones, and `production.env.example` says how much. If the webhooks were not entered with `enter-secrets.sh`, or to try the saved ones again (no check does that, because a check sends nothing): this posts one message to each and prints the answers (200 or 204).
 
        sudo infra/shared-host/with-env.sh /etc/closari/keeper.env bash -c 'for u in "$ALERT_WEBHOOK_URL_CRITICAL" "$ALERT_WEBHOOK_URL_WARN"; do
          printf "url = \"%s\"\n" "$u" | curl -sS -o /dev/null -w "%{http_code}\n" -K - -H "content-type: application/json" -d "{\"text\":\"Closari: a test\",\"content\":\"Closari: a test\"}"; done'
 
 6. The backup ([Backups](#backups)), and one run of it: without one the switch refuses.
 
-**After the contracts are deployed on chain 4663**
+**After the contracts and the views of the stocks are deployed on Base (chain 8453)**
 
-7. Put the deploy's `contracts/deployments/4663.json` and the live site build for its factory (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory and its block into the env files and installs the site.
+7. Check out the commit made after `launch:docs`: it has the deploy's `contracts/deployments/8453.json`, and the same views in `packages/core/src/chain.ts`. Put the live site build of that commit (`apps/site/dist`, [build variables](#site-security-headers-and-live-build-variables)) into the checkout, and run `prepare-mainnet.sh` again: it writes the factory, its block and the views (`TOKENS`) into the env files and installs the site. It refuses a record of another chain, and views that differ.
 8. `sudo .../switch-to-mainnet.sh --dry-run`, until nothing is `MISSING`.
-9. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `4663`. A failure on the way names the way back.
+9. `sudo .../switch-to-mainnet.sh`. It runs each service's own check under its unit's limits, then asks for `8453`. A failure on the way names the way back.
 10. From another computer: the site; `https://<domain>/api/v1/status` starts with `"health":"ok"` within a few minutes; `https://<domain>/testnet/rpc` answers 404.
 
 `deploy.sh` refuses to run while a mainnet unit is enabled. An update of mainnet stops the API before the migrations and starts it after the new indexer: the commands are in [`runbook-host.md`](runbook-host.md), "An update while mainnet runs". `deploy.sh` does the same on the test network.
 
-**The way back** is `sudo .../switch-to-devnet.sh`. It starts what ran before the switch, the price mirror before the keeper, and names at the end whatever is not back; run it again once that is fixed. The contracts on chain 4663 go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
+**The way back** is `sudo .../switch-to-devnet.sh`. It starts what ran before the switch, the price mirror before the keeper, and names at the end whatever is not back; run it again once that is fixed. The contracts on Base go on without this host: no keeper of ours settles from then on, and a day that nobody settles within 2 hours of the bell is void. The data of both networks stays where it is, so a second switch goes on from there.
 
 #### The country map
 
@@ -460,15 +461,16 @@ The keeper's own alerts go to its webhook only and are not in `health`. A keeper
 
 ### Site security headers and live build variables
 
-Every `apps/site` build writes `dist/security-headers.conf`: nginx `add_header ... always;` lines for the Content-Security-Policy and the other headers, produced by `apps/site/security-headers.mjs` (the same builder serves the dev and preview servers). A paper build gets `connect-src 'self'`. A live build adds exactly its API origin, the matching websocket origin and its RPC origin, so the file is specific to that build: include it in the vhost in place of the paper lines in `infra/shared-host/nginx-closari.conf` (an `add_header` inside a location replaces the server-level set, so repeat it in every location). The inline theme script is allowed by its SHA-256 hash, which changes if that script changes, so always use the file from the build you publish.
+Every `apps/site` build writes `dist/security-headers.conf`: nginx `add_header ... always;` lines for the Content-Security-Policy and the other headers, produced by `apps/site/security-headers.mjs` (the same builder serves the dev and preview servers). A paper build gets `connect-src 'self'`. A live build adds exactly its API origin, the matching websocket origin and the origins of its nodes, so the file is specific to that build: include it in the vhost in place of the paper lines in `infra/shared-host/nginx-closari.conf` (an `add_header` inside a location replaces the server-level set, so repeat it in every location). The inline theme script is allowed by its SHA-256 hash, which changes if that script changes, so always use the file from the build you publish.
 
 A live build reads these at build time (`VITE_` values are public, never put a secret in them):
 
 | Variable | Meaning |
 |---|---|
 | `VITE_CLOSARI_API_URL` | `https://<api-host>` of the public API |
-| `VITE_CLOSARI_CHAIN_ID` | `4663`, or `31337` for the devnet |
-| `VITE_CLOSARI_RPC_URL` | `https://<rpc-host>` |
+| `VITE_CLOSARI_CHAIN_ID` | `8453` (Base), or `31337` for the devnet |
+| `VITE_CLOSARI_RPC_URL` | `https://<rpc-host>`. For Base `https://base-rpc.publicnode.com` |
+| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional: a second node, asked when the one before gives no answer. For Base `https://mainnet.base.org` |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
 | `VITE_CLOSARI_FAUCET_URL` | Optional, chain 31337 only: the test network's faucet, on the same origin as the RPC URL |
 | `VITE_CLOSARI_EXPLORER_URL` | Optional explorer base URL |
