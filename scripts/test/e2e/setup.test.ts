@@ -1,12 +1,18 @@
 // From the deploy to a funded pool and beyond, as the team does it: launch:batch writes a file, every signer reads it with
 // launch:read, the owners of a real Safe 1.5.0 approve it, the Safe executes it through the multi-send contract that its app
-// uses, and launch:post-config looks at the result. Against a local node with chain id 4663. Needs `forge build`.
+// uses, and launch:post-config looks at the result. Against a local node with chain id 8453. Needs `forge build`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { calendar, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
+import {
+  calendar,
+  housePoolAbi,
+  marketFactoryAbi,
+  stockTokenAllowListAbi,
+  timelock,
+} from "@closari/core";
 import {
   type Abi,
   type Address,
@@ -17,28 +23,37 @@ import {
   parseAbi,
   toHex,
 } from "viem";
-import { type BuilderFile, callOf, type Kind, MODE, proposal } from "../../launch/batch.ts";
+import {
+  type BuilderFile,
+  callOf,
+  HALT_REASON,
+  type Kind,
+  MODE,
+  proposal,
+} from "../../launch/batch.ts";
+import { TRANSACTION_GAS } from "../../launch/chain.ts";
 import { chainFindings } from "../../launch/check.ts";
 import { deploy, readDeployment, readRepository } from "../../launch/deploy.ts";
 import { FILES, LOCAL_DEPLOYED_PATH, notedPath } from "../../launch/files.ts";
 import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
 import { makeBatch } from "../../launch/make-batch.ts";
-import { openDeployment } from "../../launch/open.ts";
+import { byViews, openDeployment } from "../../launch/open.ts";
 import { postConfig } from "../../launch/post-config.ts";
 import { type Addresses, CONTRACTS_DIR, predict } from "../../launch/predict.ts";
 import { readBatchFile } from "../../launch/read.ts";
 import { askSafe, hashLines, SAFE_VERSIONS } from "../../launch/safe-tx.ts";
+import { makeViews } from "../../launch/stock-views.ts";
 import { larger, completeJson as launchJson, type RawManifest } from "../../launch/testing.ts";
 import { makeTry, tryCalls } from "../../launch/try-safe.ts";
 import type { Transaction } from "../../launch/words.ts";
-import { built, type Local, type Multisig, startLocal4663, without } from "./chain.ts";
+import { built, type Local, type Multisig, startLocalBase, without } from "./chain.ts";
 
 /** The larger plan: every kind of market, and budgets that rise. The rehearsal (dry-run.test.ts) has the launch's own. */
 const completeJson = (): RawManifest => larger(launchJson());
 const PORT = 18615;
 const MINUTES = 60_000;
-const USDG = PINNED.usdg.address;
+const USDC = PINNED.usdg.address;
 const HOUR = 3_600;
 
 type Role = keyof CompleteManifest["multisigs"];
@@ -46,6 +61,7 @@ let node: Local;
 let folder: string;
 let path: string;
 let m: CompleteManifest;
+let coinbase: CompleteManifest["assets"];
 let a: Addresses;
 const lines: string[] = [];
 const print = (line: string) => lines.push(line);
@@ -102,7 +118,8 @@ const advice = () =>
 /** The command that launch:batch prints for the second step, with an account of the node in place of the hardware wallet. */
 function castLine(which = 0): string {
   const line = lines.filter((l) => l.includes("cast send"))[which] ?? "";
-  const [, to, file] = /cast send (0x\w{40}) "\$\(cat (\S+)\)" --rpc-url/.exec(line) ?? [];
+  const [, to, file] =
+    /cast send (0x\w{40}) "\$\(cat (\S+)\)" --chain 8453 --rpc-url/.exec(line) ?? [];
   const from = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
   const args = ["send", to ?? "", textOf(file ?? ""), "--rpc-url", node.rpc, "--unlocked"];
   const p = spawnSync("cast", [...args, "--from", from], { encoding: "utf8" });
@@ -129,7 +146,7 @@ const byHand = (functionName: string, args: readonly unknown[]) =>
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "closari-setup-"));
   path = join(folder, "manifest.json");
-  node = await startLocal4663(PORT);
+  node = await startLocalBase(PORT);
   await node.installSafes();
   const { multisigs } = completeJson();
   for (const role of ["owner", "guardian", "treasury"])
@@ -140,9 +157,22 @@ beforeAll(async () => {
   await node.prepare(m, 18_812_000_000n);
   process.env[m.chain.rpcEnv] = node.rpc;
   const mint = { abi: built("MockUSDG").abi, args: [safes.treasury, 20_000_000_000n] };
-  await node.send(USDG, mint.abi, "mint", mint.args);
+  await node.send(USDC, mint.abi, "mint", mint.args);
   await deployNow();
+  const values = Object.entries(m.assets).map(([ticker, { token }]) => ({
+    ...{ token, symbol: `${ticker}c`, uiMultiplier: 10n ** 18n },
+    ...{ newUIMultiplier: 10n ** 18n, effectiveAt: 0n },
+  }));
+  await node.mockStocks(values);
+  // From here on a stock is what the contracts call it: its view.
+  coinbase = m.assets;
+  m = byViews(m, readDeployment(LOCAL_DEPLOYED_PATH).views);
 }, 5 * MINUTES);
+const madeViews = () =>
+  makeViews(
+    { manifest: path, broadcast: true, signer: ["--unlocked"] },
+    { print, ask: (q) => q.split("type: ")[1] ?? null },
+  );
 
 afterAll(async () => {
   await node?.stop();
@@ -156,7 +186,7 @@ test(
   async () => {
     const twin = { owners: m.multisigs.owner.owners, threshold: m.multisigs.owner.threshold };
     const safe = await node.makeSafe(twin);
-    const env = { RPC_4663: node.rpc, LAUNCH_MANIFEST: path };
+    const env = { RPC_8453: node.rpc, LAUNCH_MANIFEST: path };
     lines.length = 0;
     const file = await makeTry(safe, print, env);
     expect(said()).toContain("the deploy's check of a multisig's creation accepts this Safe");
@@ -185,7 +215,7 @@ test(
     expect(said()).toContain("those of the guardian multisig");
     await expect(makeTry(safes.owner as Address, print, unfinished)).rejects.toThrow("throwaway");
     lines.length = 0;
-    await makeTry(safe, print, { RPC_4663: node.rpc });
+    await makeTry(safe, print, { RPC_8453: node.rpc });
     expect(said()).toContain("make sure yourself that this is none of the three multisigs");
     rmSync(join(CONTRACTS_DIR, "..", file), { force: true });
   },
@@ -249,6 +279,17 @@ describe("the setup", () => {
 
       const file = join(CONTRACTS_DIR, FILES.local, "setup.json");
       rmSync(file, { force: true });
+      // No stock has its view yet, and then one has the wrong one.
+      await expect(make({ name: "setup" })).rejects.toThrow("the view of NVDA is not made yet");
+      expect(await madeViews()).toBe(true);
+      const recorded = readFileSync(LOCAL_DEPLOYED_PATH, "utf8");
+      const { NVDA, TSLA } = m.assets;
+      const swapped = recorded.replace(NVDA?.token as string, TSLA?.token as string);
+      writeFileSync(LOCAL_DEPLOYED_PATH, swapped);
+      await expect(make({ name: "setup" })).rejects.toThrow(
+        `the view of NVDA is ${NVDA?.token}, and the record of the deploy has ${TSLA?.token}`,
+      );
+      writeFileSync(LOCAL_DEPLOYED_PATH, recorded);
       const feed = m.assets.TSLA?.clFeed as Address;
       const code = (await node.client.getCode({ address: feed })) as Hex;
       await node.test.setCode({ address: feed, bytecode: "0x" });
@@ -267,8 +308,13 @@ describe("the setup", () => {
       expect(said()).toContain("REHEARSAL Closari setup");
       expect(said()).toContain("   - The timelock's delay becomes 1 h.");
       console.log(`      the setup used ${receipt.gasUsed} gas`);
-      // A quarter of the 32,000,000 that a transaction may use on an Arbitrum chain.
-      expect(receipt.gasUsed).toBeLessThan(8_000_000n);
+      // Half of what one transaction may use on Base.
+      expect(receipt.gasUsed).toBeLessThan(TRANSACTION_GAS / 2n);
+      // The signers read which of Coinbase's tokens stands behind each stock.
+      for (const [ticker, { token }] of Object.entries(m.assets))
+        expect(said()).toContain(
+          `stock           ${ticker}, Coinbase's token ${coinbase[ticker]?.token}, view ${token}, made by our hub: yes`,
+        );
       const state = { address: a.timelock, abi: timelock.timelockAbi } as const;
       const args = [batch.ids[0] as Hex] as const;
       const operation = { ...state, functionName: "operationState", args } as const;
@@ -303,8 +349,8 @@ describe("the setup", () => {
       const { batch } = await sign(correct);
       expect(batch.words.slice(1)).toEqual([
         expect.stringMatching(/- TSLA: .*volatility 4%/),
-        "   - Bounties: 3 USDG for settling a close, 1 USDG for settling its markets.",
-        expect.stringMatching(/- IN ALL: 140 USDG for each market of TSLA\. /),
+        "   - Bounties: 3 USDC for settling a close, 1 USDC for settling its markets.",
+        expect.stringMatching(/- IN ALL: 140 USDC for each market of TSLA\. /),
       ]);
       expect(castLine()).toContain("0x"); // too early: the timelock refuses it
       await wait(HOUR);
@@ -377,12 +423,12 @@ describe("the money", () => {
       await expect(make({ name: "fund" })).rejects.toThrow("take a part of the test deposit back");
       const before = await node.usdgOf(treasury);
       await sign({ name: "test-withdrawal" });
-      // Half of the 10 USDG, less the exit fee of 0.25%.
+      // Half of the 10 USDC, less the exit fee of 0.25%.
       expect((await node.usdgOf(treasury)) - before).toBe(4_987_500n);
       await expect(make({ name: "test-withdrawal" })).rejects.toThrow("use --withdraw all");
 
       await sign({ name: "fund" });
-      expect(said()).toContain("Never send USDG to the pool with a plain transfer");
+      expect(said()).toContain("Never send USDC to the pool with a plain transfer");
       expect(await pool("freeCash")).toBe(5_000_000_000n);
       await expect(make({ name: "fund" })).rejects.toThrow("use --top-up");
       await sign({ name: "top-up", amount: 250_000_000n });
@@ -394,7 +440,7 @@ describe("the money", () => {
       expect(bounties).toBe(BigInt(m.pool.bountyFund));
       await expect(make({ name: "bounties" })).rejects.toThrow("all that the manifest says");
       expect(await check()).toBe(true);
-      expect(said()).toContain("nothing to do: the pool holds 5,250 USDG");
+      expect(said()).toContain("nothing to do: the pool holds 5,250 USDC");
     },
     5 * MINUTES,
   );
@@ -406,6 +452,7 @@ describe("the money", () => {
         const findings = await chainFindings(await openDeployment(path), path, print);
         expect(findings.map((f) => f.item)).toEqual([
           "contracts",
+          "views",
           "settings",
           "money",
           "deposits",
@@ -437,12 +484,12 @@ describe("the money", () => {
         functionName: "transfer",
         args: [a.pool, 700_000_000n],
       });
-      await node.execSafe(m.multisigs.treasury, USDG, transfer);
+      await node.execSafe(m.multisigs.treasury, USDC, transfer);
       expect(await check()).toBe(true);
-      expect(said()).toContain("700 USDG came by a plain transfer: bun run launch:batch --book");
+      expect(said()).toContain("700 USDC came by a plain transfer: bun run launch:batch --book");
       const [cash, supply] = [await pool("freeCash"), await pool("totalSupply")];
       await sign({ name: "book" });
-      expect(said()).toContain("700 USDG are booked.");
+      expect(said()).toContain("700 USDC are booked.");
       expect(await pool("freeCash")).toBe(cash + 700_000_000n);
       expect(await pool("totalSupply")).toBe(supply);
       await expect(make({ name: "book" })).rejects.toThrow("nothing to book");
@@ -459,13 +506,13 @@ describe("the money", () => {
         await node.usdgOf(treasury),
         await pool("totalSupply"),
       ];
-      // 2,000 USDG at today's value.
+      // 2,000 USDC at today's value.
       const part = (2_000_000_000n * supply) / cash;
       await sign({ name: "withdraw", shares: part });
       const got = (await node.usdgOf(treasury)) - before;
       expect(Number(got)).toBeCloseTo(1_995_000_000, -3);
       expect(await check()).toBe(true);
-      expect(said()).toMatch(/Top up 1,04\d USDG: the pool holds 3,95\d/);
+      expect(said()).toMatch(/Top up 1,04\d USDC: the pool holds 3,95\d/);
       await sign({ name: "top-up", amount: 1_050_000_000n });
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do");
@@ -538,7 +585,7 @@ describe("the launch day", () => {
       // The day's budgets left the free cash, and the pool has lost nothing.
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do");
-      expect(said()).toContain("1,260 USDG are in open markets");
+      expect(said()).toContain("1,260 USDC are in open markets");
     },
     5 * MINUTES,
   );
@@ -586,7 +633,7 @@ describe("the launch day", () => {
       const market = built("LMSRMarket").abi;
       const trader = "0x000000000000000000000000000000000000c1a5";
       await node.test.setBalance({ address: trader, value: 10n ** 18n });
-      await node.send(USDG, abi, "mint", [trader, 10_000_000_000n]);
+      await node.send(USDC, abi, "mint", [trader, 10_000_000_000n]);
       const value = () =>
         node.client.readContract({
           ...{ address: a.pool, abi: housePoolAbi, functionName: "navInstant" },
@@ -596,7 +643,7 @@ describe("the launch day", () => {
       const answer = advice();
       const limit = 200_000_000n;
       for (const at of listed) {
-        await node.send(USDG, abi, "approve", [at, limit], trader);
+        await node.send(USDC, abi, "approve", [at, limit], trader);
         const args = [0, 50_000_000n, limit, BigInt(session.openTs), trader];
         const call = {
           address: at,
@@ -659,6 +706,13 @@ describe("the launch day", () => {
       const market = listed[0] as Address;
       const kind = (markets: Address[]) => ({ name: "void", markets, reason }) as const;
       await expect(make(kind([market, a.pool]))).rejects.toThrow("not a market of our factory");
+      // By the day alone: every open market of it, with the reason that is there for a chain that stood still.
+      const byDay = { name: "void", markets: [], reason: HALT_REASON, day: DAY } as const;
+      const { batch } = await make({ ...byDay, markets: [] });
+      expect(batch.transactions).toHaveLength(listed.length);
+      expect(said()).toContain("the chain's time 20");
+      const other = make({ ...byDay, markets: [], day: "2027-03-10" });
+      await expect(other).rejects.toThrow("no market of 2027-03-10 is open");
       const { receipt } = await sign(kind([market]));
       expect(said()).toContain(
         `NVDA, trading day ${DAY}, market \`${market}\`. Reason: "${reason}"`,
@@ -746,7 +800,7 @@ describe("after the launch day", () => {
       expect(await pool("queuedShares")).toBe(own);
       expect(await check("launch", "final")).toBe(true);
       // Anybody's request waits in the queue now, so it is a line of its own. The advice counts on what is left without it.
-      expect(said()).toMatch(/^on its way out {2}[\d,.]+ USDG: this money waits in the queue/m);
+      expect(said()).toMatch(/^on its way out {2}[\d,.]+ USDC: this money waits in the queue/m);
       expect(advice()).toStartWith("look again after tonight's last sweep");
     },
     5 * MINUTES,
@@ -764,9 +818,50 @@ describe("after the launch day", () => {
       await byHand("execute", [MODE, executionData]);
       expect(await check("launch", "final")).toBe(false);
       expect(said()).toContain(`proposal ${id} was executed, and no file of this checkout had it`);
-      expect(said()).toContain("   - Bounty for listing: 1 USDG.");
+      expect(said()).toContain("   - Bounty for listing: 1 USDC.");
       expect(said()).not.toContain("A VALUE DIFFERS");
       expect(lines.at(-1)).toStartWith("1 PROPOSAL RAN THAT NO FILE OF THIS CHECKOUT HAD");
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "Coinbase moves to another registry: new views, and no day is listed twice",
+    async () => {
+      const correct = { name: "correct", budgets: "launch" } as const;
+      const former = m.assets;
+      const registry = await node.create("MockOracleRegistry", [], "MockB20");
+      const code = (await node.client.getCode({ address: registry })) as Hex;
+      // As when contracts/config/chain.8453.json has the new one.
+      Object.assign(PINNED.oracleRegistry, { address: registry, codeHash: keccak256(code) });
+      await expect(madeViews()).rejects.toThrow("the hub still has the registry");
+      await propose({ name: "registry" }, 172_800);
+      expect(said()).toContain(`read Coinbase's registry at ${registry}. The views that are there`);
+      expect(await madeViews()).toBe(true);
+      const { views, formerViews } = readDeployment(LOCAL_DEPLOYED_PATH);
+      for (const [ticker, { token }] of Object.entries(former)) {
+        expect(formerViews?.[ticker]).toEqual([token]);
+        expect(views[ticker]).not.toBe(token);
+      }
+
+      // The old view can list until the batch is executed, and the new one would list the same days again.
+      const refused = await make(correct).catch((e: Error) => e.message);
+      const [, ticker, day, to] = /--skip (NVDA) (\S{10})\.\.(\S{10})/.exec(String(refused)) ?? [];
+      expect(refused).toContain("the guardian comes first, or a day would be listed twice");
+      expect([ticker, String(refused).split("--skip").length - 1]).toEqual(["NVDA", 3]);
+      await sign({ name: "skip", ticker: "all", day: day as string, to: to as string });
+
+      await propose(correct, 172_800);
+      expect(said()).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);
+      const assetOf = (token: Address) =>
+        node.client.readContract({
+          ...{ address: a.allowList, abi: stockTokenAllowListAbi, functionName: "asset" },
+          args: [token],
+        });
+      for (const [name, { token }] of Object.entries(former)) {
+        expect((await assetOf(token)).listed).toBe(false);
+        expect((await assetOf(views[name] as Address)).listed).toBe(true);
+      }
     },
     5 * MINUTES,
   );

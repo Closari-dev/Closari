@@ -1,8 +1,8 @@
 {
-  "tree": "cb56c5b9684c853e424624ec3c446518dc2b5681",
-  "reviewedTree": "cb56c5b9684c853e424624ec3c446518dc2b5681",
-  "review": "pending: StockView and StockViews are new and not reviewed yet. The eleven contracts of the tree before this one were approved in two internal reviews on 2026-12-24 and have the same code (reviewed-code-hashes.json). Internal reviews do not replace an outside audit",
-  "sourcesSha256": "276e7713ce9ed05797a432dcd96dcda46bebe4d0c684e9b581c35f71878507fd",
+  "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+  "reviewedTree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+  "review": "two internal readings of 2026-12-25 by a reader who had not written it: approved with conditions outside the source. They cover StockView and StockViews. The eleven other contracts were approved in two internal reviews on 2026-12-24 and have the same code (reviewed-code-hashes.json). An internal review does not replace an outside audit",
+  "sourcesSha256": "a1719bc1e8ba04931ef0fbb6b8574463ef8be4d982ab7dd000c57243ce3d5817",
   "history": [
     {
       "tree": "fe78a753a6a09590b2d57d8751bb7df2c2c17d3a",
@@ -38,6 +38,11 @@
       "tree": "cb56c5b9684c853e424624ec3c446518dc2b5681",
       "date": "2026-12-25",
       "reason": "Closari on Base: StockView and StockViews are added, and no other source changes (spec C45). The replays count again only with Base's feeds"
+    },
+    {
+      "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2",
+      "date": "2026-12-25",
+      "reason": "every read of a StockView asks its hub, so that a forged view answers nothing (review of 2026-12-25). No other source changes"
     }
   ]
 }

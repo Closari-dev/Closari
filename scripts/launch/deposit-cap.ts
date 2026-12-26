@@ -4,7 +4,8 @@
 // More money in the pool changes nothing else: the budgets stay what the manifest says until the owner changes them.
 import { housePoolAbi, poolCopy, timelock } from "@closari/core";
 import { type Address, decodeFunctionData, type Hex, isAddressEqual } from "viem";
-import { DEAD_SHARES, usdg } from "./pool.ts";
+import { CHAIN_ID } from "./chain.ts";
+import { DEAD_SHARES, usdc } from "./pool.ts";
 
 export type Get = (url: string) => Promise<Response>;
 export const GET: Get = (url) =>
@@ -29,7 +30,7 @@ export async function disclosureProblem(
       data: { funding?: { depositor?: Address }; disclosure?: { version?: unknown } };
       meta: { chainId?: unknown };
     };
-    if (meta.chainId !== 4663) return `${url} serves another chain than 4663`;
+    if (meta.chainId !== CHAIN_ID) return `${url} serves another chain than ${CHAIN_ID}`;
     const theirs = data.funding?.depositor;
     if (!theirs || !isAddressEqual(theirs, depositor)) return `${url} watches other contracts`;
     return data.disclosure?.version === poolCopy.DISCLOSURE_VERSION
@@ -98,14 +99,14 @@ export function depositLines(
   const now =
     cap === 0n
       ? "are closed for everybody but the treasury"
-      : `are open for everybody up to ${usdg(cap)} in all: ${room > 0n ? `there is room for ${usdg(room)}` : "the pool is FULL"}`;
+      : `are open for everybody up to ${usdc(cap)} in all: ${room > 0n ? `there is room for ${usdc(room)}` : "the pool is FULL"}`;
   const money =
     others > 0n
       ? [
-          `whose money     ${usdg(team)} are the team's and ${usdg(others)} belong to others, who can take them out at any time`,
+          `whose money     ${usdc(team)} are the team's and ${usdc(others)} belong to others, who can take them out at any time`,
           ...(team < needed
             ? [
-                `NOTICE: if the others take theirs out, the pool holds less than the ${usdg(needed)} that it needs: have a top-up of ${usdg(needed - team)} ready`,
+                `NOTICE: if the others take theirs out, the pool holds less than the ${usdc(needed)} that it needs: have a top-up of ${usdc(needed - team)} ready`,
               ]
             : []),
         ]
@@ -121,7 +122,7 @@ export function depositLines(
     `deposits        by the setting in force they ${now}. THIS CAN CHANGE:`,
     ...waiting.map(
       ({ id, cap: next, ready }) =>
-        `                proposal ${id} ${next === 0n ? "closes them" : `opens them up to ${usdg(next)}`}, and anybody can execute it from ${time(ready)} on. To stop it: bun run launch:batch --cancel ${id}`,
+        `                proposal ${id} ${next === 0n ? "closes them" : `opens them up to ${usdc(next)}`}, and anybody can execute it from ${time(ready)} on. To stop it: bun run launch:batch --cancel ${id}`,
     ),
   ];
 }
@@ -130,11 +131,11 @@ export function depositLines(
 export function capProblem(cap: bigint, wanted: bigint): string | null {
   return cap === wanted || cap === 0n
     ? null
-    : `the pool takes deposits of everybody up to ${usdg(cap)}, and the manifest says ${wanted === 0n ? "that it takes none" : usdg(wanted)}`;
+    : `the pool takes deposits of everybody up to ${usdc(cap)}, and the manifest says ${wanted === 0n ? "that it takes none" : usdc(wanted)}`;
 }
 export const closedNotice = (cap: bigint, wanted: bigint): string[] =>
   cap === 0n && wanted > 0n
     ? [
-        `NOTICE: deposits are closed, and the manifest opens them up to ${usdg(wanted)}: ${openingCommand(wanted)}`,
+        `NOTICE: deposits are closed, and the manifest opens them up to ${usdc(wanted)}: ${openingCommand(wanted)}`,
       ]
     : [];

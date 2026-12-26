@@ -106,5 +106,10 @@ export const stockViewAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "error",
+    "name": "NotFromHub",
+    "inputs": []
   }
 ] as const;

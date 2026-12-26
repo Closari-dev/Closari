@@ -1,7 +1,5 @@
 // The settings that the contracts have now, to compare with the manifest: what a correction has to change, and what a day of
 // markets needs from the pool.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   clsrStakingAbi,
   exchangeCalendarAbi,
@@ -11,8 +9,9 @@ import {
   stockTokenAllowListAbi,
 } from "@closari/core";
 import { type Address, getAddress, isAddressEqual, type PublicClient } from "viem";
+import type { Deployment } from "./deploy.ts";
 import { type CompleteManifest, launchSessions } from "./input.ts";
-import { type Addresses, CONTRACTS_DIR } from "./predict.ts";
+import type { Addresses, Views } from "./predict.ts";
 
 export type SessionTimes = { openTs: bigint; closeTs: bigint };
 export type ChainAsset = {
@@ -35,7 +34,7 @@ export type ChainConfig = {
   locked: ReadonlySet<number>;
   /** Of the days that differ: those that the guardian leaves out for every stock of the manifest. */
   leftOut: ReadonlySet<number>;
-  /** Every stock token that the manifest or the repository knows. */
+  /** Every stock that the manifest or the record of the deploy knows. `token` is its view, as the contracts have it. */
   assets: readonly { ticker: string; token: Address; asset: ChainAsset }[];
   strikeBps: readonly number[];
   edgeBps: readonly number[];
@@ -47,15 +46,20 @@ export type ChainConfig = {
   tiers: readonly bigint[] | null;
 };
 
-/** The stock tokens of the manifest, then the other ones that the repository knows. */
-export function knownStocks(m: Pick<CompleteManifest, "assets">): [string, Address][] {
+/** The stocks of the manifest, by their views, then the other ones that the record of the deploy has a view for. */
+export function knownStocks(
+  m: Pick<CompleteManifest, "assets">,
+  views: Views,
+  former: Readonly<Record<string, readonly Address[]>> = {},
+): [string, Address][] {
   const own = Object.entries(m.assets).map(([t, { token }]): [string, Address] => [t, token]);
-  const file = join(CONTRACTS_DIR, "deployments/4663-assets.json");
-  const { tokens } = JSON.parse(readFileSync(file, "utf8")) as { tokens: Record<string, Address> };
-  const others = Object.entries(tokens).filter(
-    ([, token]) => !own.some(([, mine]) => isAddressEqual(mine, token)),
+  const replaced = Object.entries(former).flatMap(([ticker, old]) =>
+    old.map((view): [string, Address] => [`${ticker} (former view)`, view]),
   );
-  return [...own, ...others.map(([t, token]): [string, Address] => [t, getAddress(token)])];
+  const others = [...Object.entries(views), ...replaced].filter(
+    ([, view]) => !own.some(([, mine]) => isAddressEqual(mine, view)),
+  );
+  return [...own, ...others.map(([t, view]): [string, Address] => [t, getAddress(view)])];
 }
 
 /** The days whose times on the chain are not the manifest's, with the manifest's. A day that is too many gets zeros. */
@@ -83,6 +87,7 @@ export async function readConfig(
   client: PublicClient,
   m: CompleteManifest,
   a: Addresses,
+  { views, formerViews }: Pick<Deployment, "views" | "formerViews">,
   blockNumber: bigint,
   stakingIsLive: boolean,
 ): Promise<ChainConfig> {
@@ -114,7 +119,7 @@ export async function readConfig(
       ),
     ),
     Promise.all(
-      knownStocks(m).map(async ([ticker, token]) => ({
+      knownStocks(m, views, formerViews).map(async ([ticker, token]) => ({
         ticker,
         token,
         asset: await client.readContract({

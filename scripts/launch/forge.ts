@@ -1,6 +1,7 @@
 // How the launch tools start forge: with folders of their own, a clean environment, and an RPC URL that nobody sees.
 import { join } from "node:path";
 import type { Address, Hex } from "viem";
+import { CHAIN_ID, RPC } from "./chain.ts";
 import type { Script } from "./hashes.ts";
 import { CONTRACTS_DIR } from "./predict.ts";
 import { clean } from "./terminal.ts";
@@ -71,7 +72,11 @@ type Print = (line: string) => void;
  * that would send without a single check of deploy.ts.
  */
 export const isMisleading = (line: string): boolean => line.startsWith("SIMULATION COMPLETE.");
-async function forge(
+const forge = (args: string[], env: Record<string, string>, url: string, print: Print) =>
+  start("forge", args, env, url, print);
+/** Runs a tool of Foundry's, in contracts/. */
+async function start(
+  tool: "forge" | "cast",
   args: string[],
   env: Record<string, string>,
   url: string,
@@ -81,12 +86,12 @@ async function forge(
     if (!isMisleading(line)) printed(line);
   };
   // Without the linter: its notes would bury the summary that has to be read before the phrase is typed.
-  const p = Bun.spawn(["forge", ...args], {
+  const p = Bun.spawn([tool, ...args], {
     cwd: CONTRACTS_DIR,
     env: {
       ...cleanEnvironment(process.env),
       ...env,
-      ...{ RPC_4663: url, FOUNDRY_LINT_LINT_ON_BUILD: "false" },
+      ...{ [RPC]: url, FOUNDRY_LINT_LINT_ON_BUILD: "false" },
     },
     stdin: "inherit", // a keystore's password
     stdout: "pipe",
@@ -125,7 +130,7 @@ export function runScript(
   const args = [
     "script",
     `script/${script}.s.sol:${script}`,
-    ...["--rpc-url", "rh", "--sender", sender],
+    ...["--sender", sender],
     ...["--libraries", `src/lib/PriorMath.sol:PriorMath:${libraries.PriorMath}`],
     ...[
       "--libraries",
@@ -133,21 +138,50 @@ export function runScript(
     ],
   ];
   // --slow: the next transaction goes out only after the last one has succeeded, since each builds on the ones before.
-  // --skip-simulation: the node estimates each one's gas. 4663 is an Arbitrum chain, where posting the code costs gas that
-  // forge's own simulation does not see, and a transaction that runs out of gas uses up its nonce for good. The script and
-  // its checks run all the same.
+  // --skip-simulation: the node estimates each one's gas. It knows the chain's own rules, forge's simulation may not, and a
+  // transaction that runs out of gas uses up its nonce for good. The script and its checks run all the same.
   if (signer) args.push("--broadcast", "--slow", "--skip-simulation", ...signer);
   const env = {
     ...folders(mode, "linked"),
     LAUNCH_MANIFEST_HASH: run.manifestHash,
     LAUNCH_FROM_NONCE: String(from),
+    // The RPC of the script: in the environment, so that its URL is on no command line.
+    FOUNDRY_ETH_RPC_URL: run.url,
   };
   return forge(args, env, run.url, print);
 }
 
 /**
+ * Sends one call with the same signers as a deploy. `cast` asks the node for what it needs and simulates nothing by itself:
+ * Base's stock tokens are a part of the chain's software, which forge cannot run. A node of another chain refuses the
+ * transaction, whose signature names this one.
+ */
+export function castSend(
+  call: { to: Address; signature: string; args: readonly string[]; from: Address; gas: bigint },
+  signer: readonly string[],
+  url: string,
+  print: Print,
+): Promise<boolean> {
+  const { to, signature, args, from, gas } = call;
+  // For one transaction cast calls this option by another name than forge.
+  const own = signer.map((arg) =>
+    arg === "--mnemonic-derivation-paths" ? "--mnemonic-derivation-path" : arg,
+  );
+  return start(
+    "cast",
+    [
+      ...["send", "--chain", String(CHAIN_ID), "--from", from, "--gas-limit", String(gas), ...own],
+      ...[to, signature, ...args],
+    ],
+    { ETH_RPC_URL: url },
+    url,
+    print,
+  );
+}
+
+/**
  * Runs one of the checks in contracts/test/fork against the chain. True only when every test in it ran and passed: a test
- * that skips has checked nothing, unless `maySkip` says that one is allowed to. When all is well one line says so; when it
+ * that skips has checked nothing, unless `maySkip` says that its reason is allowed. When all is well one line says so; when it
  * is not, everything that forge has said is shown.
  */
 export async function forgeTest(
@@ -156,7 +190,10 @@ export async function forgeTest(
   url: string,
   env: Record<string, string>,
   print: Print,
-  { only, maySkip = false }: { only?: string | undefined; maySkip?: boolean } = {},
+  {
+    only,
+    maySkip = () => false,
+  }: { only?: string | undefined; maySkip?: (why: string) => boolean } = {},
 ): Promise<boolean> {
   const lines: string[] = [];
   print("checking on a copy of the chain ...");
@@ -167,7 +204,7 @@ export async function forgeTest(
     (line) => lines.push(line),
   );
   const { passed, skipped } = testResult(lines);
-  if (ended && passed > 0 && (skipped.length === 0 || maySkip)) {
+  if (ended && passed > 0 && skipped.every(maySkip)) {
     print(
       `${passed} checks of the chain passed${skipped.map((why) => `; not checked: ${why}`).join("")}`,
     );

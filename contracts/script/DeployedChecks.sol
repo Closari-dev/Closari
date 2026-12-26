@@ -83,8 +83,9 @@ abstract contract DeployedChecks {
         _require(factory.guardian() == i.multisig("guardian"), "factory: guardian");
     }
 
-    /// @dev Once StockViews.create has run for every stock: the view stands at the address that everybody was told, it is
-    ///      this hub's, and it names the stock token of the manifest and Coinbase's registry.
+    /// @dev Once StockViews.create has run for every stock, and before anybody signs `setAsset`: the hub names the view at
+    ///      the address that everybody was told, for the stock token of the manifest and Coinbase's registry. That is the
+    ///      proof. The code hash and the view's own answers alone are not: a forged view has them too.
     function _checkViews(LaunchInput.Input memory i, LaunchInput.Deployed memory d) internal view {
         for (uint256 k; k < i.assets.length; ++k) {
             LaunchInput.Asset memory a = i.assets[k];

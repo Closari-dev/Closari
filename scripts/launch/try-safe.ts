@@ -4,7 +4,7 @@
 //
 // The people of each multisig make a throwaway Safe with the same owners and the same threshold, and execute this file with
 // it. It is never for one of the three multisigs: the deploy refuses a Safe that was used. The file has the same writer and
-// format as the real ones, and its two calls change nothing. With RPC_4663 set, the Safe also goes through the check of its
+// format as the real ones, and its two calls change nothing. With RPC_8453 set, the Safe also goes through the check of its
 // creation that the deploy makes; with LAUNCH_MANIFEST as well, its owners are compared with the manifest's.
 import { join } from "node:path";
 import { iUSDGAbi } from "@closari/core";
@@ -23,9 +23,11 @@ import {
   parseAbi,
 } from "viem";
 import { builderFile, type Call, callsHash } from "./batch.ts";
+import { checkChain } from "./chain.ts";
 import { TRY_TITLE } from "./files.ts";
 import { PINNED } from "./input.ts";
 import { isPlaceholder, type LaunchManifest, loadManifest } from "./manifest.ts";
+import { paced } from "./pace.ts";
 import { CONTRACTS_DIR, writeJson } from "./predict.ts";
 import { checkCreation } from "./safe.ts";
 import { hashLines, readSafe, type SafeVersion } from "./safe-tx.ts";
@@ -43,7 +45,7 @@ export function parseTry(argv: readonly string[]): { safe: Address } | string | 
     : TRY_USAGE;
 }
 
-/** 0 ETH from the Safe to itself, and a permission to spend 0 USDG. */
+/** 0 ETH from the Safe to itself, and a permission to spend 0 USDC. */
 export function tryCalls(safe: Address): Call[] {
   const args = [safe, 0n] as const;
   const item = getAbiItem({ abi: iUSDGAbi as Abi, name: "approve" }) as AbiFunction;
@@ -57,7 +59,7 @@ export function tryCalls(safe: Address): Call[] {
 /** What the signer must see in Safe's app. */
 export const trySteps = (safe: Address): string[] => [
   `1. In the app of ${safe}, "Transaction Builder" opens the file without a warning and lists two transactions.`,
-  `2. One sends 0 ETH to ${safe}. The other one calls approve on ${PINNED.usdg.address} (USDG) with the amount 0.`,
+  `2. One sends 0 ETH to ${safe}. The other one calls approve on ${PINNED.usdg.address} (USDC) with the amount 0.`,
   '3. Before anybody signs: in the app, open the transaction and its tab "Hashes". The nonce and safeTxHash are the ones above, character by character.',
   "4. The hardware wallet shows the domain hash and the message hash. Both are the ones above. If one is not, nobody signs, and you tell the team: that is what this practice is for.",
   "5. Whoever executes compares the safeTxHash once more, right before.",
@@ -114,10 +116,9 @@ export async function makeTry(
     );
   const transactions = tryCalls(safe);
   let known: { nonce: bigint; version: SafeVersion | null } = { nonce: 0n, version: null };
-  if (env.RPC_4663) {
-    const client = createPublicClient({ transport: http(env.RPC_4663) }) as PublicClient;
-    const chainId = await client.getChainId();
-    if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
+  if (env.RPC_8453) {
+    const client = createPublicClient({ transport: http(paced(env.RPC_8453)) }) as PublicClient;
+    await checkChain(client);
     const fault = await checkCreation(client, safe);
     if (fault) throw new Error(`${safe}: ${fault}. The deploy would refuse such a multisig`);
     for (const { to, data } of transactions) await client.call({ account: safe, to, data });
@@ -137,7 +138,7 @@ export async function makeTry(
           "NONE of the manifest's multisigs has these owners and this threshold: this try proves nothing about them",
         );
     }
-  } else print("RPC_4663 is not set: the Safe itself was not looked at");
+  } else print("RPC_8453 is not set: the Safe itself was not looked at");
   const words = inWords(transactions, safe, { addresses: null, stocks: {} });
   writeJson(join(CONTRACTS_DIR, FILE), builderFile(TRY_TITLE, words, safe, transactions, now));
   for (const line of words) print(line);

@@ -793,8 +793,12 @@ scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-
    the MCP text and the README then say 48 hours.
 9. **End of the launch-period fee** on D+14: proposed ahead of it by the delay in force, 48 h if step 8 is done.
 
-At the launch: 100 USDG in the pool, 3 USDG a market, one market for each of three stocks, 9 USDG a day at most (§8.1). The
-team tops it up to 100 when it is worth less than 69 after the evening's sweeps; under 60 no day can be listed.
+**On Base (2026-12-26):** 100 USDC in the pool, 2 USDC a market, one market for each of six stocks, 12 USDC a day at most. The
+team tops it up to 100 when it is worth less than 72 after the evening's sweeps: a whole day under 20% of the pool is 60, and the
+day before can have cost 12. Under 60 not every stock can be listed, and under 40 none.
+
+The plan before that, for Robinhood Chain: 100 USDG in the pool, 3 USDG a market, one market for each of three stocks, 9 USDG a
+day at most (§8.1), a mark of 69 and a floor of 60.
 
 Growing with the pool. (The plan for a pool that only the team funds. While others deposit, budgets stay at 3 USDG a market:
 settlement design §8.1.) Stocks, then budgets and strikes rise with what the team puts in. For three markets per stock and pool
@@ -803,13 +807,16 @@ limits of 500 and 5,000 bps, by the rules of §8.1 (`poolCarries` in `scripts/la
 | Pool, USDG | Budget per market, USDG | Stocks at most | Most a day can cost, USDG | Of the pool |
 | --- | --- | --- | --- | --- |
 | 4,060 | 140 | 3 | 1,260 | 31% |
-| 5,880 | 140 | 5 | 2,100 | 36% |
+| 6,300 | 140 | 5 | 2,100 | 33% |
 | 7,250 | 250 | 3 | 2,250 | 31% |
-| 10,500 | 250 | 5 | 3,750 | 36% |
+| 11,250 | 250 | 5 | 3,750 | 33% |
 | 14,500 | 500 | 3 | 4,500 | 31% |
-| 21,000 | 500 | 5 | 7,500 | 36% |
-| 42,000 | 1,000 | 5 | 15,000 | 36% |
-| 84,000 | 2,000 | 5 | 30,000 | 36% |
+| 22,500 | 500 | 5 | 7,500 | 33% |
+| 45,000 | 1,000 | 5 | 15,000 | 33% |
+| 90,000 | 2,000 | 5 | 30,000 | 33% |
+
+The rows with five stocks were corrected on 2026-12-26: they left room for the largest market after a worst day, and not for the
+whole next day, where the day's sum decides.
 
 The cost is what traders win if every market goes against the pool, fees not counted. The stocks join in the order NVDA, TSLA,
 PLTR, AMD, MU. In the plan before 2026-12-24 calmer ones needed larger budgets (§8.1): with 140 USDG per market, no day can be listed once the pool is worth
