@@ -709,7 +709,7 @@ describe("the example", () => {
       expect([row, wanted.filter((w) => !items.includes(w))]).toEqual([row, []]);
   });
 
-  test("is the launch of 2026-12-30: six stocks, one market each, 2 USDC a market, 100 USDC from the team", () => {
+  test("is the launch of 2026-12-28: six stocks, one market each, 2 USDC a market, 100 USDC from the team", () => {
     const m = loadManifest(EXAMPLE_PATH);
     // The names stand in the pinned file and in the example, and nowhere else in the tools.
     expect(Object.keys(m.assets)).toEqual(PINNED_FILE.tickers);
@@ -723,15 +723,15 @@ describe("the example", () => {
     expect(m.pool.depositCap).toBe("10000000000"); // 10,000 USDC, the team's 100 included
     expect(m.pool.openingAmount).toBe("100000000");
     expect(m.pool.depositor).toBeUndefined(); // the treasury multisig
-    expect(m.timelock.setupDate).toBe("2026-12-29");
-    expect(m.launchDate).toBe("2026-12-30");
+    expect(m.timelock.setupDate).toBe("2026-12-27");
+    expect(m.launchDate).toBe("2026-12-28");
     expect(m.signoffs.externalReview).toMatchObject({ accepted: NO_REVIEW });
     // Filled in with a sign-off for each blank, the example itself can launch: its dates fit each other.
     const raw = launchJson();
     for (const key of ["timelock", "launchDate", "calendar"]) raw[key] = exampleJson()[key];
     raw.fees = exampleJson().fees;
     for (const signoff of Object.values(raw.signoffs) as RawManifest[]) signoff.date = "2026-12-26";
-    raw.signoffs.replay.windowEnd = "2026-12-23";
+    raw.signoffs.replay.windowEnd = "2026-12-21";
     expect(manifestProblems(parseManifest(raw))).toEqual([]);
   });
 
@@ -1948,9 +1948,9 @@ describe("rules", () => {
       manifestProblems({ ...template, launchDate })
         .filter((p) => /^(timelock\.finalDelayBy|fees\.launchPeriod\.endDate)$/.test(p.item))
         .map((p) => `${p.item}: ${p.what}`);
-    expect(datesOf("2026-12-30")).toEqual([]);
-    const after = "must be 2027-01-14, 14 days after the launch date, 2026-12-31";
-    expect(datesOf("2026-12-31")).toEqual([
+    expect(datesOf("2026-12-28")).toEqual([]);
+    const after = "must be 2027-01-13, 14 days after the launch date, 2026-12-30";
+    expect(datesOf("2026-12-30")).toEqual([
       `timelock.finalDelayBy: ${after}`,
       `fees.launchPeriod.endDate: ${after}`,
     ]);

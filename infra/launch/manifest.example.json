@@ -12,13 +12,13 @@
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-29", "finalDelayBy": "2027-01-13" },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-27", "finalDelayBy": "2027-01-11" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {
     "baseFeeBps": 50,
     "rampMaxBps": 250,
-    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-13" }
+    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
   },
   "bounties": { "close": "20000", "batch": "10000", "listing": "10000" },
   "pool": {
@@ -120,5 +120,5 @@
     },
     "keeper": { "fundingWei": "3000000000000000", "spareFundingWei": null }
   },
-  "launchDate": "2026-12-30"
+  "launchDate": "2026-12-28"
 }
