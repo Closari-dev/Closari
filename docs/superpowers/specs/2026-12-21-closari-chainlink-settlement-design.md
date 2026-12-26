@@ -1085,7 +1085,7 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
 
 - Change: C24, §11.9 and the list of open risks (§16). No contract, interface or signature changes.
 - Why: on Base's feeds 7 of 570 stock days of the six launch stocks were more than 0.5% from the exchange's closing print, the
-  largest 1.37% (INTC on 2026-10-30: last round 64.86 at 15:50:31 New York time, close 65.76). "Accurate to" promised too much.
+  largest 1.37% (INTC on 2026-10-30: last round at 15:50:31 New York time). "Accurate to" promised too much.
 - Affects: core's shared rule text, M5a, M5b and M6 copy.
 
 ## 11. Off-chain changes
@@ -1488,7 +1488,7 @@ commit is pinned (M8 D2, D45).
 - **Precision.** The price is usually within 0.5% of the official close, and it is not that close. The gap to the
   official close exceeded 0.5% on 2.5% of token-days on the old chain (SPY excluded), at most 0.76%, and on Base for the six
   launch stocks on 7 of 570, at most 1.37%. A market can then resolve differently from the official close when its strike
-  lies between the two; none of the 570 did (`docs/measurements/2026-12-25-base-feeds.md`). Disclosed in the copy; precise settlement needs a new contract (C30).
+  lies between the two; it did on none of the 474 stock days with a winner (`docs/measurements/2026-12-25-base-feeds.md`). Disclosed in the copy; precise settlement needs a new contract (C30).
 - **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the C13 template, and more with a strike at the price: 92
   of 566 markets of the six launch stocks on Base, 16.3% (`docs/measurements/2026-12-25-base-feeds.md`).
   Voids pay void prices, not cost. Since C36 the halt is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
