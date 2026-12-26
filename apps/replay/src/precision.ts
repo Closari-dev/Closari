@@ -84,6 +84,10 @@ export type TokenDay = {
   official: "tie" | "yes" | "no";
   /** The side of the strike on which the official close lies, tie zone or not. */
   side: "yes" | "no";
+  /** The side of the strike on which the settlement price lies, tie zone or not. */
+  own: "yes" | "no";
+  /** The day voided as a whole: it has no winner, whatever the prices say. */
+  dayVoid: boolean;
   age: number;
 };
 
@@ -128,6 +132,8 @@ export function tokenDays(d: Dataset, closes: Record<string, Map<string, number>
       settled: result(BigInt(r.close.price8)),
       official: result(official8),
       side: official8 > strike ? "yes" : "no",
+      own: BigInt(r.close.price8) > strike ? "yes" : "no",
+      dayVoid: r.close.dayVoid !== "NONE",
       age: bell - (all[own]?.updatedAt ?? 0),
     });
   }
@@ -273,8 +279,10 @@ function main(ids: string[]): number {
       String(gaps.filter((x) => x > 0.005).length),
     ];
   };
-  const wrong = days.filter((x) => x.settled !== "tie" && x.settled !== x.side);
-  const ties = days.filter((x) => x.settled === "tie");
+  const ended = days.filter((x) => !x.dayVoid);
+  const won = ended.filter((x) => x.settled !== "tie");
+  const wrong = won.filter((x) => x.settled !== x.side);
+  const ties = ended.filter((x) => x.settled === "tie");
   const beside = (of: (x: TokenDay) => number | null) => {
     const v = days
       .flatMap((x) => of(x) ?? [])
@@ -282,7 +290,7 @@ function main(ids: string[]): number {
       .sort((a, b) => a - b);
     return `median ${pct(quantile(v, 0.5))}, 95% within ${pct(quantile(v, 0.95))}, largest ${pct(v.at(-1) ?? 0)}`;
   };
-  const upper = 1 - 0.05 ** (1 / days.length);
+  const upper = 1 - 0.05 ** (1 / won.length);
   const count = (least: number, place?: Place) =>
     String(found.filter((x) => x.least === least && (!place || x.place === place)).length);
   const parts = [
@@ -300,8 +308,8 @@ function main(ids: string[]): number {
       ],
     ),
     [
-      `- **Settled on the other side of the strike than the official close: ${wrong.length} of ${days.length}.**${wrong.length === 0 ? ` That still allows a true rate of ${pct(upper, 1)} (95%, if the days were independent), and more because the stocks move together on one day.` : ` ${wrong.map((x) => `${x.ticker} ${x.iso}`).join(", ")}.`}`,
-      `- Ties: ${ties.length}. Of these, ${ties.filter((x) => x.official !== "tie").length} are no tie by the official close. ${days.filter((x) => x.settled !== "tie" && x.official === "tie").length} of the other days would be one by it.`,
+      `- **The official close lay on the other side of the strike than the winner on ${wrong.length} of the ${won.length} stock days with a winner.**${wrong.length === 0 ? ` That still allows a true rate of ${pct(upper, 1)} (95%, if the days were independent), and more because the stocks move together on one day.` : ` ${wrong.map((x) => `${x.ticker} ${x.iso}`).join(", ")}.`}`,
+      `- ${ties.length} stock days ended in a tie, and ${days.length - ended.length} voided as a whole. On ${ties.filter((x) => x.own !== x.side).length} of the ties the two prices lay on different sides of the strike, which is what the tie zone is for. ${ties.filter((x) => x.official !== "tie").length} of the ties are none by the official close, and ${won.filter((x) => x.official === "tie").length} of the days with a winner would be one by it.`,
       `- The close round against the round before it: ${beside((x) => x.before)}.`,
       `- Against the round after it: ${beside((x) => x.after)}.`,
       `- Largest distances: ${[...days]

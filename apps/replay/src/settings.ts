@@ -114,7 +114,12 @@ export const CLOSE_DISTANCE_ON_BASE = {
   overHalfPercent: 7,
   overOnePercent: 1,
   largest: { share: 0.0137, ticker: "INTC", iso: "2026-10-30" },
+  /** Stock days with a winner, and those on which the closing price lay on the other side of the strike. */
+  withWinner: 474,
   otherSide: 0,
+  /** Ties, and those on which the two prices lay on different sides. */
+  ties: 92,
+  tiesOtherSide: 16,
 };
 
 export type TieRule = { expected: number; standardError: number; limit: number };

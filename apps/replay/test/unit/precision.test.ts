@@ -73,7 +73,10 @@ describe("the settlement price against an official close", () => {
   test("the gap, and the result that the official close gives on the same strike", () => {
     expect(against(100.6)).toMatchObject({ gap: 0, settled: "yes", official: "yes", side: "yes" });
     expect(against(100.2)).toMatchObject({ settled: "yes", official: "tie", side: "yes" });
-    expect(against(99)).toMatchObject({ settled: "yes", official: "no", side: "no" });
+    expect(against(99)).toMatchObject({
+      ...{ settled: "yes", official: "no", side: "no" },
+      ...{ own: "yes", dayVoid: false },
+    });
     expect(against(100)?.gap).toBeCloseTo(0.006, 10);
   });
 

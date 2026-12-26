@@ -40,11 +40,12 @@ A day has a winner as soon as the feed's last round lies more than 0.5% from the
 that round, on the side of the strike, it can already lie on the other side of the strike: a distance just over 0.5% is enough for
 another winner than the official close gives. Over about 1% the official close can contradict the winner by more than the tie zone.
 
-| Distance | Stock days of 570 |
+| | Stock days |
 | --- | --- |
-| over 0.5% | 7 |
-| over 1% | 1 |
-| official close on the other side of the strike than the winner | 0 |
+| Distance over 0.5% | 7 of 570 |
+| Distance over 1% | 1 of 570 |
+| Official close on the other side of the strike than the winner | 0 of 474 with a winner |
+| The two on different sides, but the day was a tie | 16 of 92 ties |
 
 ## What the prices do not show
 
@@ -63,8 +64,8 @@ near, so nothing here says how often a feed makes a real mistake. Nothing in the
 | MSTR | 95 | 0.16% | 0.42% | 0.54% (MSTR 2026-09-16) | 1 |
 | **All** | 570 | 0.16% | 0.42% | 1.37% (INTC 2026-10-30) | 7 |
 
-- **Settled on the other side of the strike than the official close: 0 of 570.** That still allows a true rate of 0.5% (95%, if the days were independent), and more because the stocks move together on one day.
-- Ties: 93. Of these, 18 are no tie by the official close. 13 of the other days would be one by it.
+- **The official close lay on the other side of the strike than the winner on 0 of the 474 stock days with a winner.** That still allows a true rate of 0.6% (95%, if the days were independent), and more because the stocks move together on one day.
+- 92 stock days ended in a tie, and 4 voided as a whole. On 16 of the ties the two prices lay on different sides of the strike, which is what the tie zone is for. 17 of the ties are none by the official close, and 13 of the days with a winner would be one by it.
 - The close round against the round before it: median 0.53%, 95% within 0.72%, largest 1.14%.
 - Against the round after it: median 0.52%, 95% within 0.78%, largest 6.58%.
 - Largest distances: INTC 2026-10-30 -1.37% (round 9 min before the bell), NVDA 2026-09-30 +0.76% (round 276 min before the bell), GOOGL 2026-12-14 +0.61% (round 91 min before the bell), TSLA 2026-12-02 +0.56% (round 64 min before the bell), INTC 2026-10-26 +0.54% (round 9 min before the bell).

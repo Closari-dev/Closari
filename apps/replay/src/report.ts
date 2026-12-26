@@ -688,14 +688,14 @@ function tieText({ ties, stocks }: Section, { chain, longer }: Report): string[]
 function distanceText({ closeDistance: c }: Report): string[] {
   if (!c) return [];
   const { stockDays: n, largest: l } = c;
-  const upper = 1 - 0.05 ** (1 / n);
+  const upper = 1 - 0.05 ** (1 / c.withWinner);
   return [
     "## The settlement price against the exchange's closing price",
     [
       `- A market settles on the feed's last round at or before the bell, not on the exchange's closing price. On ${n} stock days on Base (${and(c.stocks)}, the 95 trading days to 2026-12-23) the two were within ${percent2(c.within95)} of each other on 95% of the days.`,
       `- **The largest distance was ${percent2(l.share)}:** ${l.ticker} on ${l.iso}. The price rose fast into the bell, and the feed's next round came one second after it.`,
-      `- **On ${c.otherSide} of the ${n} stock days did the two lie on different sides of the strike.** That still allows a true rate of up to ${percent(upper)} (95%, if the days were independent), and more because the stocks move together on one day.`,
-      `- What a distance means: a day has a winner once the feed's round lies more than 0.5% from the strike, so a distance just over 0.5% is enough for the closing price to lie on the other side. Over about 1% it can contradict the winner by more than the tie zone. ${c.overHalfPercent} of the ${n} stock days were over 0.5%, ${c.overOnePercent} over 1%.`,
+      `- **On ${c.otherSide} of the ${c.withWinner} stock days with a winner did the closing price lie on the other side of the strike than the winner.** That still allows a true rate of up to ${percent(upper)} (95%, if the days were independent), and more because the stocks move together on one day.`,
+      `- What a distance means: a day has a winner once the feed's round lies more than 0.5% from the strike, so a distance just over 0.5% is enough for the closing price to lie on the other side. Over about 1% it can contradict the winner by more than the tie zone. ${c.overHalfPercent} of the ${n} stock days were over 0.5%, ${c.overOnePercent} over 1%. On ${c.tiesOtherSide} of the ${c.ties} ties the two prices lay on different sides, and those markets were void.`,
       "- The figures, the method and the source of the closing prices are in `docs/measurements/2026-12-25-base-feeds.md`. No gate counts them.",
     ].join("\n"),
   ];
