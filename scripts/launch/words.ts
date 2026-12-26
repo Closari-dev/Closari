@@ -111,7 +111,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       ];
     case "bookTransfer":
       return [
-        "USDG that reached the pool by a plain transfer counts as its cash. No shares are made for it.",
+        "USDC that reached the pool by a plain transfer counts as its cash. No shares are made for it.",
       ];
     case "closeDeposits":
       return [

@@ -14,16 +14,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { calendar, timelock } from "@closari/core";
 import type { Hex } from "viem";
-import { calendarPlan } from "./batch.ts";
+import { type ChainState, calendarPlan } from "./batch.ts";
 import { capProblem, closedNotice } from "./deposit-cap.ts";
 import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
-import { openDeployment, readState, runCommand } from "./open.ts";
+import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { tokensProblem } from "./outside.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
-import { type Operation, operations, type Pending, stillPending } from "./proposals.ts";
+import { type Operation, operations, type Pending, stillPending, wasResumed } from "./proposals.ts";
 import { viewFaults } from "./stock-views.ts";
 import { complain, say } from "./terminal.ts";
 
@@ -107,10 +107,24 @@ export async function postConfig(
   if (capFault) print(capFault);
   for (const fault of views) print(fault);
   const same = checked && !capFault && views.length === 0 && !list;
+  const listing = await openTooEarly(open, state, print);
   if (pending.length === 0) for (const line of closedNotice(cap, wanted)) print(line);
   for (const line of await poolLines(open, state)) print(line);
-  for (const line of verdict(same, made.executed.length, unknown.length, pending)) print(line);
-  return same && pending.length === 0 && unknown.length === 0;
+  for (const line of verdict(same, made.executed.length, unknown.length, pending, listing))
+    print(line);
+  return same && pending.length === 0 && unknown.length === 0 && !listing;
+}
+
+/** Until the guardian's --resume listing has to be paused. Null when it is, or when that step is behind. */
+async function openTooEarly(
+  { client, deployment, block }: Open,
+  { config }: ChainState,
+  print: (line: string) => void,
+): Promise<string | null> {
+  if (!config || config.paused || config.hasListed) return null;
+  const { factory } = deployment.addresses;
+  if (await wasResumed(client, factory, BigInt(deployment.block), block, print)) return null;
+  return "LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume): anybody can list a day now. The guardian pauses it at once: bun run launch:batch --guardian-start before the setup, --pause after it";
 }
 
 /** The closing lines: what is wrong comes last, a pending proposal at the very end, because somebody may have to hurry. */
@@ -119,10 +133,12 @@ export function verdict(
   executed: number,
   unknown: number,
   pending: readonly Pending[],
+  listing: string | null = null,
 ): string[] {
   const many = (n: number) => (n === 1 ? "1 PROPOSAL" : `${n} PROPOSALS`);
   const wrong = [
     ...(same ? [] : ["A VALUE DIFFERS FROM THE MANIFEST: see above"]),
+    ...(listing ? [listing] : []),
     ...(unknown ? [`${many(unknown)} RAN THAT NO FILE OF THIS CHECKOUT HAD: see above`] : []),
     ...pending.map(
       ({ id, ready }, i) =>

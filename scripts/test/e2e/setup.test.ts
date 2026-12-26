@@ -305,6 +305,11 @@ describe("the setup", () => {
   test(
     "is one transaction of a Safe 1.5.0, and afterwards everything is as the manifest says",
     async () => {
+      // Nobody may list a day before the money and the checks are through.
+      await expect(make({ name: "setup" })).rejects.toThrow("listing is OPEN on the chain");
+      expect(await check()).toBe(false);
+      expect(said()).toContain("LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)");
+      await sign({ name: "guardian-start", days: [] });
       const { batch, files, receipt } = await sign({ name: "setup" });
       expect(files).toEqual(["contracts/launch-rehearsal/setup.json"]);
       expect(said()).toContain("REHEARSAL Closari setup");
@@ -425,6 +430,7 @@ describe("the money", () => {
       await expect(make({ name: "fund" })).rejects.toThrow("take a part of the test deposit back");
       const before = await node.usdgOf(treasury);
       await sign({ name: "test-withdrawal" });
+      await expect(make({ name: "resume" })).rejects.toThrow("--fund comes before listing");
       // Half of the 10 USDC, less the exit fee of 0.25%.
       expect((await node.usdgOf(treasury)) - before).toBe(4_987_500n);
       await expect(make({ name: "test-withdrawal" })).rejects.toThrow("use --withdraw all");
@@ -443,6 +449,11 @@ describe("the money", () => {
       await expect(make({ name: "bounties" })).rejects.toThrow("all that the manifest says");
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do: the pool holds 5,250 USDC");
+      expect(said()).toContain("listing         is PAUSED");
+      // Opened by the guardian it is right.
+      await sign({ name: "resume" });
+      expect(await check()).toBe(true);
+      expect(said()).toContain("listing         is open");
     },
     5 * MINUTES,
   );

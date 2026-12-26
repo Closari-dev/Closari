@@ -30,6 +30,8 @@ export type ChainConfig = {
   time: bigint;
   /** No day can be listed at all. */
   paused: boolean;
+  /** A day has been listed: the launch is over, and listing is open or paused for other reasons than its steps. */
+  hasListed: boolean;
   /** Of the days that differ from the manifest's: those that have markets, which locks them for good. */
   locked: ReadonlySet<number>;
   /** Of the days that differ: those that the guardian leaves out for every stock of the manifest. */
@@ -147,6 +149,17 @@ export async function readConfig(
         })
       : null,
   ]);
+  // A few days are enough: the first ones that could be listed, and the last ones up to now.
+  const listable = launchSessions(m)
+    .filter((s) => BigInt(s.openTs) <= time + 4n * 86_400n)
+    .map((s) => s.dayId);
+  const looked = [...new Set([...listable.slice(0, 5), ...listable.slice(-5)])];
+  const hasDays = await Promise.all(
+    looked.map((day) =>
+      client.readContract({ ...factory, functionName: "hasMarkets", args: [day] }),
+    ),
+  );
+  const hasListed = hasDays.some(Boolean);
   const sessions = new Map(window.map((day, i) => [day, times[i] as SessionTimes]));
   const [locked, leftOut] = [new Set<number>(), new Set<number>()];
   await Promise.all(
@@ -162,7 +175,7 @@ export async function readConfig(
     }),
   );
   return {
-    ...{ sessions, time, paused, locked, leftOut },
+    ...{ sessions, time, paused, hasListed, locked, leftOut },
     ...{ assets, fees, listingBounty, bounties, limits, tiers },
     strikeBps: template[0],
     edgeBps: template[1],

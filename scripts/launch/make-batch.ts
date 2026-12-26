@@ -31,7 +31,7 @@ import {
 } from "./batch.ts";
 import { CHAIN_ID, RPC } from "./chain.ts";
 import { confirm, type Role } from "./deploy.ts";
-import { type CapProposal, disclosureProblem, GET, type Get } from "./deposit-cap.ts";
+import { type CapProposal, disclosureProblem, GET, type Get, openingIsIn } from "./deposit-cap.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import { leftOutAhead, leftOutLines } from "./left-out-days.ts";
@@ -66,11 +66,25 @@ const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
   ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers", "registry"] as const),
 ]);
 
+/** What the steps before this one have to leave behind, besides the timelock's delay and the pool. */
+export type Before = {
+  /** Listing is paused on the chain. */
+  paused: boolean;
+  /** A day has been listed already. */
+  hasListed: boolean;
+  /** The known days that the guardian has not left out yet. */
+  notSkipped: readonly Pick<leftOut.LeftOutDay, "ticker" | "day">[];
+  /** The manifest's opening amount. */
+  opening: bigint;
+};
+const GUARDIAN_FIRST =
+  "the guardian's batch comes before the setup: bun run launch:batch --guardian-start";
 /** What speaks against this step now; null when nothing does. */
 export function outOfOrder(
   kind: Kind,
   chain: Pick<ChainState, "delay" | "pool">,
   pending: readonly Pick<Pending, "id">[],
+  before: Before,
 ): string | null {
   if (kind.name === "cancel")
     return pending.some(({ id }) => id === kind.id)
@@ -80,9 +94,12 @@ export function outOfOrder(
   const isSetUp = chain.delay > 0n;
   if (kind.name === "setup") {
     if (isSetUp) return "the setup has run already: --correct changes single settings";
-    return pending.length
-      ? "a proposal is pending, and without a delay anybody can execute it now: cancel it before the setup"
-      : null;
+    if (pending.length)
+      return "a proposal is pending, and without a delay anybody can execute it now: cancel it before the setup";
+    // From the setup on anybody can list a day, also one that will be void, before the money and the checks are through.
+    if (!before.paused) return `listing is OPEN on the chain, and ${GUARDIAN_FIRST}`;
+    const days = before.notSkipped.map(({ ticker, day }) => `${ticker} ${day}`);
+    return days.length ? `not left out yet: ${days.join(", ")}. ${GUARDIAN_FIRST}` : null;
   }
   if (!isSetUp) return "the setup comes before this: without a delay the timelock protects nothing";
   if (pending.length && PROPOSES.has(kind.name))
@@ -90,6 +107,10 @@ export function outOfOrder(
   if (pending.length && kind.name === "resume")
     return "a proposal is pending: execute it or cancel it before listing goes on";
   const { supply } = chain.pool;
+  // Once a day was listed the opening is long over, and the pool may be worth less: launch:pool says what it needs.
+  const isShort = !before.hasListed && !openingIsIn(chain.pool, before.opening);
+  if (kind.name === "resume" && isShort)
+    return `the opening amount of ${usdc(before.opening)} is not in the pool yet: --fund comes before listing`;
   if (kind.name === "test-deposit" && supply > 0n)
     return "the pool has shares already: the opening deposit is done";
   if ((kind.name === "fund" || kind.name === "top-up") && supply === 0n)
@@ -98,6 +119,8 @@ export function outOfOrder(
     return "take a part of the test deposit back before the rest goes in: that shows the way out works";
   if (kind.name === "deposit-cap" && (supply === 0n || supply === TEST_DEPOSIT))
     return "the treasury's test deposit and test withdrawal come before this: no stranger is the first in the pool, and the way out has to work";
+  if (kind.name === "deposit-cap" && isShort)
+    return `the opening amount of ${usdc(before.opening)} is not in the pool yet: --fund comes before others can deposit`;
   return null;
 }
 
@@ -390,7 +413,12 @@ export async function makeBatch(
         ? []
         : await pendingNow(open, print);
   for (const p of pending) print(pendingLine(p));
-  const problem = outOfOrder(kind, chain, pending);
+  const notSkipped = kind.name === "setup" ? await daysToSkip(open, () => {}, false) : [];
+  const problem = outOfOrder(kind, chain, pending, {
+    ...{ notSkipped, opening: BigInt(manifest.pool.openingAmount) },
+    paused: chain.config?.paused ?? false,
+    hasListed: chain.config?.hasListed ?? false,
+  });
   if (problem) throw new Error(problem);
   if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);

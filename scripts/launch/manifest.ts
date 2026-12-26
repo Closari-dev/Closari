@@ -244,12 +244,12 @@ export const manifestSchema = section({
         "the account that can always deposit in the pool, one of the multisigs; the treasury if left out",
       ),
     openingAmount: funds.describe(
-      "USDG the team puts in the pool before listing starts, base units",
+      "USDC the team puts in the pool before listing starts, base units",
     ),
     depositCap: amount.describe(
       "everybody can deposit while the pool is worth this much at most, the team's part included, USDC base units; 0 when only the team can",
     ),
-    bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
+    bountyFund: funds.describe("USDC the treasury puts behind the bounties, base units"),
   }),
   template: section({
     strikeBps: bpsList.describe("ABOVE strikes, bps from the reference price, rising"),

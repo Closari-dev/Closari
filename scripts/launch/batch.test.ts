@@ -46,7 +46,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
-import { besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
+import { type Before, besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
 import type { LaunchManifest } from "./manifest.ts";
 import { byViews } from "./open.ts";
 import { bountyLevel, dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
@@ -59,7 +59,7 @@ import {
   verdict,
 } from "./post-config.ts";
 import { predict, type Views } from "./predict.ts";
-import { LOG_SPAN, type Operation, operations, stillPending } from "./proposals.ts";
+import { LOG_SPAN, type Operation, operations, stillPending, wasResumed } from "./proposals.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
 import { madeByHub, stocksIn } from "./stock-views.ts";
 import {
@@ -134,7 +134,8 @@ function configured(of = m, change: Partial<ChainConfig> = {}): ChainConfig {
   const budget = BigInt(of.canary.budgetAbove);
   return {
     // Long before the calendar's earliest day: no day can be listed yet.
-    ...{ sessions, time: 1_798_000_000n, paused: false, locked: new Set(), leftOut: new Set() },
+    ...{ sessions, time: 1_798_000_000n, paused: false, hasListed: false },
+    ...{ locked: new Set(), leftOut: new Set() },
     assets: Object.entries(of.assets).map(([ticker, x]) => ({
       ...{ ticker, token: x.token },
       asset: {
@@ -844,6 +845,75 @@ test("the bounty fund says how long it lasts, with the date, and asks for more i
   expect(says(5_000_000n, none)).toEqual({ line: "5 USDC", warning: null });
 });
 
+/** What the steps before leave behind when everything went in its order. */
+const BEFORE: Before = { paused: true, hasListed: false, notSkipped: [], opening: 100_000_000n };
+
+describe("what the steps before leave behind", () => {
+  const fresh = { delay: 0n, pool: EMPTY };
+  const setup = (change: Partial<Before>) =>
+    outOfOrder({ name: "setup" }, fresh, [], { ...BEFORE, ...change });
+
+  test("the setup waits until listing is paused and every known day is left out (review of 2026-12-26)", () => {
+    expect(setup({})).toBeNull();
+    expect(setup({ paused: false })).toStartWith(
+      "listing is OPEN on the chain, and the guardian's batch",
+    );
+    const notSkipped = [
+      { ticker: "NVDA", day: "2027-03-31" },
+      { ticker: "GOOGL", day: "2027-03-15" },
+    ];
+    expect(setup({ notSkipped })).toStartWith(
+      "not left out yet: NVDA 2027-03-31, GOOGL 2027-03-15. ",
+    );
+    for (const change of [{ paused: false }, { notSkipped }])
+      expect(setup(change)).toEndWith("bun run launch:batch --guardian-start");
+  });
+
+  test("neither listing nor deposits open before the opening amount is in", () => {
+    const worth = (team: bigint) => ({
+      delay: 3_600n,
+      pool: { ...EMPTY, supply: team, shares: team - 1_000n, navInstant: team, navDeposit: team },
+    });
+    const kinds: Kind[] = [{ name: "resume" }, { name: "deposit-cap", cap: 10_000_000_000n }];
+    for (const kind of kinds) {
+      const says = (team: bigint, change: Partial<Before> = {}) =>
+        outOfOrder(kind, worth(team), [], { ...BEFORE, ...change });
+      // After the test withdrawal the pool has 5 USDC.
+      expect(says(5_012_500n)).toContain(
+        "the opening amount of 100 USDC is not in the pool yet: --fund comes before",
+      );
+      expect(says(99_899_999n)).toContain("--fund");
+      expect(says(99_900_000n)).toBeNull();
+      // Weeks later a pool that has lost may open its deposits all the same.
+      expect(says(80_000_000n, { hasListed: true })).toBeNull();
+    }
+    // Other people's money is not the team's.
+    const others = { ...worth(5_000_000n).pool, supply: 200_000_000n, navInstant: 200_000_000n };
+    expect(outOfOrder({ name: "resume" }, { delay: 3_600n, pool: others }, [], BEFORE)).toContain(
+      "--fund",
+    );
+  });
+
+  test("listing that is open before its step is never called right", () => {
+    const listing = "LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)";
+    const lines = verdict(true, 1, 0, [], listing);
+    expect(lines.at(-1)).toBe(listing);
+    expect(lines.join()).not.toContain("everything is as the manifest says");
+  });
+
+  test("the guardian's --resume is found in the events, and a pause alone is none", async () => {
+    const client = (paused: boolean[]) =>
+      ({
+        getLogs: async ({ fromBlock }: { fromBlock: bigint }) =>
+          fromBlock === 1n ? paused.map((value) => ({ args: { paused: value } })) : [],
+      }) as never;
+    const asks = (paused: boolean[]) => wasResumed(client(paused), a.factory, 1n, 120_000n);
+    expect(await asks([])).toBe(false);
+    expect(await asks([true])).toBe(false);
+    expect(await asks([true, false])).toBe(true);
+  });
+});
+
 describe("deposits of everybody", () => {
   const small = listed(launchManifest());
   const CAP = 10_000_000_000n;
@@ -944,6 +1014,7 @@ describe("deposits of everybody", () => {
         open,
         { delay, pool: { ...SHARED, supply } },
         pending.map((id) => ({ id })),
+        BEFORE,
       );
     expect(says(0n)).toContain("no stranger is the first in the pool");
     expect(says(10_000_000n)).toContain("test withdrawal come before this");
@@ -956,6 +1027,7 @@ describe("deposits of everybody", () => {
         { name: "resume" },
         { delay: 3_600n, pool: SHARED },
         pending.map((id) => ({ id })),
+        BEFORE,
       );
     expect(resume([ID])).toContain("before listing goes on");
     expect(resume([])).toBeNull();
@@ -973,7 +1045,12 @@ describe("deposits of everybody", () => {
     const file = builderFile("Closari close-deposits", words, signer.address, transactions, 0);
     expect(readBatchFile(fileText(file), RECORD).words).toEqual(words);
     expect(
-      outOfOrder({ name: "close-deposits", cancel: [] }, { delay: 0n, pool: EMPTY }, [{ id: ID }]),
+      outOfOrder(
+        { name: "close-deposits", cancel: [] },
+        { delay: 0n, pool: EMPTY },
+        [{ id: ID }],
+        BEFORE,
+      ),
     ).toBeNull();
   });
 
@@ -1287,6 +1364,7 @@ describe("the order of the steps", () => {
       kind,
       chain(state),
       pending.map((id) => ({ id })),
+      { ...BEFORE, hasListed: true },
     );
   const ID = keccak256("0x05");
 
