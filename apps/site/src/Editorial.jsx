@@ -396,7 +396,7 @@ const documents = {
       ],
       [
         "The rates",
-        `The base fee is ${percent(baseFeeBps)} of trade value on buys and sells during the launch period. The plan is ${percent(launch.fullFeeBps)} from ${launch.fullFeeDay} on, for the markets listed after the change. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.`,
+        `The base fee is ${percent(baseFeeBps)} of trade value on buys and sells during the launch period. The plan is ${percent(launch.fullFeeBps)} from ${["", "one", "two", "three", "four"][launch.fullFeeWeeks]} weeks after the first trading day on, for the markets listed after the change. In the last 30 minutes of trading, from 9:00 to 9:30 ET, an extra fee rises in a straight line to 2.50%.`,
       ],
       [
         "After resolution",

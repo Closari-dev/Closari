@@ -73,8 +73,8 @@ test("the launch's values on the site are the launch manifest's", () => {
   expect(pool.limits.maxBudgetBps / 100).toBe(launch.onePct);
   expect(fees.launchPeriod.baseFeeBps).toBe(baseFeeBps);
   expect(fees.baseFeeBps).toBe(launch.fullFeeBps);
-  expect(fees.launchPeriod.endDate).toBe(launch.fullFeeDay);
-  expect(launchDate < launch.fullFeeDay).toBe(true);
+  const days = (Date.parse(fees.launchPeriod.endDate) - Date.parse(launchDate)) / 86_400_000;
+  expect(launch.fullFeeWeeks * 7).toBe(days);
 });
 
 describe("the live site", () => {
@@ -183,7 +183,8 @@ test("fees, limits and hours are the same on every build", () => {
       "The base fee is 0.25% of trade value on buys and sells during the launch period.",
     );
     // The owner has to set it: the site says a plan, not a promise.
-    expect(fees).toContain("The plan is 0.50% from 2027-01-11 on");
+    expect(fees).toContain("The plan is 0.50% from two weeks after the first trading day on");
+    expect(fees).not.toMatch(/20\d\d-\d\d-\d\d/);
     expect(fees).not.toContain("proposed");
     const pool = text(pages["/field/liquidity"]);
     expect(pool).toContain(

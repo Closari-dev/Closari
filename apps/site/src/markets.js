@@ -86,9 +86,10 @@ export const launch = {
   // Of the pool: what all open markets together, and one of them, can hold (HousePool.limits).
   allPct: 20,
   onePct: 5,
-  // The day on which the owner plans to set the full base fee. Nothing on the chain does it by itself.
+  // When the owner plans to set the full base fee: so many weeks after the first trading day. The day itself stands in no text,
+  // because it moves with the launch. Nothing on the chain does it by itself.
   fullFeeBps: 50,
-  fullFeeDay: "2027-01-11",
+  fullFeeWeeks: 2,
 };
 export const launchAssets = launch.tickers.map((t) =>
   [...universe, ...launchOnly].find((a) => a.ticker === t),

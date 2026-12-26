@@ -80,7 +80,7 @@ day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
 wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.
-Whoever paid more loses the difference. In five years of closes this would have happened about one time in seven; by the prices on Base so far, about one in six.
+Whoever paid more loses the difference. By the prices on Base since August, and by five years of closes, this would have happened to about one market in six.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
@@ -143,7 +143,7 @@ chain.
 
 | Fees | |
 |---|---|
-| Base fee | 0.25% of trade value during the launch period, on buys and sells. The plan is 0.50% from 2027-01-11 on, for the markets listed after the change |
+| Base fee | 0.25% of trade value during the launch period, on buys and sells. The plan is 0.50% from two weeks after the first trading day on, for the markets listed after the change |
 | Extra fee | On top of the base fee: from 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
