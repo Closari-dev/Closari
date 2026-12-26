@@ -135,7 +135,7 @@ async function collectCommand(args: string[]): Promise<number> {
     );
   const window = windowEnding(end, count("days", values.days));
   const tickers =
-    values.tickers?.split(",") ?? (info === BASE ? Object.keys(info.assets) : config.tickers);
+    values.tickers?.split(",") ?? (info === BASE ? (PROFILES.launch.stocks ?? []) : config.tickers);
   const chosen = tickers.map((t) => assetOf(info, t));
   const pace = { pauseMs: 200, retryMs: 1_000, log: (line: string) => console.log(line) };
   const publicUrl = process.env[`RPC_${info.id}`] || info.publicRpc;

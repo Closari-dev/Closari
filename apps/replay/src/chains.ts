@@ -27,6 +27,27 @@ export const ROBINHOOD: ChainInfo = {
   assets: config.assets,
 };
 
+/** The stocks of the launch on Base that core's list does not have yet (decision of 2026-12-26). Token and feed as read on the
+ *  chain that day. */
+const ADDED: ChainInfo["assets"] = {
+  AAPL: {
+    token: "0xb200000000000000000000C2e324d24d7eEcd1fb",
+    clFeed: "0x787f13dEa48Db0897CbCDD985de77809D837F988",
+  },
+  AMZN: {
+    token: "0xb200000000000000000000d9192b6B456483C2E8",
+    clFeed: "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",
+  },
+  GOOGL: {
+    token: "0xb2000000000000000000002D0BA3164cc74f58B7",
+    clFeed: "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
+  },
+  META: {
+    token: "0xb2000000000000000000008bC8786B856E61707C",
+    clFeed: "0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D",
+  },
+};
+
 /** The feeds are Chainlink's proxies: the share's price times the token's multiplier, 8 decimals. An aggregator behind a
  *  proxy answers no contract, so nothing here reads one. */
 export const BASE: ChainInfo = {
@@ -36,9 +57,12 @@ export const BASE: ChainInfo = {
   publicRpc: chain.BASE.publicRpcUrl,
   blocksPerSecond: 5,
   registry: "0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD",
-  assets: Object.fromEntries(
-    chain.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, { token, clFeed: feed }]),
-  ),
+  assets: {
+    ...ADDED,
+    ...Object.fromEntries(
+      chain.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, { token, clFeed: feed }]),
+    ),
+  },
 };
 
 const CHAINS = [ROBINHOOD, BASE];
