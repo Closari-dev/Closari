@@ -829,6 +829,34 @@ describe("after the launch day", () => {
   );
 
   test(
+    "the full fee comes on its day, by a proposal signed two days before, and every check then expects it",
+    async () => {
+      const { endDate } = m.fees.launchPeriod;
+      const day = calendar.etToUtcSeconds(endDate, 0, 0);
+      const time = async () => Number((await node.client.getBlock()).timestamp);
+      const from = day - 48 * HOUR;
+      if ((await time()) < from) {
+        await expect(make({ name: "full-fee" })).rejects.toThrow(`announced for ${endDate}`);
+        await wait(from - (await time()));
+      }
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).toContain("NOTICE: ");
+      expect(said()).toContain("bun run launch:batch --full-fee");
+      await propose({ name: "full-fee" }, 172_800);
+      const fees = await node.client.readContract({
+        ...{ address: a.factory, abi: marketFactoryAbi, functionName: "fees" },
+      });
+      expect(fees).toEqual([m.fees.baseFeeBps, m.fees.rampMaxBps]);
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).not.toContain("launch:batch --full-fee");
+      // A correction does not take it back.
+      await expect(make({ name: "correct", budgets: "launch" })).rejects.toThrow("nothing changes");
+    },
+    5 * MINUTES,
+  );
+
+  // From here on the check never passes again: this proposal stays one that no file had.
+  test(
     "a proposal that ran and that no file had is found, though every value is right",
     async () => {
       const args = [BigInt(m.bounties.listing)] as const;
@@ -891,33 +919,6 @@ describe("after the launch day", () => {
         expect((await assetOf(token)).listed).toBe(false);
         expect((await assetOf(views[name] as Address)).listed).toBe(true);
       }
-    },
-    5 * MINUTES,
-  );
-
-  test(
-    "the full fee comes on its day, by a proposal signed two days before, and every check then expects it",
-    async () => {
-      const { endDate } = m.fees.launchPeriod;
-      const day = calendar.etToUtcSeconds(endDate, 0, 0);
-      const time = async () => Number((await node.client.getBlock()).timestamp);
-      const from = day - 48 * HOUR;
-      if ((await time()) < from) {
-        await expect(make({ name: "full-fee" })).rejects.toThrow(`announced for ${endDate}`);
-        await wait(from - (await time()));
-      }
-      expect(await check("launch", "final")).toBe(true);
-      expect(said()).toContain("NOTICE: ");
-      expect(said()).toContain("bun run launch:batch --full-fee");
-      await propose({ name: "full-fee" }, 172_800);
-      const fees = await node.client.readContract({
-        ...{ address: a.factory, abi: marketFactoryAbi, functionName: "fees" },
-      });
-      expect(fees).toEqual([m.fees.baseFeeBps, m.fees.rampMaxBps]);
-      expect(await check("launch", "final")).toBe(true);
-      expect(said()).not.toContain("launch:batch --full-fee");
-      // A correction does not take it back.
-      await expect(make({ name: "correct", budgets: "launch" })).rejects.toThrow("nothing changes");
     },
     5 * MINUTES,
   );
