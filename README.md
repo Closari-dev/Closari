@@ -247,7 +247,7 @@ Open design decisions are tracked in the
 
 - **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that
   print, in token terms. On 570 stock days on Base, from August to December 2026, it was more than 0.5% off on 7 of them
-  and 1.37% at most ([the measurement](docs/measurements/2026-12-25-base-feeds.md)). On the 474 of these days that had a
+  and 1.37% at most ([the measurements](docs/measurements)). On the 474 of these days that had a
   winner, the print never lay on the other side of the strike; that does not rule out a day on which it does.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
