@@ -2,23 +2,25 @@
 // has a fixed address. contracts/script/DeployMainnet.s.sol sends its transactions in this order and refuses any other.
 //
 // Usage: bun run launch:predict [manifest] [--spare <address>]
-//   writes contracts/deployments/4663.predicted.json, to be reviewed and committed. `--spare` is a second fresh account: a
+//   writes contracts/deployments/8453.predicted.json, to be reviewed and committed. `--spare` is a second fresh account: a
 //   transaction that fails uses its deployer up, and CI has then accepted the commit for the other one already.
+//   It builds the contracts: the address of a stock's view follows from the view's code (stock-views.ts).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { type Address, getAddress, getContractAddress, isAddress, isAddressEqual } from "viem";
+import { CHAIN_ID } from "./chain.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
 export const CONTRACTS_DIR = join(import.meta.dir, "../../contracts");
-export const PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/4663.predicted.json");
-const LOCAL_PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/local/4663.predicted.json");
+export const PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/8453.predicted.json");
+const LOCAL_PREDICTED_PATH = join(CONTRACTS_DIR, "deployments/local/8453.predicted.json");
 /**
  * Where launch:predict writes. A rehearsal says with DEPLOYMENT_FILE that its record is the local one, and its prediction then
  * lies beside that, in a folder that git ignores. Nothing else moves it.
  */
 export const predictedPath = (env: Record<string, string | undefined>): string =>
-  env.DEPLOYMENT_FILE === "deployments/local/4663.json" ? LOCAL_PREDICTED_PATH : PREDICTED_PATH;
+  env.DEPLOYMENT_FILE === "deployments/local/8453.json" ? LOCAL_PREDICTED_PATH : PREDICTED_PATH;
 
 /** One byte, twenty times: an account that a test or a rehearsal has made up. Nobody has its key. */
 export const isMadeUp = (account: string): boolean => /^0x([0-9a-f]{2})\1{19}$/i.test(account);
@@ -26,7 +28,7 @@ export const isMadeUp = (account: string): boolean => /^0x([0-9a-f]{2})\1{19}$/i
 export function predictionsProblem(all: readonly Prediction[]): string | null {
   const made = all.flatMap((p) => [p.deployer, p.stakingDeployer]).filter(isMadeUp);
   return made.length
-    ? `contracts/deployments/4663.predicted.json is of a rehearsal, with the made-up account ${made[0]}: remove it`
+    ? `contracts/deployments/8453.predicted.json is of a rehearsal, with the made-up account ${made[0]}: remove it`
     : null;
 }
 
@@ -38,6 +40,7 @@ export const STEPS = [
   "timelock",
   "timelockInitialize",
   "calendar",
+  "stockViews",
   "allowList",
   "pool",
   "router",
@@ -48,11 +51,15 @@ export type Step = (typeof STEPS)[number];
 export type Created = Exclude<Step, "timelockInitialize">;
 /** `staking` is the contract that the staking deployer creates at nonce 0, now or later. */
 export type Addresses = Record<Created | "staking", Address>;
+/** By ticker: the contract that answers for a stock's token. Closari's contracts call this address the token. */
+export type Views = Readonly<Record<string, Address>>;
 export type Prediction = {
-  chainId: 4663;
+  chainId: typeof CHAIN_ID;
   deployer: Address;
   stakingDeployer: Address;
   addresses: Addresses;
+  /** They follow from the code and the stocks, so `predict` alone does not know them. */
+  views?: Views;
 };
 
 export const isCreated = (step: Step): step is Created => step !== "timelockInitialize";
@@ -61,7 +68,7 @@ export function predict(deployer: Address, stakingDeployer: Address): Prediction
   const at = (from: Address, nonce: number) => getContractAddress({ from, nonce: BigInt(nonce) });
   const created = STEPS.map((step, nonce) => [step, at(deployer, nonce)] as const);
   return {
-    chainId: 4663,
+    chainId: CHAIN_ID,
     deployer,
     stakingDeployer,
     addresses: {
@@ -75,17 +82,17 @@ export function predict(deployer: Address, stakingDeployer: Address): Prediction
 }
 
 const lower = (v: unknown): string => JSON.stringify(v).toLowerCase();
-/** Compares every field by value: the order of keys and the case of an address do not matter. */
-export function samePrediction(a: Prediction, b: Prediction): boolean {
+const sorted = (o: Readonly<Record<string, Address>>) =>
+  Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1));
+/** Compares by value what follows from the deployers: the order of keys and the case of an address do not matter. */
+export function sameAddresses(a: Prediction, b: Prediction): boolean {
   const plain = (p: Prediction) =>
-    lower([
-      p.chainId,
-      p.deployer,
-      p.stakingDeployer,
-      Object.entries(p.addresses).sort(([x], [y]) => (x < y ? -1 : 1)),
-    ]);
+    lower([p.chainId, p.deployer, p.stakingDeployer, sorted(p.addresses)]);
   return plain(a) === plain(b);
 }
+/** The same, and the views of the stocks as well. */
+export const samePrediction = (a: Prediction, b: Prediction): boolean =>
+  sameAddresses(a, b) && lower(sorted(a.views ?? {})) === lower(sorted(b.views ?? {}));
 
 /** The reviewed predictions: of the deployer, and of a spare one. */
 export const readPredictions = (path = PREDICTED_PATH): Prediction[] =>
@@ -117,7 +124,9 @@ if (import.meta.main) {
     const at = argv.indexOf("--spare");
     const [, spare = ""] = at < 0 ? [] : argv.splice(at, 2);
     const { manifest } = readManifest(argv[0]);
-    const all = predictions(manifest, at < 0 ? undefined : spare);
+    // Only this command needs a build, and stock-views.ts needs this module first.
+    const { withViews } = await import("./stock-views.ts");
+    const all = await withViews(predictions(manifest, at < 0 ? undefined : spare), manifest);
     const path = predictedPath(process.env);
     writeJson(path, all);
     say(JSON.stringify(all, null, 2));

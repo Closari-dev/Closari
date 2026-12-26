@@ -2,90 +2,77 @@
 pragma solidity 0.8.28;
 
 import {StockTokenAllowList} from "../../src/StockTokenAllowList.sol";
+import {StockView} from "../../src/base/StockView.sol";
+import {StockViews} from "../../src/base/StockViews.sol";
 import {IStockTokenAllowList} from "../../src/interfaces/IStockTokenAllowList.sol";
-import {IStockToken} from "../../src/interfaces/external/IStockToken.sol";
+import {MockB20} from "../mocks/MockB20.sol";
+import {BaseFork} from "../utils/BaseFork.sol";
 import {AggregatorV3Interface} from "@chainlink/AggregatorV3Interface.sol";
-import {Test} from "forge-std/Test.sol";
 
-/// @notice Runs against chain 4663: `RPC_4663` (archive RPC for a pinned `FORK_BLOCK`; else `latest`).
-contract AllowListForkTest is Test {
-    address constant USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
-    string internal deployments;
-    string internal config;
+/// @notice The allow-list with the hub as its beacon, the real oracle registry and the real feeds of Base.
+contract AllowListForkTest is BaseFork {
+    StockViews internal hub;
     StockTokenAllowList internal list;
-    bool internal enabled;
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
-        enabled = bytes(rpc).length != 0;
+        _selectFork();
         if (!enabled) return;
-        uint256 blk = vm.envOr("FORK_BLOCK", uint256(0));
-        if (blk == 0) vm.createSelectFork(rpc);
-        else vm.createSelectFork(rpc, blk);
-        deployments = vm.readFile(string.concat(vm.projectRoot(), "/deployments/4663-assets.json"));
-        config = vm.readFile(string.concat(vm.projectRoot(), "/config/assets.4663.json"));
-        list = new StockTokenAllowList(
-            vm.parseJsonAddress(deployments, ".beacon"),
-            vm.parseJsonBytes32(deployments, ".proxyCodehash"),
-            address(this)
-        );
+        hub = _hub(address(this));
+        list = new StockTokenAllowList(address(hub), hub.VIEW_CODEHASH(), address(this));
     }
 
-    modifier onlyFork() {
-        if (!enabled) vm.skip(true);
-        _;
-    }
-
-    function _token(string memory t) internal view returns (address) {
-        return vm.parseJsonAddress(deployments, string.concat(".tokens.", t));
-    }
-
-    function test_launchTokensAndSoxxAreGenuine() public onlyFork {
-        string[] memory tickers = vm.parseJsonStringArray(config, ".tickers");
-        for (uint256 i; i < tickers.length; ++i) {
-            assertTrue(list.isGenuine(_token(tickers[i])), tickers[i]);
+    /// @dev Each stock of the launch has its addresses, and each known stock its volatility and its strike step.
+    function test_theAssetsFileIsWhole() public onlyFork {
+        string[] memory launch = _tickers();
+        for (uint256 i; i < launch.length; ++i) {
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".assets.", launch[i])), launch[i]);
         }
-        assertTrue(list.isGenuine(_token("SOXX")), "SOXX");
+        string[] memory known = _knownTickers();
+        assertGe(known.length, launch.length);
+        assertEq(vm.parseJsonKeys(cfg, ".volBps").length, known.length);
+        assertEq(vm.parseJsonKeys(cfg, ".tickPrice8").length, known.length);
+        for (uint256 i; i < known.length; ++i) {
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".volBps.", known[i])), known[i]);
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".tickPrice8.", known[i])), known[i]);
+        }
+    }
+
+    /// @dev Every B20 token has the same code hash, so the token itself is never what the list takes.
+    function test_theTokensThemselvesAreRefused() public onlyFork {
+        bytes32 stub = vm.parseJsonBytes32(chainCfg, ".stockToken.codeHash");
+        string[] memory tickers = _knownTickers();
+        for (uint256 i; i < tickers.length; ++i) {
+            address token = vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".token"));
+            assertEq(token.codehash, stub, tickers[i]);
+            assertFalse(list.isGenuine(token), tickers[i]);
+        }
+        assertFalse(list.isGenuine(USDC));
     }
 
     function test_lookalikesRejected() public onlyFork {
-        assertFalse(list.isGenuine(USDG));
-        // Same 283-byte proxy, different embedded beacon: the exact look-alike attack.
-        bytes memory code = _token("NVDA").code;
-        bytes20 beacon = bytes20(vm.parseJsonAddress(deployments, ".beacon"));
-        bytes20 other = bytes20(address(0xBADBEAC0));
-        uint256 replaced;
-        for (uint256 i; i + 20 <= code.length; ++i) {
-            bool hit = true;
-            for (uint256 j; j < 20; ++j) {
-                if (code[i + j] != beacon[j]) {
-                    hit = false;
-                    break;
-                }
-            }
-            if (hit) {
-                for (uint256 j; j < 20; ++j) {
-                    code[i + j] = other[j];
-                }
-                ++replaced;
-            }
-        }
-        assertEq(replaced, 1, "beacon embedded once");
-        address fake = address(0xFA4E);
-        vm.etch(fake, code);
-        assertFalse(list.isGenuine(fake));
+        (MockB20 token, address view_) = _mockStock(hub, "NVDA");
+        assertTrue(list.isGenuine(view_));
+        assertFalse(list.isGenuine(_hub(address(this)).create(address(token))), "another hub's view");
+    }
+
+    /// @dev The real registry answers through the view: the token's multiplier, and no pause.
+    function test_theRealRegistryAnswersThroughTheView() public onlyFork {
+        (MockB20 token, address view_) = _mockStock(hub, "NVDA");
+        assertFalse(StockView(view_).oraclePaused());
+        (uint256 multiplier,) = StockView(view_).registry().getOracleParams(address(token));
+        assertEq(multiplier, StockView(view_).uiMultiplier());
+        assertEq(_registry().codehash, vm.parseJsonBytes32(chainCfg, ".oracleRegistry.codeHash"));
     }
 
     function test_launchFeeds_eightDecimalsNamedAndLive() public onlyFork {
-        string[] memory tickers = vm.parseJsonStringArray(config, ".tickers");
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
-            AggregatorV3Interface f =
-                AggregatorV3Interface(vm.parseJsonAddress(config, string.concat(".assets.", tickers[i], ".clFeed")));
+            AggregatorV3Interface f = AggregatorV3Interface(_feed(tickers[i]));
             assertEq(f.decimals(), 8, tickers[i]);
             bytes32 d = keccak256(bytes(f.description()));
             assertTrue(
-                d == keccak256(bytes(string.concat("RH", tickers[i], " / USD")))
-                    || d == keccak256(bytes(string.concat("Robinhood ", tickers[i], " / USD"))),
+                d == keccak256(bytes(string.concat("Coinbase ", tickers[i])))
+                    || d == keccak256(bytes(string.concat("Coinbase ", tickers[i], " / USD"))),
                 f.description()
             );
             (, int256 answer,,,) = f.latestRoundData();
@@ -93,28 +80,23 @@ contract AllowListForkTest is Test {
         }
     }
 
-    function test_setAsset_realTokensAndFeeds() public onlyFork {
-        string[] memory tickers = vm.parseJsonStringArray(config, ".tickers");
+    function test_setAsset_viewsAndRealFeeds() public onlyFork {
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
-            string memory p = string.concat(".assets.", tickers[i]);
+            (, address view_) = _mockStock(hub, tickers[i]);
             list.setAsset(
-                vm.parseJsonAddress(config, string.concat(p, ".token")),
+                view_,
                 IStockTokenAllowList.Asset({
-                    clFeed: vm.parseJsonAddress(config, string.concat(p, ".clFeed")),
-                    tickPrice8: 50_000_000,
+                    clFeed: _feed(tickers[i]),
+                    tickPrice8: _tick(tickers[i]),
                     tieBandBps: 50,
                     volBps: 300,
-                    budgetAbove: 2_000e6,
-                    budgetRange: 2_000e6,
+                    budgetAbove: 3e6,
+                    budgetRange: 3e6,
                     listed: true
                 })
             );
+            assertTrue(list.asset(view_).listed, tickers[i]);
         }
-    }
-
-    function test_soxxCarriesTheSplitMultiplier() public onlyFork {
-        uint256 m = IStockToken(_token("SOXX")).uiMultiplier();
-        assertGt(m, 3e18);
-        assertLt(m, 3.05e18);
     }
 }

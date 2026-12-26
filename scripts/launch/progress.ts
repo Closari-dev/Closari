@@ -10,9 +10,12 @@ import {
   encodeFunctionData,
   type Hex,
   isAddressEqual,
+  keccak256,
   maxUint256,
   type PublicClient,
   parseAbi,
+  TransactionReceiptNotFoundError,
+  toHex,
 } from "viem";
 import { type Contract, type DeployValues, deployedContracts, stakingContract } from "./code.ts";
 import { linkedCreation, readArtifact } from "./hashes.ts";
@@ -33,8 +36,8 @@ const TIMELOCK = parseAbi([
 /** Solady takes this holder of the executor role as "anyone". */
 const ANYONE = "0x0303030303030303030303030303030303030303";
 
-export function mainSteps(addresses: Addresses, from: DeployValues): DeployStep[] {
-  const contracts = deployedContracts(addresses, from);
+export function mainSteps(addresses: Addresses, from: DeployValues, out?: string): DeployStep[] {
+  const contracts = deployedContracts(addresses, from, out);
   return STEPS.map((key) => {
     if (isCreated(key)) {
       const creates = contracts.find(({ at }) => at === addresses[key]) as Contract;
@@ -267,6 +270,23 @@ export async function findTransactions(
   return found;
 }
 
+/**
+ * Refuses a node that answers with an error when it is asked for a transaction that it does not know. Forge and cast ask exactly
+ * that while they wait for one, and take the error for a failure: the broadcast would stop after each transaction. A public node
+ * of Base did so on 2026-12-26, with "Archive requests require a personal token".
+ */
+export async function checkWaiting(client: Pick<PublicClient, "getTransactionReceipt">) {
+  const hash = keccak256(toHex(crypto.getRandomValues(new Uint8Array(32))));
+  try {
+    await client.getTransactionReceipt({ hash });
+  } catch (e) {
+    if (e instanceof TransactionReceiptNotFoundError) return;
+  }
+  throw new Error(
+    "the RPC gives an error for a transaction that it does not know yet, and the signing tool would stop at each one: use another RPC to send. Nothing was sent",
+  );
+}
+
 /** Refuses a node without the state of past blocks: a finished deploy could not be recorded with it. */
 export async function checkHistory(client: History, sender: Address): Promise<void> {
   const head = await client.getBlockNumber({ cacheTime: 0 });
@@ -281,5 +301,5 @@ export async function checkHistory(client: History, sender: Address): Promise<vo
     );
   }
 }
-/** Hours on 4663, whose blocks are parts of a second apart: more than a deploy takes. */
+/** More than five hours on Base, which has five blocks a second: more than a deploy takes. */
 const HISTORY_BLOCKS = 100_000n;

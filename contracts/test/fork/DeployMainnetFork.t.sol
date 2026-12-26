@@ -19,10 +19,10 @@ contract CallsItself {
     }
 }
 
-/// @notice The mainnet deploy on a copy of chain 4663: the real USDG, Permit2, beacon, stock tokens and feeds, with the
-///         pinned code hashes of config/chain.4663.json. The multisigs are Safes that the real factories of the chain make.
+/// @notice The mainnet deploy on a copy of Base: the real USDC, Permit2, oracle registry, stock tokens and feeds, with the
+///         pinned code hashes of config/chain.8453.json. The multisigs are Safes that the real factories of the chain make.
 ///         It shows that the script's refusals let the real chain through. Only the accounts are made up. Runs with
-///         `RPC_4663`.
+///         `RPC_8453`. The deploy itself calls no stock token, so forge can run it.
 contract DeployMainnetForkTest is LaunchFixture {
     address internal constant FACTORY_130 = 0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2;
     address internal constant FACTORY_141 = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
@@ -30,7 +30,7 @@ contract DeployMainnetForkTest is LaunchFixture {
     bool internal enabled;
 
     function setUp() public override {
-        string memory rpc = vm.envOr("RPC_4663", string(""));
+        string memory rpc = vm.envOr("RPC_8453", string(""));
         enabled = bytes(rpc).length != 0;
         if (!enabled) return;
         // Made outside the fork: with its constructor data it is larger than a block of some nodes.
@@ -40,16 +40,14 @@ contract DeployMainnetForkTest is LaunchFixture {
         if (blk == 0) vm.createSelectFork(rpc);
         else vm.createSelectFork(rpc, blk);
 
-        string memory chain = vm.readFile("config/chain.4663.json");
-        string memory scanned = vm.readFile("deployments/4663-assets.json");
-        string memory config = vm.readFile("config/assets.4663.json");
+        string memory chain = vm.readFile("config/chain.8453.json");
+        string memory config = vm.readFile("config/assets.8453.json");
         _accounts();
         input.usdg = _pinned(chain, ".usdg");
         input.permit2 = _pinned(chain, ".permit2");
-        input.beacon = _pinned(chain, ".beacon");
-        input.stockToken = LaunchInput.Pinned(
-            vm.parseJsonAddress(config, ".assets.NVDA.token"), vm.parseJsonBytes32(scanned, ".proxyCodehash")
-        );
+        input.oracleRegistry = _pinned(chain, ".oracleRegistry");
+        input.b20Factory = vm.parseJsonAddress(chain, ".b20Factory");
+        input.stockToken = _pinned(chain, ".stockToken");
         string[] memory tickers = vm.parseJsonStringArray(config, ".tickers");
         for (uint256 k; k < tickers.length; ++k) {
             string memory key = string.concat(".assets.", tickers[k]);
@@ -59,7 +57,7 @@ contract DeployMainnetForkTest is LaunchFixture {
                         ticker: tickers[k],
                         token: vm.parseJsonAddress(config, string.concat(key, ".token")),
                         clFeed: vm.parseJsonAddress(config, string.concat(key, ".clFeed")),
-                        tickPrice8: vm.parseJsonUint(config, ".tickPrice8")
+                        tickPrice8: vm.parseJsonUint(config, string.concat(".tickPrice8.", tickers[k]))
                     })
                 );
         }
@@ -82,7 +80,7 @@ contract DeployMainnetForkTest is LaunchFixture {
     }
 
     modifier onlyFork() {
-        vm.skip(!enabled, "RPC_4663 is not set");
+        vm.skip(!enabled, "RPC_8453 is not set");
         _;
     }
 

@@ -1,9 +1,9 @@
 {
   "$schema": "./manifest.schema.json",
   "chain": {
-    "id": 4663,
-    "rpcEnv": "RPC_4663",
-    "rpcSecondaryEnv": "RPC_URL_SECONDARY",
+    "id": 8453,
+    "rpcEnv": "RPC_8453",
+    "rpcSecondaryEnv": "RPC_8453_SECOND",
     "verification": { "sourcify": true }
   },
   "deployer": "REPLACE",
@@ -12,13 +12,13 @@
     "guardian": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" },
     "treasury": { "address": "REPLACE", "owners": "REPLACE", "threshold": "REPLACE" }
   },
-  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-27", "finalDelayBy": "2027-01-11" },
+  "timelock": { "launchDelaySeconds": 3600, "delaySeconds": 172800, "setupDate": "2026-12-29", "finalDelayBy": "2027-01-13" },
   "clsr": { "stakingDeployer": "REPLACE", "token": null, "symbol": "CLSR", "holder": null },
   "staking": { "tiers": null },
   "fees": {
     "baseFeeBps": 50,
     "rampMaxBps": 250,
-    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-11" }
+    "launchPeriod": { "baseFeeBps": 25, "endDate": "2027-01-13" }
   },
   "bounties": { "close": "20000", "batch": "10000", "listing": "10000" },
   "pool": {
@@ -30,35 +30,62 @@
   "template": { "strikeBps": [0], "edgeBps": [] },
   "assets": {
     "NVDA": {
-      "token": "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec",
-      "clFeed": "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15",
+      "token": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "clFeed": "0x04689a41629776563E6822F76f2e57D148d28513",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 300,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     },
     "TSLA": {
-      "token": "0x322f0929c4625ed5bad873c95208d54e1c003b2d",
-      "clFeed": "0x4A1166a659A55625345e9515b32adECea5547C38",
+      "token": "0xb2000000000000000000001e800a7f5189430cD0",
+      "clFeed": "0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
       "volBps": 380,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     },
-    "PLTR": {
-      "token": "0x894e1ec2d74ffe5aef8dc8a9e84686accb964f2a",
-      "clFeed": "0x820ABedFF239034956B7A9d2F0a331f9F075eB4c",
+    "AMZN": {
+      "token": "0xb200000000000000000000d9192b6B456483C2E8",
+      "clFeed": "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",
       "tickPrice8": 50000000,
       "tieBandBps": 50,
-      "volBps": 410,
-      "budgetAbove": "3000000",
-      "budgetRange": "3000000"
+      "volBps": 190,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "GOOGL": {
+      "token": "0xb2000000000000000000002D0BA3164cc74f58B7",
+      "clFeed": "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
+      "tickPrice8": 50000000,
+      "tieBandBps": 50,
+      "volBps": 175,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "INTC": {
+      "token": "0xB2000000000000000000004AFF16039bA04bdFBc",
+      "clFeed": "0xAB657C39bac0D5886250D70849e2E3E008F2EECB",
+      "tickPrice8": 10000000,
+      "tieBandBps": 50,
+      "volBps": 350,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
+    },
+    "MSTR": {
+      "token": "0xb2000000000000000000004884b426556b92883d",
+      "clFeed": "0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a",
+      "tickPrice8": 10000000,
+      "tieBandBps": 50,
+      "volBps": 580,
+      "budgetAbove": "2000000",
+      "budgetRange": "2000000"
     }
   },
   "calendar": { "quarters": ["2026Q4", "2027Q1"] },
-  "canary": { "budgetAbove": "3000000", "budgetRange": "3000000" },
+  "canary": { "budgetAbove": "2000000", "budgetRange": "2000000" },
   "signoffs": {
     "feeSplit": { "poolBps": 8000, "treasuryBps": 1000, "bountyBps": 500, "builderBps": 500, "by": "REPLACE", "date": "REPLACE" },
     "halt": { "at": "open", "by": "REPLACE", "date": "REPLACE" },
@@ -93,5 +120,5 @@
     },
     "keeper": { "fundingWei": "3000000000000000", "spareFundingWei": null }
   },
-  "launchDate": "2026-12-28"
+  "launchDate": "2026-12-30"
 }

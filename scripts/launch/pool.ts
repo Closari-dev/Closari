@@ -1,7 +1,6 @@
 // What the pool can back: the least budget that opens a market (PriorMath.liquidity), the pool that a day of markets needs
-// and what a pool of a given size carries (HousePool.allocate). All amounts are USDG base units.
+// and what a pool of a given size carries (HousePool.allocate). All amounts are USDC base units.
 import { lmsr } from "@closari/core";
-import pinnedAssets from "../../contracts/config/assets.4663.json";
 import { CAPS } from "./caps.ts";
 
 const { B_MIN, PRIOR_MIN } = CAPS["lib/Constants.sol"];
@@ -14,18 +13,19 @@ export type Template = { strikeBps: readonly number[]; edgeBps: readonly number[
 export type Budgets = { budgetAbove: bigint; budgetRange: bigint };
 export type Limits = { maxBudgetBps: number; maxReservedBps: number };
 
-/** Budgets for a pool size are given in round amounts: steps of 10 USDG from 100 on, of 1 from 10 on, and of 0.1 below. */
+/** Budgets for a pool size are given in round amounts: steps of 10 USDC from 100 on, of 1 from 10 on, and of 0.1 below. */
 const FINE_STEP = 100_000n;
 const stepOf = (budget: bigint): bigint =>
   budget >= 100_000_000n ? 10_000_000n : budget >= 10_000_000n ? 1_000_000n : FINE_STEP;
-/** Least budgets are rounded up to 5 cents, and no market gets less than 1 USDG: with less it has hardly any depth. */
+/** Least budgets are rounded up to 5 cents, and no market gets less than 1 USDC: with less it has hardly any depth. */
 const LEAST_STEP = 50_000n;
 export const LEAST_MARKET = 1_000_000n;
 /**
- * The lowest reference price for which a manifest is checked: 50 USD. Under it the tick rounds more coarsely, and the factory
- * may skip a market that the check accepted. What passes here passes at every higher price.
+ * The lowest reference price for which a manifest is checked, in strike steps of the stock: 50 USD with a step of 0.50, and 10
+ * USD with 0.10. Under it the step rounds more coarsely, and the factory may skip a market that the check accepted. What
+ * passes here passes at every higher price.
  */
-export const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
+export const LEAST_STEPS = 100n;
 
 /** An amount with 6 decimals, without the zeros at its end. */
 export function amount(x: bigint): string {
@@ -34,7 +34,7 @@ export function amount(x: bigint): string {
     .replace(/0+$/, "");
   return `${(x / 1_000_000n).toLocaleString("en-US")}${rest ? `.${rest}` : ""}`;
 }
-export const usdg = (x: bigint): string => `${amount(x)} USDG`;
+export const usdc = (x: bigint): string => `${amount(x)} USDC`;
 
 /** The largest amount of a list; 0 for an empty one. */
 export function largest(list: readonly bigint[]): bigint {
@@ -56,7 +56,7 @@ export const MIN_BUDGET = BigInt(
 /** The prior depends on the ratio of strike and reference only, so any reference price does; this one keeps every bp whole. */
 const REFERENCE = 1_000_000_000_000n;
 /** A strike is rounded to the tick, which moves it by half a tick at most: this much at the lowest reference price. */
-const SHIFT = (REFERENCE * BigInt(pinnedAssets.tickPrice8)) / (2n * LEAST_REFERENCE_PRICE8);
+const SHIFT = REFERENCE / (2n * LEAST_STEPS);
 const known = new Map<string, bigint>();
 /**
  * The least budget of the market that is split at `bps` from the reference price: one strike, or the edges of a RANGE
@@ -109,18 +109,16 @@ function neededFor(most: bigint, stocks: readonly bigint[], limits: Limits) {
   const before = largest(stocks.map((own) => cost - own));
   const forMarket = upTo(most * BigInt(BPS), BigInt(limits.maxBudgetBps));
   const forDay = upTo(cost * BigInt(BPS), BigInt(limits.maxReservedBps));
-  return {
-    afterWorstDay: forMarket + cost,
-    forLastStock: largest([forMarket, forDay]) + before,
-    cost,
-  };
+  const forAll = largest([forMarket, forDay]);
+  return { afterWorstDay: forAll + cost, forLastStock: forAll + before, cost, forMarket };
 }
 /**
  * The pool that a day of markets needs, by HousePool.allocate: a market's budget within maxBudgetBps of the pool's value, and
  * all open budgets together within maxReservedBps.
- * - `afterWorstDay`: the largest market still fits after a day that cost the pool all it can.
+ * - `afterWorstDay`: the whole day still fits after a day that cost the pool all it can.
  * - `forLastStock`: the day still fits when the stocks listed before the last one are as low as trades can push their value,
- *   which is by their budgets. With less, trades of a few USDG keep the last stock from being listed (M9 H12).
+ *   which is by their budgets. With less, trades of a few USDC keep the last stock from being listed (M9 H12).
+ * - `forMarket`: with less, not even the largest market can be listed by itself.
  * A market never costs more than its budget, so `cost` is the most the day can cost the pool.
  */
 export const poolNeeded = (template: Template, stocks: readonly Budgets[], limits: Limits) => {

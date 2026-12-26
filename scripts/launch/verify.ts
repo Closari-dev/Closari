@@ -7,27 +7,30 @@
 // the constructor's arguments has to be the creation code that the deploy sends, byte for byte. That build is the one of
 // contracts/deployments/code-hashes.json, which CI checks.
 //
-// Sourcify takes the sources without a key. The chain's explorer (robinhoodchain.blockscout.com, a Blockscout) says in its
-// documentation that it fetches Sourcify's matches by itself. With the manifest's chain.verification.explorerUrl and the
-// variable of its key the sources go there as well. A market is a minimal proxy whose code Blockscout knows, so it leads to its
-// implementation, LMSRMarket, without a request of its own.
+// Sourcify serves Base and takes the sources without a key: that is the way of the launch. It passes a match on to Blockscout,
+// Routescan and Etherscan by itself, to the last one only within a daily quota, so nobody can rely on Basescan showing it
+// (docs.sourcify.dev, "external verifiers"). For Basescan itself a key of Etherscan is needed: with the manifest's
+// chain.verification.explorerUrl (https://api.etherscan.io/v2/api?chainid=8453) and the variable of that key the sources go
+// there as well. A market is a minimal proxy, which explorers know, so it leads to its implementation, LMSRMarket.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, type Hex, keccak256 } from "viem";
-import { deployValues } from "./code.ts";
+import { CHAIN_ID } from "./chain.ts";
+import { deployValues, viewContract } from "./code.ts";
 import { type Deployment, git, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH } from "./files.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
-import { codeHashes, committedHashes, hashProblems } from "./hashes.ts";
+import { artifactPath, codeHashes, committedHashes, hashProblems } from "./hashes.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
 import { runCommand } from "./open.ts";
-import { CONTRACTS_DIR, predict, samePrediction } from "./predict.ts";
+import { CONTRACTS_DIR, predict, sameAddresses } from "./predict.ts";
 import { type DeployStep, mainSteps, stakingSteps, stepInput } from "./progress.ts";
+import { viewAddresses } from "./stock-views.ts";
 import { complain, oneLine, say } from "./terminal.ts";
 
 const SOURCIFY = "https://sourcify.dev/server";
-const CHAIN = 4663;
+const CHAIN = CHAIN_ID;
 
 type Settings = {
   remappings: string[];
@@ -53,8 +56,10 @@ export type Request = {
   args: string;
   /** What the deploy sends to create it. */
   creation: Hex;
-  /** Null before the deploy. */
+  /** Null before the deploy, and for a view. */
   transaction: Hex | null;
+  /** A view is made by a contract: no transaction has its creation code, so only the code on the chain can match. */
+  isMadeByContract: boolean;
 };
 type Metadata = {
   compiler: { version: string };
@@ -75,7 +80,7 @@ export function requestFor(
   const { creates } = step;
   if (!creates) throw new Error(`${step.key} creates no contract`);
   const { name, at } = creates;
-  const artifact = JSON.parse(readFileSync(join(out, `${name}.sol/${name}.json`), "utf8")) as {
+  const artifact = JSON.parse(readFileSync(artifactPath(name, out), "utf8")) as {
     metadata: Metadata;
     bytecode: { object: string; linkReferences: Record<string, Record<string, unknown>> };
   };
@@ -115,17 +120,18 @@ export function requestFor(
   return {
     ...{ name, at, identifier: `${published(file)}:${name}`, compilerVersion: compiler.version },
     ...{ input, args: creation.slice(2 + own), creation, transaction },
+    isMadeByContract: name === "StockView",
   };
 }
 
 /** Every contract that this deploy has made, or will make when there is no record yet. */
 export function requestsOf(m: CompleteManifest, record: Deployment | null, out: string): Request[] {
   const prediction = predict(m.deployer, m.clsr.stakingDeployer);
-  if (record && !samePrediction(record, prediction))
+  if (record && !sameAddresses(record, prediction))
     throw new Error("the record is of another deploy than this manifest's");
   const { addresses: a } = prediction;
   const libraries = { PriorMath: a.priorMath, MarketSettlement: a.marketSettlement };
-  const main = mainSteps(a, deployValues(m))
+  const main = mainSteps(a, deployValues(m), out)
     .filter(({ creates }) => creates !== null)
     .map((step) =>
       requestFor(
@@ -133,10 +139,17 @@ export function requestsOf(m: CompleteManifest, record: Deployment | null, out: 
         record?.transactions[step.key as keyof Deployment["transactions"]] ?? null,
       ),
     );
-  if (!record?.staking) return main;
+  const made = viewAddresses(a.stockViews, m, out);
+  const views = Object.entries(m.assets).map(([ticker, { token }]) => {
+    const at = record?.views[ticker] ?? (made[ticker] as Address);
+    const step = { key: ticker, creates: viewContract(at, a.stockViews, token), call: null };
+    return requestFor(step, libraries, out, null);
+  });
+  if (!record?.staking) return [...main, ...views];
   const { token, transaction } = record.staking;
   return [
     ...main,
+    ...views,
     ...stakingSteps(a, token).map((s) => requestFor(s, libraries, out, transaction)),
   ];
 }
@@ -223,7 +236,7 @@ const HTTP: Http = (url, init) => fetch(url, { ...init, signal: AbortSignal.time
  * may say "match" where it could not say "exact_match": both the creation and the runtime code are the same then.
  */
 export function sourcify(http: Http = HTTP, { tries, waitMs }: Patience = PATIENCE): Service {
-  const matched = async ({ at, input }: Request): Promise<string | null> => {
+  const matched = async ({ at, input, isMadeByContract }: Request): Promise<string | null> => {
     const fields = "creationMatch,runtimeMatch,sources";
     const response = await http(`${SOURCIFY}/v2/contract/${CHAIN}/${at}?fields=${fields}`);
     if (response.status === 404) return "it does not know the contract";
@@ -232,7 +245,8 @@ export function sourcify(http: Http = HTTP, { tries, waitMs }: Patience = PATIEN
       sources?: Record<string, { content?: string }> | null;
     };
     const open = (["creationMatch", "runtimeMatch"] as const).filter(
-      (k) => !/^(exact_)?match$/.test(String(found[k])),
+      (k) =>
+        !(isMadeByContract && k === "creationMatch") && !/^(exact_)?match$/.test(String(found[k])),
     );
     if (open.length) return `the sources are there, but it reports no ${open.join(" and no ")}`;
     // Comments and names of files change no code, so somebody else can have published other sources that match as well.
@@ -256,7 +270,7 @@ export function sourcify(http: Http = HTTP, { tries, waitMs }: Patience = PATIEN
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ...{ stdJsonInput: input, compilerVersion, contractIdentifier: identifier },
-          creationTransactionHash: transaction,
+          ...(transaction ? { creationTransactionHash: transaction } : {}),
         }),
       });
       const body = (await sent.json().catch(() => ({}))) as {

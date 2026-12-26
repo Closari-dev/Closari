@@ -8,6 +8,7 @@ import {
   iUSDGAbi,
   marketFactoryAbi,
   stockTokenAllowListAbi,
+  stockViewsAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -21,17 +22,17 @@ import {
   keccak256,
 } from "viem";
 import { PINNED } from "./input.ts";
-import { amount, usdg } from "./pool.ts";
+import { amount, usdc } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 
 export type Transaction = { to: Address; data: Hex };
-/** `addresses` is null before the deploy. `stocks` names each stock token and its feed. */
+/** `addresses` is null before the deploy. `stocks` names each stock and its feed; `token` is its view, as our contracts have it. */
 export type Known = {
   addresses: Addresses | null;
   stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
 };
 
-export { amount, usdg };
+export { amount, usdc };
 
 const TWO_WORDS = [{ type: "bytes32" }, { type: "bytes32" }] as const;
 /** The name that the timelock gives a proposal. */
@@ -49,7 +50,7 @@ const NAMES: [keyof Addresses, string][] = [
   ["staking", "the staking contract"],
 ];
 
-/** The interface of the contract at `to`; null for one that is not ours and not USDG. */
+/** The interface of the contract at `to`; null for one that is not ours and not USDC. */
 export function abiOf(to: Address, a: Addresses | null): Abi | null {
   const ours: [keyof Addresses, Abi][] = [
     ["pool", housePoolAbi],
@@ -78,7 +79,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
   );
   const inWords = (call: timelock.TimelockCall): string =>
     a
-      ? timelock.inWords(call, { ...a, assets })
+      ? (registryIn(call, a) ?? timelock.inWords(call, { ...a, assets }))
       : `AN UNKNOWN CALL to ${getAddress(call.to)}, function ${call.data.slice(0, 10)}.`;
 
   if (isAddressEqual(to, safe) && data === "0x")
@@ -96,13 +97,13 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
   const [x, y, z] = args as [never, never, never];
   switch (call.functionName) {
     case "approve":
-      return [`${capital(nameOf(x))} may take up to ${usdg(y)} from this Safe.`];
+      return [`${capital(nameOf(x))} may take up to ${usdc(y)} from this Safe.`];
     case "transfer":
-      return [`A PLAIN TRANSFER of ${usdg(y)} to ${nameOf(x)}. A contract does not count it.`];
+      return [`A PLAIN TRANSFER of ${usdc(y)} to ${nameOf(x)}. A contract does not count it.`];
     case "deposit":
-      return [`${usdg(x)} go into the pool. At least ${amount(z)} pool shares go to ${nameOf(y)}.`];
+      return [`${usdc(x)} go into the pool. At least ${amount(z)} pool shares go to ${nameOf(y)}.`];
     case "withdrawInstant":
-      return [`${amount(x)} pool shares are given back. At least ${usdg(z)} go to ${nameOf(y)}.`];
+      return [`${amount(x)} pool shares are given back. At least ${usdc(z)} go to ${nameOf(y)}.`];
     case "requestWithdraw":
       return [
         `${amount(x)} pool shares go into the queue for withdrawals. Their value will go to ${nameOf(y)}. This cannot be cancelled.`,
@@ -117,7 +118,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       ];
     case "fundBounty":
       return [
-        `${usdg(x)} go into the fund that pays the bounties. They cannot be taken out again.`,
+        `${usdc(x)} go into the fund that pays the bounties. They cannot be taken out again.`,
       ];
     case "setListingPaused":
       return [
@@ -163,6 +164,19 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       return otherwise;
   }
 }
+/** Core's sentences do not have this one: `StockViews.setRegistry`. */
+function registryIn({ to, data }: timelock.TimelockCall, a: Addresses): string | null {
+  if (!isAddressEqual(to, a.stockViews)) return null;
+  try {
+    const { functionName, args } = decodeFunctionData({ abi: stockViewsAbi, data });
+    if (functionName !== "setRegistry") return null;
+    const at = getAddress(args[0]);
+    const pinned = isAddressEqual(at, PINNED.oracleRegistry.address);
+    return `Views that are made from then on read Coinbase's registry at ${at}${pinned ? "" : ", WHICH IS NOT THE ONE IN contracts/config/chain.8453.json"}. The views that are there keep theirs.`;
+  } catch {
+    return null;
+  }
+}
 function callsIn(
   executionData: Hex,
   inWords: (call: timelock.TimelockCall) => string,
@@ -204,12 +218,12 @@ function budgetLine(
   const each = new Map<string, string[]>();
   for (const { ticker, budgetAbove: above, budgetRange: range } of own) {
     const text =
-      above === range ? usdg(above) : `${usdg(above)} (above) and ${usdg(range)} (range)`;
+      above === range ? usdc(above) : `${usdc(above)} (above) and ${usdc(range)} (range)`;
     each.set(text, [...(each.get(text) ?? []), ticker]);
   }
   const budgets = [...each].map(([text, of]) => `${text} for each market of ${of.join(", ")}`);
   const day = (strikes: number, ranges: number) =>
-    usdg(
+    usdc(
       own.reduce(
         (sum, x) => sum + BigInt(strikes) * x.budgetAbove + BigInt(ranges) * x.budgetRange,
         0n,

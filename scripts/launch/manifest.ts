@@ -9,12 +9,13 @@ import { join } from "node:path";
 import { calendar, lmsr } from "@closari/core";
 import { type Address, formatUnits, isAddress } from "viem";
 import { z } from "zod";
-import pinnedAssets from "../../contracts/config/assets.4663.json";
+import pinnedAssets from "../../contracts/config/assets.8453.json";
 import { CAPS } from "./caps.ts";
+import { CHAIN_ID, CHAIN_NAME, oldManifestProblem } from "./chain.ts";
 import {
   type Budgets,
   dayBudgets,
-  LEAST_REFERENCE_PRICE8,
+  LEAST_STEPS,
   type Limits,
   largest,
   leastBudgets,
@@ -22,7 +23,7 @@ import {
   poolCarries,
   poolNeeded,
   type Template,
-  usdg,
+  usdc,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
 import { say } from "./terminal.ts";
@@ -36,8 +37,10 @@ const {
 } = CAPS;
 
 export const SCHEMA_PATH = join(import.meta.dir, "../../infra/launch/manifest.schema.json");
-const PINNED_FILE = "contracts/config/assets.4663.json";
+const PINNED_FILE = "contracts/config/assets.8453.json";
 const PINNED: Readonly<Record<string, { token: string; clFeed: string }>> = pinnedAssets.assets;
+/** The strike step of each stock. A stock without one is a fault, never a default. */
+const STEPS: Readonly<Record<string, number>> = pinnedAssets.tickPrice8;
 
 /** The timelock starts with no delay; the setup batch ends by setting the launch delay, and one later call the final one. */
 const MIN_LAUNCH_DELAY = 3_600;
@@ -48,12 +51,12 @@ const REPLAY_ENDS_DAYS_BEFORE_LAUNCH = 7;
 const LAUNCH_PERIOD_MAX_DAYS = 30;
 /** One $CLSR. A lower tier is taken for an amount in whole tokens. */
 const MIN_TIER = 10n ** 18n;
-/** 10,000,000 USDG. More is taken for an amount in the wrong unit. */
+/** 10,000,000 USDC. More is taken for an amount in the wrong unit. */
 const MAX_POOL_AMOUNT = 10_000_000_000_000n;
-const AT_LEAST_PRICE = "at a reference price of 50 USD";
-/** Half a strike tick, and the price of a template entry at the lowest reference price; both times 20,000, to be whole. */
-const HALF_TICK = 10_000n * BigInt(pinnedAssets.tickPrice8);
-const priceAt = (bps: number): bigint => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
+const AT_LEAST_PRICE = `at a price of ${LEAST_STEPS} strike steps, 50 USD with a step of 0.50`;
+/** Half a strike step, and the price of a template entry at the lowest reference price; both in steps times 20,000, to be whole. */
+const HALF_TICK = 10_000n;
+const priceAt = (bps: number): bigint => 2n * LEAST_STEPS * BigInt(10_000 + bps);
 /** Every value a template entry may take lies strictly between minus this and this (MarketFactory._checkBps). */
 const TEMPLATE_BPS_LIMIT = 10_000;
 /**
@@ -102,7 +105,7 @@ const address = open(
 // Digits are capped so that every amount fits the contracts' uint96, and a tier fits uint256.
 const amount = matching(
   /^(0|[1-9][0-9]{0,27})$/,
-  'must be a whole number of base units in quotes, such as "2000000" for 2 USDG',
+  'must be a whole number of base units in quotes, such as "2000000" for 2 USDC',
 );
 const funds = matching(
   /^[1-9][0-9]{0,27}$/,
@@ -120,7 +123,7 @@ const DATE = "must be a date, such as 2027-02-17";
 const date = open(z.iso.date(DATE), DATE);
 const env = matching(
   /^[A-Z][A-Z0-9_]{1,62}$/,
-  "must be the name of an environment variable, such as RPC_4663, never its value",
+  "must be the name of an environment variable, such as RPC_8453, never its value",
 );
 const host = matching(
   /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$/,
@@ -136,7 +139,7 @@ const QUARTERS = "must be a list of quarters, such as 2027Q1";
 
 const multisig = (role: string) =>
   section({
-    address: address.describe(`the ${role} multisig on chain 4663`),
+    address: address.describe(`the ${role} multisig on chain 8453`),
     owners: open(z.array(address), "must be a list of addresses").describe(
       `the ${role} multisig's signers`,
     ),
@@ -153,19 +156,21 @@ const reportHash = (what: string) =>
     `sha256 of ${what}`,
   );
 const asset = section({
-  token: address.describe("the stock token"),
-  clFeed: address.describe("its Chainlink proxy on chain 4663"),
+  token: address.describe("Coinbase's token of the stock, as in its public list; never a view"),
+  clFeed: address.describe("its Chainlink proxy on chain 8453"),
   tickPrice8: whole(1).describe("strike rounding step, price with 8 decimals"),
   tieBandBps: whole(0).describe("tie band around the Chainlink price at the bell, bps"),
   volBps: whole(0).describe("daily volatility behind the opening prices, bps"),
-  budgetAbove: amount.describe("launch budget of each ABOVE market, USDG base units"),
-  budgetRange: amount.describe("launch budget of the RANGE market, USDG base units"),
+  budgetAbove: amount.describe("launch budget of each ABOVE market, USDC base units"),
+  budgetRange: amount.describe("launch budget of the RANGE market, USDC base units"),
 });
 
 export const manifestSchema = section({
   $schema: text.optional().describe("the JSON Schema file, for editors"),
   chain: section({
-    id: open(z.literal(4663), "must be 4663").describe("the chain to launch on"),
+    id: open(z.literal(CHAIN_ID), `must be ${CHAIN_ID}, which is ${CHAIN_NAME}`).describe(
+      "the chain to launch on: Base",
+    ),
     rpcEnv: env.describe("variable that holds the archive RPC URL"),
     rpcSecondaryEnv: env.describe("variable that holds the second provider's RPC URL"),
     verification: section({
@@ -222,9 +227,9 @@ export const manifestSchema = section({
     }),
   }),
   bounties: section({
-    close: amount.describe("bounty for the call that settles a day, USDG base units"),
-    batch: amount.describe("bounty for the call that settles a day's last market, USDG base units"),
-    listing: amount.describe("bounty for the call that lists a day, USDG base units"),
+    close: amount.describe("bounty for the call that settles a day, USDC base units"),
+    batch: amount.describe("bounty for the call that settles a day's last market, USDC base units"),
+    listing: amount.describe("bounty for the call that lists a day, USDC base units"),
   }),
   pool: section({
     limits: section({
@@ -241,7 +246,7 @@ export const manifestSchema = section({
       "USDG the team puts in the pool before listing starts, base units",
     ),
     depositCap: amount.describe(
-      "everybody can deposit while the pool is worth this much at most, the team's part included, USDG base units; 0 when only the team can",
+      "everybody can deposit while the pool is worth this much at most, the team's part included, USDC base units; 0 when only the team can",
     ),
     bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
   }),
@@ -264,8 +269,8 @@ export const manifestSchema = section({
     ).describe("quarters whose sessions the launch batch sets"),
   }),
   canary: section({
-    budgetAbove: amount.describe("budget of each ABOVE market on the launch day, USDG base units"),
-    budgetRange: amount.describe("budget of the RANGE market on the launch day, USDG base units"),
+    budgetAbove: amount.describe("budget of each ABOVE market on the launch day, USDC base units"),
+    budgetRange: amount.describe("budget of the RANGE market on the launch day, USDC base units"),
   }),
   signoffs: section({
     feeSplit: signed("the fee split", {
@@ -402,6 +407,8 @@ const faulty = (lines: string[]) =>
 
 /** Checks the shape of a manifest. Throws with every fault at once; an error never repeats a value. */
 export function parseManifest(json: unknown): LaunchManifest {
+  const old = oldManifestProblem(json);
+  if (old) throw new Error(old);
   const parsed = manifestSchema.safeParse(json);
   if (parsed.success) return parsed.data;
   throw faulty(faultLines(parsed.error));
@@ -450,6 +457,9 @@ export function loadManifest(path: string): LaunchManifest {
     // The parser's own message quotes the text around the fault, which may be a secret.
     throw faulty([...faults, "manifest: is not valid JSON"]);
   }
+  // Before every other fault: a manifest for the old chain is not to be repaired.
+  const old = secret ? null : oldManifestProblem(json);
+  if (old) throw new Error(old);
   for (const key of repeatedKeys(content)) faults.push(`${itemOf(key)}: is given twice`);
   if (faults.length === 0) return parseManifest(json);
   const { error } = manifestSchema.safeParse(json);
@@ -520,7 +530,7 @@ function collector() {
       team(
         item,
         `${budget} is too small: under ${least} the factory skips markets at some prices, because the tick moves a strike by up ` +
-          `to half a step (reckoned ${AT_LEAST_PRICE}), and under 1 USDG a market has hardly any depth. This concerns ` +
+          `to half a step (reckoned ${AT_LEAST_PRICE}), and under 1 USDC a market has hardly any depth. This concerns ` +
           short.map(([t]) => t).join(", "),
       );
     }
@@ -731,7 +741,7 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
   if (!isPlaceholder(depositCap) && BigInt(depositCap) > MAX_POOL_AMOUNT)
     team(
       "pool.depositCap",
-      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`,
+      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDC) or less, with 6 decimals`,
     );
   if (isPlaceholder(openingAmount)) return;
   if (!isPlaceholder(depositCap) && depositCap !== "0") {
@@ -743,13 +753,13 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     else if (BigInt(depositCap) % 1_000_000n !== 0n)
       team(
         "pool.depositCap",
-        "must be a whole number of USDG: the command that opens deposits names it",
+        "must be a whole number of USDC: the command that opens deposits names it",
       );
   }
   if (BigInt(openingAmount) > MAX_POOL_AMOUNT)
     team(
       "pool.openingAmount",
-      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDG) or less, with 6 decimals`,
+      `must be ${MAX_POOL_AMOUNT} (10,000,000 USDC) or less, with 6 decimals`,
     );
   const wayOut = (key: "maxBudgetBps" | "maxReservedBps", cap: number) =>
     Number(limits[key]) < cap ? ` (less with a higher pool.limits.${key}, at most ${cap})` : "";
@@ -758,8 +768,8 @@ function checkPool(m: LaunchManifest, { problems, team }: Collector) {
     const { afterWorstDay, forLastStock, markets } = day;
     if (BigInt(openingAmount) >= largest([afterWorstDay, forLastStock])) return null;
     return (
-      `a day of ${markets} markets needs a pool of ${usdg(afterWorstDay)}, so that the largest one still fits after a day that cost ` +
-      `all it can, and of ${usdg(forLastStock)}, so that trades cannot keep the last stock from being listed` +
+      `a day of ${markets} markets needs a pool of ${usdc(afterWorstDay)}, so that it still fits after a day that cost ` +
+      `all it can, and of ${usdc(forLastStock)}, so that trades cannot keep the last stock from being listed` +
       `${wayOut("maxBudgetBps", POOL.MAX_BUDGET_BPS_CAP)}${wayOut("maxReservedBps", POOL.MAX_RESERVED_BPS_CAP)}; ` +
       "fewer stocks, fewer strikes and smaller budgets need less"
     );
@@ -899,8 +909,10 @@ function checkAssets(m: LaunchManifest, collect: Collector) {
       if (!isPlaceholder(a.token) && !same(a.token, pinned.token)) differs("token", pinned.token);
       if (!isPlaceholder(a.clFeed) && !same(a.clFeed, pinned.clFeed))
         differs("clFeed", pinned.clFeed);
-      if (!isPlaceholder(a.tickPrice8) && a.tickPrice8 !== pinnedAssets.tickPrice8)
-        differs("tickPrice8", pinnedAssets.tickPrice8);
+      const step = STEPS[ticker];
+      if (step === undefined)
+        tooling(`${at}.tickPrice8`, `${PINNED_FILE} has no strike step for it`);
+      else if (!isPlaceholder(a.tickPrice8) && a.tickPrice8 !== step) differs("tickPrice8", step);
     }
     within(`${at}.tieBandBps`, a.tieBandBps, CORE.MIN_TIE_BAND_BPS, CORE.MAX_TIE_BAND_BPS);
     within(`${at}.volBps`, a.volBps, CORE.MIN_VOL_BPS, CORE.MAX_VOL_BPS);
@@ -1182,7 +1194,7 @@ const UNITS: [fields: RegExp, symbol: string, decimals: number][] = [
   [/^service\..*Wei$/, "ETH", 18],
   [
     /^bounties\.|^canary\.|^pool\.(openingAmount|depositCap|bountyFund)$|^assets\..*\.budget/,
-    "USDG",
+    "USDC",
     6,
   ],
 ];
@@ -1202,7 +1214,7 @@ function amountLines(m: LaunchManifest): string[] {
 }
 /** What the opening amount carries, and what a day can cost the pool. */
 function poolLines(m: LaunchManifest): string[] {
-  const usdg = (amount: bigint) => `${inUnits(amount, 6)} USDG`;
+  const usdc = (amount: bigint) => `${inUnits(amount, 6)} USDC`;
   const template = templateOf(m);
   const limits = limitsOf(m);
   const pool = m.pool.openingAmount;
@@ -1213,7 +1225,7 @@ function poolLines(m: LaunchManifest): string[] {
     const least = Object.keys(m.assets).length;
     const { budget } = poolCarries(BigInt(pool), { template, limits, vols: {}, least });
     lines.push(
-      `A pool of ${usdg(BigInt(pool))} takes budgets of up to ${usdg(budget)} a market with ${least} stock${least === 1 ? "" : "s"}.`,
+      `A pool of ${usdc(BigInt(pool))} takes budgets of up to ${usdc(budget)} a market with ${least} stock${least === 1 ? "" : "s"}.`,
     );
   }
   if (now) {
@@ -1221,13 +1233,13 @@ function poolLines(m: LaunchManifest): string[] {
       ? ""
       : `: ${Number((now.cost * 1_000n + BigInt(pool) - 1n) / BigInt(pool)) / 10}% of the opening amount`;
     lines.push(
-      `The launch day, ${now.markets} markets at the canary budgets, can cost the pool ${usdg(now.cost)} at most${share}.`,
+      `The launch day, ${now.markets} markets at the canary budgets, can cost the pool ${usdc(now.cost)} at most${share}.`,
     );
   }
   if (after) {
     const needed = largest([after.afterWorstDay, after.forLastStock]);
     lines.push(
-      `The launch budgets need a pool of ${usdg(needed)}, and a day at them can cost it ${usdg(after.cost)} at most.`,
+      `The launch budgets need a pool of ${usdc(needed)}, and a day at them can cost it ${usdc(after.cost)} at most.`,
     );
   }
   return lines;
@@ -1237,7 +1249,7 @@ function poolLines(m: LaunchManifest): string[] {
 const LIMITS = [
   "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
     "under 20 characters. Read the file before you pass it on.",
-  "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
+  `Strikes, RANGE edges and least budgets were checked for prices of ${LEAST_STEPS} strike steps and above, with their rounding: 50 USD with a step of 0.50, 10 USD with 0.10.`,
 ];
 
 function check(path: string, print: (line: string) => void): number {

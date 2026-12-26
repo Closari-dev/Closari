@@ -2,15 +2,18 @@
 // make-batch.ts is the command: it reads the chain, tries each batch on a copy of it and writes the files.
 import {
   calendar,
+  chain,
   clsrStakingAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
   iUSDGAbi,
+  type leftOut,
   marketFactoryAbi,
   poolMath,
   settlementOracleAbi,
   stockTokenAllowListAbi,
+  stockViewsAbi,
   timelock,
 } from "@closari/core";
 import {
@@ -30,6 +33,7 @@ import {
   stringToHex,
   zeroHash,
 } from "viem";
+import { CHAIN_ID } from "./chain.ts";
 import { type ChainAsset, type ChainConfig, differingDays } from "./chain-config.ts";
 import type { Role } from "./deploy.ts";
 import { capProblem, closedNotice, stakesOf } from "./deposit-cap.ts";
@@ -38,7 +42,7 @@ import { depositorOf } from "./manifest.ts";
 import { dayBudgets } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
-import { amount, inWords, type Known, proposalId, type Transaction, usdg } from "./words.ts";
+import { amount, inWords, type Known, proposalId, type Transaction, usdc } from "./words.ts";
 
 /** ERC-7821 with an optional second part, which holds a predecessor and a salt (solady's Timelock). */
 export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
@@ -66,13 +70,24 @@ export type Kind =
    * `withFinalDelay`: the same proposal ends the launch delay, so that nobody else's money is ever in the pool without it.
    */
   | { name: "deposit-cap"; cap: bigint; withFinalDelay?: true }
+  /** New views read Coinbase's registry of contracts/config/chain.8453.json. The ones that are there keep theirs. */
+  | { name: "registry" }
   /** `cancel`: the waiting proposals that would open the pool again. */
   | { name: "close-deposits"; cancel: readonly Hex[] }
   /** `now` is as much as the free cash pays at once, `all` everything, through the queue. */
   | { name: "withdraw"; shares: bigint | "now" | "all" }
   /** With `to`, every trading day from `day` to that one. */
   | { name: "skip" | "unskip"; ticker: string; day: string; to?: string }
-  | { name: "void"; markets: Address[]; reason: string };
+  /** The known days on which a stock must not be listed, from core's calendar; `days` is filled in from the chain's time. */
+  | { name: "skip-next"; days: readonly leftOut.LeftOutDay[] }
+  /** The guardian's opening batch: no listing until the setup is through, and the known days are left out from the start. */
+  | { name: "guardian-start"; days: readonly leftOut.LeftOutDay[] }
+  /** With `day`: every open market of that trading day. They are looked up when the batch is made. */
+  | { name: "void"; markets: Address[]; reason: string; day?: string };
+
+/** The reason of a void by the day alone: what it is there for (runbook, "The chain stood still"). */
+export const HALT_REASON =
+  "The chain stood still before the end of trading, so that somebody could have traded with later prices.";
 
 /** What a batch depends on, read from the chain at one block. */
 export type ChainState = {
@@ -80,7 +95,7 @@ export type ChainState = {
   /** The timelock's delay. */
   delay: bigint;
   stakingIsLive: boolean;
-  /** The bounty fund of the router. */
+  /** What the router's bounty fund still has for later bounties. */
   bountyFund: bigint;
   pool: {
     supply: bigint;
@@ -89,7 +104,7 @@ export type ChainState = {
     freeCash: bigint;
     /** The budgets that are out in open markets. */
     reserved: bigint;
-    /** USDG that reached the pool by a plain transfer: in its balance, and counted nowhere. */
+    /** USDC that reached the pool by a plain transfer: in its balance, and counted nowhere. */
     unbooked: bigint;
     /** The depositor's shares, and what the queue takes from the free cash before anybody else. */
     shares: bigint;
@@ -132,8 +147,14 @@ function assetCalls(
   budgets: Budgets,
   now: ChainConfig | null,
 ): Call[] {
-  const set = (token: Address, asset: ChainAsset) =>
-    send(a.allowList, stockTokenAllowListAbi, "setAsset", [token, asset]);
+  const set = (token: Address, asset: ChainAsset) => {
+    // The list would refuse it, but only on the chain.
+    if (chain.stockOf(token)?.token.toLowerCase() === token.toLowerCase())
+      throw new Error(
+        `${token} is Coinbase's token: our contracts take its view (open.ts, byViews)`,
+      );
+    return send(a.allowList, stockTokenAllowListAbi, "setAsset", [token, asset]);
+  };
   const own = Object.entries(m.assets).flatMap(([ticker, asset]) => {
     const { token, clFeed, tickPrice8, tieBandBps, volBps } = asset;
     const budget = budgetOf(m, ticker, budgets);
@@ -152,7 +173,7 @@ function assetCalls(
 }
 
 /** What the signers and the second step may take on top of the timelock's delay. */
-const SIGNING = 12n * 3_600n;
+export const SIGNING = 12n * 3_600n;
 /** As in the factory: how far it looks for the trading day before, and when a listing comes too late. */
 const [LOOKBACK, NO_LISTING_BEFORE_HALT] = [10, 3_600n];
 /** From when on anybody can list a day, by the calendar on the chain; null when nobody can, now or later. */
@@ -331,6 +352,8 @@ export function timelockCalls(
       return [[tiersCall(m, a)]];
     case "budgets":
       return [assetCalls(m, a, kind.budgets, config)];
+    case "registry":
+      return [[send(a.stockViews, stockViewsAbi, "setRegistry", [PINNED.oracleRegistry.address])]];
     case "deposit-cap":
       return [
         cap === kind.cap ? [] : [capCall(a, kind.cap), ...(kind.withFinalDelay ? toFinal : [])],
@@ -399,7 +422,7 @@ function deposit(a: Addresses, depositor: Address, assets: bigint, { pool }: Cha
   const quote = poolMath.depositQuote({ totalSupply: supply, navDeposit, navInstant }, assets);
   if (supply > 0n && ((navDeposit - navInstant) * 100n > navDeposit || !quote.fair))
     throw new Error(
-      `open trades have pushed the price of a deposit: the pool is worth ${usdg(navDeposit)} for a deposit and ${usdg(navInstant)} for a withdrawal, more than 1% apart. Make the file between the evening's last sweep and the first trade`,
+      `open trades have pushed the price of a deposit: the pool is worth ${usdc(navDeposit)} for a deposit and ${usdc(navInstant)} for a withdrawal, more than 1% apart. Make the file between the evening's last sweep and the first trade`,
     );
   return [
     send(PINNED.usdg.address, iUSDGAbi, "approve", [a.pool, assets]),
@@ -416,7 +439,7 @@ function withdraw(
 ): Pick<Batch, "transactions" | "notes"> {
   if (pool.supply - shares < MIN_SHARES)
     throw new Error(
-      `the withdrawal would leave fewer than ${MIN_SHARES} shares, about 1 USDG, in the pool. The 1,000 shares that belong ` +
+      `the withdrawal would leave fewer than ${MIN_SHARES} shares, about 1 USDC, in the pool. The 1,000 shares that belong ` +
         "to nobody would then take a real part of what comes in later. To leave completely, use --withdraw all",
     );
   if (pool.shares < shares)
@@ -425,14 +448,14 @@ function withdraw(
   const free = pool.freeCash > pool.queued ? pool.freeCash - pool.queued : 0n;
   if (value > free)
     throw new Error(
-      `the shares are worth ${usdg(value)}, and only ${usdg(free)} are free: the rest is in open markets until they are ` +
+      `the shares are worth ${usdc(value)}, and only ${usdc(free)} are free: the rest is in open markets until they are ` +
         "swept. Take fewer shares, wait, or use --withdraw all",
     );
   return {
     transactions: [
       send(a.pool, housePoolAbi, "withdrawInstant", [shares, depositor, almost(value)]),
     ],
-    notes: [`At today's value that is ${usdg(value)}, less the exit fee.`],
+    notes: [`At today's value that is ${usdc(value)}, less the exit fee.`],
   };
 }
 
@@ -442,7 +465,7 @@ function bookedForOthers(pool: ChainState["pool"]): string[] {
   if (others === 0n) return [];
   const part = (pool.unbooked * others) / pool.navInstant;
   return [
-    `${usdg(part)} OF THEM GO TO OTHERS FOR GOOD, who hold ${usdg(others)} of the pool. Has somebody come in since the transfer? Then think first: the pool's deposits stand on the chain.`,
+    `${usdc(part)} OF THEM GO TO OTHERS FOR GOOD, who hold ${usdc(others)} of the pool. Has somebody come in since the transfer? Then think first: the pool's deposits stand on the chain.`,
   ];
 }
 
@@ -457,7 +480,7 @@ function othersStay(pool: ChainState["pool"]): string[] {
       : []),
     ...(others > 0n
       ? [
-          `OTHERS STAY BEHIND with ${usdg(others)}, and carry every later loss alone. Leave listing paused, and say on the site that the team takes its money out before this is signed. They can take theirs out as before.`,
+          `OTHERS STAY BEHIND with ${usdc(others)}, and carry every later loss alone. Leave listing paused, and say on the site that the team takes its money out before this is signed. They can take theirs out as before.`,
         ]
       : []),
   ];
@@ -498,7 +521,7 @@ function poolBatch(
             "MAKE, SIGN AND EXECUTE IT IN ONE EVENING: after the last sweep and before the first trade. A file from an earlier evening is not signed: make it anew.",
           ]
         : []),
-      "Never send USDG to the pool with a plain transfer: only a deposit counts. If it happened: a deposit, then --book.",
+      "Never send USDC to the pool with a plain transfer: only a deposit counts. If it happened: a deposit, then --book.",
     ],
   });
   switch (kind.name) {
@@ -518,14 +541,14 @@ function poolBatch(
       if (pool.shares === 0n) throw new Error("the depositor has no shares");
       if ((pool.shares * pool.navInstant) / pool.supply < MIN_REQUEST)
         throw new Error(
-          `the queue takes no request that is worth less than ${usdg(MIN_REQUEST)}: use --withdraw now, or --withdraw <shares>`,
+          `the queue takes no request that is worth less than ${usdc(MIN_REQUEST)}: use --withdraw now, or --withdraw <shares>`,
         );
       return {
         from,
         transactions: [send(a.pool, housePoolAbi, "requestWithdraw", [pool.shares, depositor])],
         notes: [
           "This is final: it cannot be taken back, and no new day is funded until it is paid.",
-          `Everything goes through the queue: an instant exit pays only from free cash, ${usdg(pool.freeCash)} now, and may not empty the pool. For that part, --withdraw now comes before this one. Make this file only after that one was executed: it names the number of shares, and fails when they are fewer.`,
+          `Everything goes through the queue: an instant exit pays only from free cash, ${usdc(pool.freeCash)} now, and may not empty the pool. For that part, --withdraw now comes before this one. Make this file only after that one was executed: it names the number of shares, and fails when they are fewer.`,
           "It is paid without an exit fee once no traded market is open, after the next traded sweep or 24 hours. The keeper sends that, and anybody can: HousePool.processQueue.",
           "Pause the listing before it (--pause), or new markets take the cash again.",
           ...othersStay(pool),
@@ -541,7 +564,7 @@ function poolBatch(
       const rest = BigInt(m.pool.openingAmount) - team;
       if (rest <= 0n)
         throw new Error(
-          `the team's part of the pool is worth ${usdg(team)} already: use --top-up for more than the opening amount`,
+          `the team's part of the pool is worth ${usdc(team)} already: use --top-up for more than the opening amount`,
         );
       return into(rest);
     }
@@ -549,7 +572,7 @@ function poolBatch(
       return into(kind.amount);
     case "book":
       if (pool.unbooked <= 0n)
-        throw new Error("the pool has nothing to book: all its USDG is counted");
+        throw new Error("the pool has nothing to book: all its USDC is counted");
       if (pool.supply < MIN_SHARES)
         throw new Error(
           `the pool has fewer than ${MIN_SHARES} shares, and nobody's shares would take a part of the money for good. ` +
@@ -557,19 +580,19 @@ function poolBatch(
         );
       if (pool.cap > 0n)
         throw new Error(
-          `deposits are open, and everybody can see the ${usdg(pool.unbooked)}: whoever deposits before they are booked takes a part of them. ` +
+          `deposits are open, and everybody can see the ${usdc(pool.unbooked)}: whoever deposits before they are booked takes a part of them. ` +
             "--close-deposits first, then this again",
         );
       return {
         from,
         transactions: [send(a.pool, housePoolAbi, "bookTransfer", [])],
-        notes: [`${usdg(pool.unbooked)} are booked.`, ...bookedForOthers(pool)],
+        notes: [`${usdc(pool.unbooked)} are booked.`, ...bookedForOthers(pool)],
       };
     case "bounties": {
       const rest = BigInt(m.pool.bountyFund) - chain.bountyFund;
       if (rest <= 0n)
         throw new Error(
-          `the bounty fund has ${usdg(chain.bountyFund)}, all that the manifest says. More could not be taken out again`,
+          `the bounty fund has ${usdc(chain.bountyFund)}, all that the manifest says. More could not be taken out again`,
         );
       return {
         from: { role: "treasury", address: m.multisigs.treasury.address },
@@ -577,7 +600,7 @@ function poolBatch(
           send(PINNED.usdg.address, iUSDGAbi, "approve", [a.router, rest]),
           send(a.router, feeRouterAbi, "fundBounty", [rest]),
         ],
-        notes: [`The fund then has ${usdg(BigInt(m.pool.bountyFund))}.`],
+        notes: [`The fund then has ${usdc(BigInt(m.pool.bountyFund))}.`],
       };
     }
     default:
@@ -652,6 +675,18 @@ function guardianCalls(kind: Kind, m: CompleteManifest, a: Addresses): Call[] | 
         ]),
       ];
     }
+    case "guardian-start":
+    case "skip-next": {
+      const isStart = kind.name === "guardian-start";
+      const pause = isStart ? [factory("setListingPaused", [true])] : [];
+      if (kind.days.length === 0) {
+        if (isStart) return pause;
+        throw new Error("there is no day to leave out");
+      }
+      const tokens = kind.days.map(({ ticker }) => m.assets[ticker]?.token);
+      const dayIds = kind.days.map(({ day }) => calendar.dayIdOf(day));
+      return [...pause, factory("setSkip", [tokens, dayIds, true])];
+    }
     default:
       return null;
   }
@@ -668,12 +703,18 @@ function guardianNotes(kind: Kind): string[] {
       "The day was left out for a reason. Make sure that the reason is gone: whoever foresees a void trades on it, against the pool and against other traders.",
       'After a dividend or a split: only when the token shows its new uiMultiplier (runbook, "Days to leave out").',
     ];
-  if (kind.name !== "skip") return [];
-  const day = calendar.dayIdOf(kind.day);
+  const known = kind.name === "skip-next" || kind.name === "guardian-start" ? kind.days : [];
+  const [next] = known;
+  if (kind.name !== "skip" && !next) return [];
+  const day = calendar.dayIdOf(kind.name === "skip" ? kind.day : (next?.day ?? ""));
   const before = calendar.sessionsBetween(calendar.isoOf(day - 10), calendar.isoOf(day - 1)).at(-1);
   if (!before) return [];
   const utc = new Date(before.closeTs * 1_000).toISOString().slice(11, 16);
   return [
+    ...known.map(
+      ({ ticker, day, reason, source, lookedUp }) =>
+        `${ticker} ${day}: ${reason}. Looked up on ${lookedUp}: ${source}`,
+    ),
     `It has to be executed before the bell on ${before.iso}, ${before.early ? "13:00" : "16:00"} ET (${utc} UTC): the keeper lists the day right after it. If that is too close, --pause first.`,
   ];
 }
@@ -693,8 +734,8 @@ function dayNote(kind: Kind, m: CompleteManifest, config: ChainConfig | null): s
   const cost = day.reduce((sum, budget) => sum + budget, 0n);
   const opening = BigInt(m.pool.openingAmount);
   return (
-    `CHECK THE AMOUNT: a day then has ${day.length} market${day.length === 1 ? "" : "s"} and can cost the pool ${usdg(cost)} at ` +
-    `most, ${Number((cost * 1_000n) / opening) / 10}% of the opening amount of ${usdg(opening)}.`
+    `CHECK THE AMOUNT: a day then has ${day.length} market${day.length === 1 ? "" : "s"} and can cost the pool ${usdc(cost)} at ` +
+    `most, ${Number((cost * 1_000n) / opening) / 10}% of the opening amount of ${usdc(opening)}.`
   );
 }
 
@@ -744,7 +785,7 @@ export function buildBatch(
 
   if (kind.name === "deposit-cap" && kind.cap !== BigInt(m.pool.depositCap))
     throw new Error(
-      `the manifest says ${usdg(BigInt(m.pool.depositCap))}: change pool.depositCap there first, so that every check knows the same cap`,
+      `the manifest says ${usdc(BigInt(m.pool.depositCap))}: change pool.depositCap there first, so that every check knows the same cap`,
     );
   const groups = timelockCalls(kind, m, a, chain).filter((calls) => calls.length > 0);
   const { config } = chain;
@@ -757,7 +798,7 @@ export function buildBatch(
       : []),
     ...(kind.name === "deposit-cap"
       ? [
-          `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdg(kind.cap)}. The team's part counts: the pool is worth ${usdg(chain.pool.navDeposit)} now.`,
+          `CHECK THE AMOUNT: everybody can then deposit until the pool is worth ${usdc(kind.cap)}. The team's part counts: the pool is worth ${usdc(chain.pool.navDeposit)} now.`,
           `${timelock.duration(chain.delay)} after it is signed anybody can execute it. If something is not right by then: --cancel, by the guardian.`,
         ]
       : []),
@@ -846,7 +887,7 @@ export function builderFile(
 ): BuilderFile {
   const file: BuilderFile = {
     version: "1.0",
-    chainId: "4663",
+    chainId: String(CHAIN_ID),
     createdAt,
     meta: {
       name: title,
@@ -885,7 +926,7 @@ const CALLS = [{ type: "uint256" }, { type: "address" }, BATCH[0]] as const;
  */
 export function callsHash(safe: Address, transactions: readonly Transaction[]): string {
   const calls = transactions.map(({ to, data }) => ({ to, value: 0n, data }));
-  const hash = keccak256(encodeAbiParameters(CALLS, [4663n, safe, calls]));
+  const hash = keccak256(encodeAbiParameters(CALLS, [BigInt(CHAIN_ID), safe, calls]));
   return (hash.slice(2, 22).match(/.{4}/g) as string[]).join(" ");
 }
 
@@ -918,27 +959,33 @@ export const BATCH_USAGE = `usage: bun run launch:batch <what> [--manifest <path
              --correct <canary|launch>
                                   every setting that differs from the manifest, with these budgets
              --final-delay        the timelock's final delay
+             --registry           Coinbase has moved to another registry: the views that are made from then on read it
              --only tiers         the staking tiers, once staking is live
-             --deposit-cap <USDG> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap.
+             --deposit-cap <USDC> everybody can deposit until the pool is worth this much; the manifest's pool.depositCap.
                                   With --with-final-delay the same proposal sets the timelock's final delay
-  depositor  --test-deposit       10 USDG into the pool: the opening one, to see that shares arrive
+  depositor  --test-deposit       10 USDC into the pool: the opening one, to see that shares arrive
              --test-withdrawal    half of it back
              --fund               the rest of the opening amount
-             --top-up <USDG>      more money for the pool, in whole USDG. Make, sign and execute it in one evening, between
+             --top-up <USDC>      more money for the pool, in whole USDC. Make, sign and execute it in one evening, between
                                   the last sweep and the first trade
-             --book               count USDG that was sent to the pool with a plain transfer
+             --book               count USDC that was sent to the pool with a plain transfer
              --withdraw <shares>  money out of the pool at once, from its free cash
              --withdraw now       as much as the free cash pays at once
              --withdraw all       everything out, through the queue; this is final
   treasury   --bounties           fill the fund that pays for listing and settling
-  guardian   --pause, --resume    no new markets, or new markets again
+  guardian   --guardian-start     the opening one: no new markets, and every known day ahead is left out (as --skip-next)
+             --pause, --resume    no new markets, or new markets again
              --close-deposits     at once, nobody but the treasury can deposit; withdrawals go on
              --cancel <id>        stop a proposal of the timelock; with --by owner the owner signs it
              --skip <ticker|all> <day>, --unskip <ticker|all> <day>
                                   a trading day that is not listed, such as 2027-03-10, or every one from a day to
                                   another, such as 2027-03-10..2027-03-31
+             --skip-next          every day that core's calendar knows ahead on which a stock must not be listed: a dividend
+                                  payment, a split and its eve
              --void <market>[,<market>] --reason "<text>"
                                   end markets before their trading ends; the reason is published right after
+             --void-day <day>     the same for every open market of a trading day, when the chain stood still. It needs no
+                                  address, and has its reason; --reason gives another one
   anybody    --try --safe <address>
                                   two calls that change nothing, for a throwaway Safe: how signing works`;
 
@@ -956,6 +1003,7 @@ export function parseBatchArgs(
     const next = () => argv[++i] ?? "";
     const plain = PLAIN.find((name) => arg === `--${name}`);
     if (plain) kinds.push({ name: plain });
+    else if (arg === "--registry") kinds.push({ name: "registry" });
     else if (arg === "--manifest") {
       manifest = next();
       if (!manifest) return "--manifest needs a path";
@@ -967,14 +1015,16 @@ export function parseBatchArgs(
       if (next() !== "tiers") return "--only takes tiers";
       kinds.push({ name: "tiers" });
     } else if (arg === "--close-deposits") kinds.push({ name: "close-deposits", cancel: [] });
+    else if (arg === "--skip-next") kinds.push({ name: "skip-next", days: [] });
+    else if (arg === "--guardian-start") kinds.push({ name: "guardian-start", days: [] });
     else if (arg === "--deposit-cap") {
       const cap = next();
       if (!/^[1-9][0-9]{0,7}$/.test(cap))
-        return "--deposit-cap takes whole USDG, such as 10000. To close deposits: --close-deposits";
+        return "--deposit-cap takes whole USDC, such as 10000. To close deposits: --close-deposits";
       kinds.push({ name: "deposit-cap", cap: parseUnits(cap, 6) });
     } else if (arg === "--top-up") {
       const assets = next();
-      if (!/^[1-9][0-9]{0,6}$/.test(assets)) return "--top-up takes whole USDG, such as 1500";
+      if (!/^[1-9][0-9]{0,6}$/.test(assets)) return "--top-up takes whole USDC, such as 1500";
       kinds.push({ name: "top-up", amount: parseUnits(assets, 6) });
     } else if (arg === "--withdraw") {
       const shares = next();
@@ -1007,15 +1057,20 @@ export function parseBatchArgs(
         return "--void takes the address of a market, or several with commas between them";
       const all = [...new Set(markets.map((market) => getAddress(market)))];
       kinds.push({ name: "void", markets: all, reason: "" });
+    } else if (arg === "--void-day") {
+      const day = next();
+      if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) return "--void-day takes a day, such as 2027-03-10";
+      kinds.push({ name: "void", markets: [], reason: "", day });
     } else if (arg === "--reason") reason = next();
     else return `unknown argument ${arg}`;
   }
   const [kind] = kinds;
   if (!kind || kinds.length !== 1) return "say what the batch is for, one thing";
   if (kind.name === "void") {
-    const problem = reasonProblem(reason ?? "");
+    const text = reason ?? (kind.day ? HALT_REASON : "");
+    const problem = reasonProblem(text);
     if (problem) return `${problem}. Give it with --reason "<text>"`;
-    kind.reason = reason as string;
+    kind.reason = text;
   } else if (reason !== undefined) return "--reason goes with --void";
   if (withFinalDelay) {
     if (kind.name !== "deposit-cap") return "--with-final-delay goes with --deposit-cap";

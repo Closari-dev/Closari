@@ -10,22 +10,23 @@ import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
+import {StockViews} from "../src/base/StockViews.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
+import {IB20Factory, IOracleRegistry} from "../src/interfaces/external/IB20.sol";
 import {IUSDG} from "../src/interfaces/external/IUSDG.sol";
-import {MockBeacon} from "../test/mocks/MockBeacon.sol";
+import {MockB20, MockB20Factory, MockOracleRegistry} from "../test/mocks/MockB20.sol";
 import {MockProxy} from "../test/mocks/MockProxy.sol";
-import {MockStockToken} from "../test/mocks/MockStockToken.sol";
 import {MockUSDG} from "../test/mocks/MockUSDG.sol";
 import {Script, console2} from "forge-std/Script.sol";
 import {ERC7821} from "solady/accounts/ERC7821.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
-/// @notice End-to-end on anvil (31337) or an anvil fork of 4663. Deploys the real LMSRMarket implementation,
-///         SettlementOracle, HousePool, FeeRouter, ClsrToken and ClsrStaking; mocks only for the stock token, beacon
-///         and Chainlink feeds (MockProxy, phased like the 4663 proxies) (and USDG on 31337; a 4663 fork uses the real
-///         USDG and seeds the pool only if the deployer holds the seed).
-///         An anvil fork and the live chain 4663 share the chain id, so the chain id cannot tell them apart. The
+/// @notice End-to-end on anvil (31337) or an anvil fork of Base (8453). Deploys the real contracts, StockViews and its
+///         views included. Mocks stand for Base's B20 stock tokens, their factory and the oracle registry on both, because
+///         anvil does not know those precompiles, and on 31337 for the Chainlink feeds (MockProxy, phased like the real
+///         ones) and USDC. A fork uses the real USDC and feeds, and seeds the pool only if the deployer holds the seed.
+///         An anvil fork and the live chain share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
 ///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): one
@@ -38,8 +39,8 @@ contract DeployLocal is Script {
     uint256 constant DEPLOYER_PK = 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
     uint256 constant MULTISIG_PK = 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d;
     address constant GUARDIAN = 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC;
-    address constant BEACON_4663 = 0xe10b6f6B275de231345c20D14Ab812db62151b00;
-    address constant USDG_4663 = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168; // M1 chain facts (chain-probe.ts)
+    uint256 constant BASE = 8453;
+    address constant USDC_BASE = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913; // config/chain.8453.json
     address constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3; // canonical, same on every chain
     uint256 constant POOL_SEED = 300_000e6; // 2,000 USDG budgets at 0.75% need 266,667 USDG
     uint256 constant CLSR_SUPPLY = 1_000_000_000e18; // a local figure: the real supply is a deploy-time decision
@@ -66,13 +67,16 @@ contract DeployLocal is Script {
         FeeRouter router;
         MarketFactory factory;
         SettlementOracle oracle;
-        address nvda;
+        StockViews views;
+        MockB20Factory b20Factory;
+        MockOracleRegistry registry;
+        address nvda; // the view, which is the token of the markets
         address usdg;
     }
 
     function run() external returns (Deployed memory dep) {
         require(vm.envOr("CLOSARI_LOCAL_DEPLOY", false), "DeployLocal: set CLOSARI_LOCAL_DEPLOY=true (mocks only)");
-        require(block.chainid == 31337 || block.chainid == 4663, "DeployLocal: anvil or anvil --fork-url 4663 only");
+        require(block.chainid == 31337 || block.chainid == BASE, "DeployLocal: anvil or an anvil fork of 8453 only");
         try vm.rpc("anvil_nodeInfo", "[]") returns (bytes memory) {}
         catch {
             revert("DeployLocal: RPC is not an anvil node (refusing a live chain)");
@@ -148,40 +152,35 @@ contract DeployLocal is Script {
         dep.clsr = new ClsrToken(CLSR_SUPPLY, multisig); // the distribution multisig receives the whole supply
         dep.staking = new ClsrStaking(address(dep.clsr), address(dep.timelock));
 
-        address beacon;
-        bytes32 codehash;
-        if (block.chainid == 4663) {
-            beacon = BEACON_4663;
-            dep.nvda = _cfgAddress(".assets.NVDA.token");
-            codehash = dep.nvda.codehash;
-            dep.usdg = vm.keyExistsJson(_cfg(), ".usdg") ? _cfgAddress(".usdg") : USDG_4663;
-        } else {
-            beacon = address(new MockBeacon(address(0x1111)));
-            dep.nvda = address(new MockStockToken(1e18));
-            codehash = dep.nvda.codehash;
-            dep.usdg = address(new MockUSDG());
-        }
+        dep.b20Factory = new MockB20Factory();
+        dep.registry = new MockOracleRegistry();
+        dep.usdg = block.chainid == BASE ? USDC_BASE : address(new MockUSDG());
         address impl = address(new LMSRMarket(dep.usdg, PERMIT2));
-        _deployCore(dep, deployer, multisig, beacon, codehash, impl);
+        _deployCore(dep, deployer, multisig, impl);
+        dep.nvda = _stock(dep, "NVDA");
     }
 
-    /// @dev Calendar, allow-list, pool, router, oracle, factory at nonces n .. n + 5 (M7 spec §8). The calendar, pool,
+    /// @dev A mock B20 token and the hub's view of it.
+    function _stock(Deployed memory dep, string memory ticker) internal returns (address) {
+        address token = address(new MockB20(string.concat(ticker, "c"), 1e18));
+        dep.b20Factory.setInitialized(token, true);
+        return dep.views.create(token);
+    }
+
+    /// @dev Calendar, stock views, allow-list, pool, router, oracle, factory at nonces n .. n + 6, as on mainnet. The calendar, pool,
     ///      router and oracle take the predicted factory; the pool takes the predicted router; the router takes the
     ///      predicted oracle. No other transaction may run between the nonce read and the factory.
-    function _deployCore(
-        Deployed memory dep,
-        address deployer,
-        address multisig,
-        address beacon,
-        bytes32 codehash,
-        address impl
-    ) internal {
+    function _deployCore(Deployed memory dep, address deployer, address multisig, address impl) internal {
         uint256 n = vm.getNonce(deployer);
-        address predRouter = vm.computeCreateAddress(deployer, n + 3);
-        address predOracle = vm.computeCreateAddress(deployer, n + 4);
-        address predFactory = vm.computeCreateAddress(deployer, n + 5);
+        address predRouter = vm.computeCreateAddress(deployer, n + 4);
+        address predOracle = vm.computeCreateAddress(deployer, n + 5);
+        address predFactory = vm.computeCreateAddress(deployer, n + 6);
         dep.calendar = new ExchangeCalendar(address(dep.timelock), predFactory);
-        dep.allowList = new StockTokenAllowList(beacon, codehash, address(dep.timelock));
+        dep.views = new StockViews(
+            IB20Factory(address(dep.b20Factory)), IOracleRegistry(address(dep.registry)), address(dep.timelock)
+        );
+        bytes32 viewCode = dep.views.VIEW_CODEHASH();
+        dep.allowList = new StockTokenAllowList(address(dep.views), viewCode, address(dep.timelock));
         dep.pool = new HousePool(dep.usdg, predRouter, predFactory, address(dep.timelock), deployer);
         dep.router =
             new FeeRouter(dep.usdg, address(dep.pool), predFactory, predOracle, address(dep.timelock), multisig);
@@ -220,13 +219,12 @@ contract DeployLocal is Script {
             dep.timelock, address(dep.calendar), abi.encodeCall(ExchangeCalendar.setSessions, (ds, ss)), "calendar"
         );
 
-        if (block.chainid == 4663) {
+        if (block.chainid == BASE) {
             string[] memory tickers = vm.parseJsonStringArray(_cfg(), ".tickers");
             for (uint256 i; i < tickers.length; ++i) {
-                string memory p = string.concat(".assets.", tickers[i]);
-                _setAsset(
-                    dep, _cfgAddress(string.concat(p, ".token")), _cfgAddress(string.concat(p, ".clFeed")), tickers[i]
-                );
+                bool first = keccak256(bytes(tickers[i])) == keccak256("NVDA");
+                address stock = first ? dep.nvda : _stock(dep, tickers[i]);
+                _setAsset(dep, stock, _cfgAddress(string.concat(".assets.", tickers[i], ".clFeed")), tickers[i]);
             }
         } else {
             _setAsset(dep, dep.nvda, _mockFeed("NVDA", _startPrice8("NVDA", 18_812_000_000)), "NVDA");
@@ -279,7 +277,7 @@ contract DeployLocal is Script {
         );
     }
 
-    /// @dev The first deposit (1,000 dead shares). On 31337 the deployer mints mock USDG; on a 4663 fork it must
+    /// @dev The first deposit (1,000 dead shares). On 31337 the deployer mints mock USDG; on a fork it must
     ///      already hold the seed. Returns false (and deposits nothing) when it does not.
     function _seedPool(Deployed memory dep, address deployer) internal returns (bool funded) {
         vm.startBroadcast(DEPLOYER_PK);
@@ -308,6 +306,7 @@ contract DeployLocal is Script {
         require(address(dep.factory.pool()) == address(dep.pool), "factory pool");
         require(address(dep.factory.router()) == address(dep.router), "factory router");
         require(dep.factory.staking() == address(dep.staking), "factory staking");
+        require(dep.allowList.isGenuine(dep.nvda), "the view of NVDA is genuine");
         require(dep.pool.factory() == address(dep.factory), "pool factory");
         require(dep.pool.router() == address(dep.router), "pool router");
         require(dep.pool.timelock() == address(dep.timelock), "pool timelock");
@@ -332,6 +331,8 @@ contract DeployLocal is Script {
         console2.log("CLSR     ", address(dep.clsr));
         console2.log("staking  ", address(dep.staking));
         console2.log("calendar ", address(dep.calendar));
+        console2.log("views    ", address(dep.views));
+        console2.log("registry ", address(dep.registry));
         console2.log("allowList", address(dep.allowList));
         console2.log("pool     ", address(dep.pool));
         console2.log("router   ", address(dep.router));
@@ -361,14 +362,14 @@ contract DeployLocal is Script {
         return uint16(vm.parseJsonUint(_cfg(), key));
     }
 
-    /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token, a mock feed with one round at $100 and an
-    ///      allow-list entry for every ticker after NVDA (which is always first and the only one listed here).
-    ///      MockStockToken has no immutables, so each copy shares the genuine codehash.
+    /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token with its view, a
+    ///      mock feed with one round at $100 and an allow-list entry for every ticker after NVDA (which is always first and
+    ///      the only one listed here).
     function _extraLocalTokens(Deployed memory dep) internal {
         string[] memory tickers = vm.split(vm.envOr("CLOSARI_LOCAL_TOKENS", string("NVDA")), ",");
         for (uint256 i; i < tickers.length; ++i) {
             if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
-            address token = address(new MockStockToken(1e18));
+            address token = _stock(dep, tickers[i]);
             _setAsset(dep, token, _mockFeed(tickers[i], _startPrice8(tickers[i], 10_000_000_000)), tickers[i]);
             console2.log(string.concat("token    ", tickers[i]), token);
         }
@@ -412,7 +413,7 @@ contract DeployLocal is Script {
     }
 
     function _cfg() internal view returns (string memory) {
-        return vm.readFile(string.concat(vm.projectRoot(), "/config/assets.4663.json"));
+        return vm.readFile(string.concat(vm.projectRoot(), "/config/assets.8453.json"));
     }
 
     function _cfgAddress(string memory key) internal view returns (address) {

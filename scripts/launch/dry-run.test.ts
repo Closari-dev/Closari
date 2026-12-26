@@ -4,6 +4,8 @@ import { calendar } from "@closari/core";
 import { type Address, type Hex, hexToBigInt } from "viem";
 import {
   dayMove,
+  launchDayOf,
+  listingOf,
   moved,
   nextLaunchDay,
   packedRound,
@@ -33,6 +35,16 @@ describe("the rehearsed launch day", () => {
       expect(manifestProblems(m).filter((p) => !p.later)).toEqual([]);
       expect(completeManifest(m, "canary").launchDate).toBe(iso);
     }
+    // After a trading day the listing waits for the bell of the eve, after a weekend for the feeds.
+    const now = at("2026-12-27T14:59:00Z");
+    expect(listingOf(launchDayOf("2026-12-30", now))).toEqual({
+      ...{ at: at("2026-12-29T21:10:00Z"), afterBell: true },
+    });
+    expect(listingOf(launchDayOf("2026-12-28", now))).toEqual({
+      ...{ at: at("2026-12-28T01:10:00Z"), afterBell: false },
+    });
+    expect(() => launchDayOf("2026-12-28", now + 60)).toThrow("is over");
+    expect(() => launchDayOf("2027-01-02", now)).toThrow("is no trading day");
     const launch = movedTo(completeJson(), "2026-12-28");
     expect(launch.timelock.setupDate).toBe("2026-12-27");
     expect(launch.calendar.quarters).toEqual(["2026Q4", "2027Q1"]);
@@ -148,22 +160,35 @@ describe("the RPC behind a rehearsal", () => {
       expect(await ask(relay.url, method)).toMatchObject({ error: { code: -32_000 } });
     expect(busy.seen).toEqual(Array(3).fill("eth_blockNumber"));
     relay.stop();
+    // A second node takes over at once, and the first is asked again for the next call.
+    const down = rpc(() => ({ status: 429 }));
+    const other = rpc(() => ({ result: "0x2" }));
+    const two = startRelay({ upstream: down.url, spare: other.url, limit: 0, pauseMs: 60_000 });
+    expect(await ask(two.url, "eth_blockNumber")).toMatchObject({ result: "0x2" });
+    expect([down.seen.length, other.seen.length]).toEqual([1, 1]);
+    two.stop();
     const gone = startRelay({ upstream: "http://127.0.0.1:1", limit: 0, pauseMs: 1 });
     const { error } = (await ask(gone.url, "eth_blockNumber")) as { error: { message: string } };
-    expect(error.message).toBe("the RPC gave no answer");
+    expect(error.message).toBe("the RPC gave no answer to eth_blockNumber");
     gone.stop();
   });
 });
 
 test("the rehearsal's command line", () => {
   expect(parseDryRun([])).toEqual({});
-  const all = ["--manifest", "m.json", "--stop-after", "10", "--archive-limit", "500"];
+  const all = ["--manifest", "m.json", "--stop-after", "11", "--archive-limit", "500"];
   expect(parseDryRun([...all, "--port", "18700"])).toEqual({
-    ...{ manifest: "m.json", stopAfter: 10, archiveLimit: 500, port: 18_700 },
+    ...{ manifest: "m.json", stopAfter: 11, archiveLimit: 500, port: 18_700 },
   });
   for (const finalDelay of ["with-opening", "later"] as const)
     expect(parseDryRun(["--final-delay", finalDelay])).toEqual({ finalDelay });
   expect(parseDryRun(["--final-delay", "never"])).toContain("usage");
-  for (const wrong of [["--stop-after", "0"], ["--stop-after", "11"], ["--manifest"], ["--x", "1"]])
+  expect(parseDryRun(["--stocks", "NVDA,TSLA"])).toEqual({ stocks: ["NVDA", "TSLA"] });
+  expect(parseDryRun(["--stocks", "NVDA TSLA"])).toContain("usage");
+  expect(parseDryRun(["--day", "2026-12-30"])).toEqual({ day: "2026-12-30" });
+  expect(parseDryRun(["--day", "Wednesday"])).toContain("usage");
+  expect(parseDryRun(["--limit", "25"])).toEqual({ limit: 25 });
+  expect(parseDryRun(["--limit", "0"])).toContain("usage");
+  for (const wrong of [["--stop-after", "0"], ["--stop-after", "12"], ["--manifest"], ["--x", "1"]])
     expect(parseDryRun(wrong)).toContain("usage");
 });

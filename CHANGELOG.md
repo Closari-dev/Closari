@@ -4,11 +4,11 @@ A version is the state of the whole repository from which the contracts were dep
 
 ## 1.0.0 (deploy planned for 2026-12-25, first trading day 2026-12-28)
 
-The launch version, on Robinhood Chain (4663).
+The launch version, on Base (8453).
 
 **Markets**
 
-- Three stocks: NVDA, TSLA and PLTR, with one market a stock and trading day: does it close above its price at the listing?
+- Six stocks: NVDA, TSLA, AMZN, GOOGL, INTC and MSTR, with one market a stock and trading day: does it close above its price at the listing?
 - Trading runs from the evening before until the session opens at 9:30 ET.
 - Settlement by formula from the stock token's Chainlink feed: the last round written at or before the bell. A result within
   0.5% of a strike or an edge, a corporate action, or a missing round voids the market.
