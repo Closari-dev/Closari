@@ -344,7 +344,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
         note: expect.stringContaining("no stock's next day can be listed"),
         for: [{ token: S.token, ticker: "NVDA", date: "2026-11-25", voidFrom: S.close + 7_201 }],
       });
-      // One that nobody traded holds up nobody else.
+      // One that nobody traded holds up nobody else. (An earlier test of this file gave it a trade.)
+      await t.sql`delete from trades where market = ${untraded}`;
       await t.sql`update markets set state = 1 where address = ${market}`;
       await t.sql`update markets set state = 0 where address = ${untraded}`;
       expect(await waits()).toBeUndefined();

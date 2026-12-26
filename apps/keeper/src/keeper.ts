@@ -96,6 +96,13 @@ export type Keeper = {
   memory(): Record<string, number>;
 };
 
+/** For the alert, in our own words: what a node or a contract writes can be long, and can be anything. */
+const whyNotSettled = (r: ExecResult): string => {
+  if (r.noRound) return "its price feed has no round at or before the bell, or does not answer";
+  const name = /^\w+/.exec(r.errorName ?? "")?.[0];
+  return name ? `the settlement is refused (${name})` : "the settlement could not be sent";
+};
+
 export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}): Promise<Keeper> {
   const log = opts.log ?? jsonLogger();
   const alerts = opts.alerts ?? createAlerts({ log, webhooks: cfg.alertWebhooks });
@@ -280,7 +287,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         });
       }
       if (a.kind === "settleClose" && r.status !== "sent")
-        closeRefusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
+        closeRefusals.set(dayKey(a.token, a.dayId), whyNotSettled(r));
       if (a.kind === "listDay" && r.status !== "sent")
         refusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
     }

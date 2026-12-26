@@ -58,8 +58,8 @@ describe("monitor", () => {
       a,
     );
     const keys = a.sent.map((x) => x.key);
-    expect(a.sent.find((x) => x.key === `noDayFinal:${T2}:${D}`)?.msg).toBe(
-      "no DayFinal by the bell + 420 s (settlement opens at the bell + 300 s)",
+    expect(a.sent.find((x) => x.key === `noDayFinal:${T2}:${D}`)?.msg).toContain(
+      "has no result for 2026-11-25 7 minutes after the bell: no transaction has settled it.",
     );
     expect(keys).not.toContain(`noDayFinal:${T1}:${D}`);
     expect(a.sent.find((x) => x.key === `dayVoid:${T1}:${D}`)?.msg).toBe("day void: NO_PRICE");
