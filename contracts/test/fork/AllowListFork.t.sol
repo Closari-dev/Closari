@@ -21,7 +21,7 @@ contract AllowListForkTest is BaseFork {
         list = new StockTokenAllowList(address(hub), hub.VIEW_CODEHASH(), address(this));
     }
 
-    /// @dev Each stock of the launch has its addresses, and each known stock its volatility.
+    /// @dev Each stock of the launch has its addresses, and each known stock its volatility and its strike step.
     function test_theAssetsFileIsWhole() public onlyFork {
         string[] memory launch = _tickers();
         for (uint256 i; i < launch.length; ++i) {
@@ -30,8 +30,10 @@ contract AllowListForkTest is BaseFork {
         string[] memory known = _knownTickers();
         assertGe(known.length, launch.length);
         assertEq(vm.parseJsonKeys(cfg, ".volBps").length, known.length);
+        assertEq(vm.parseJsonKeys(cfg, ".tickPrice8").length, known.length);
         for (uint256 i; i < known.length; ++i) {
             assertTrue(vm.keyExistsJson(cfg, string.concat(".volBps.", known[i])), known[i]);
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".tickPrice8.", known[i])), known[i]);
         }
     }
 
@@ -86,7 +88,7 @@ contract AllowListForkTest is BaseFork {
                 view_,
                 IStockTokenAllowList.Asset({
                     clFeed: _feed(tickers[i]),
-                    tickPrice8: 50_000_000,
+                    tickPrice8: _tick(tickers[i]),
                     tieBandBps: 50,
                     volBps: 300,
                     budgetAbove: 3e6,
