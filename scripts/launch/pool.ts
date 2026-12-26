@@ -1,7 +1,6 @@
 // What the pool can back: the least budget that opens a market (PriorMath.liquidity), the pool that a day of markets needs
 // and what a pool of a given size carries (HousePool.allocate). All amounts are USDC base units.
 import { lmsr } from "@closari/core";
-import pinnedAssets from "../../contracts/config/assets.8453.json";
 import { CAPS } from "./caps.ts";
 
 const { B_MIN, PRIOR_MIN } = CAPS["lib/Constants.sol"];
@@ -22,10 +21,11 @@ const stepOf = (budget: bigint): bigint =>
 const LEAST_STEP = 50_000n;
 export const LEAST_MARKET = 1_000_000n;
 /**
- * The lowest reference price for which a manifest is checked: 50 USD. Under it the tick rounds more coarsely, and the factory
- * may skip a market that the check accepted. What passes here passes at every higher price.
+ * The lowest reference price for which a manifest is checked, in strike steps of the stock: 50 USD with a step of 0.50, and 10
+ * USD with 0.10. Under it the step rounds more coarsely, and the factory may skip a market that the check accepted. What
+ * passes here passes at every higher price.
  */
-export const LEAST_REFERENCE_PRICE8 = 5_000_000_000n;
+export const LEAST_STEPS = 100n;
 
 /** An amount with 6 decimals, without the zeros at its end. */
 export function amount(x: bigint): string {
@@ -56,7 +56,7 @@ export const MIN_BUDGET = BigInt(
 /** The prior depends on the ratio of strike and reference only, so any reference price does; this one keeps every bp whole. */
 const REFERENCE = 1_000_000_000_000n;
 /** A strike is rounded to the tick, which moves it by half a tick at most: this much at the lowest reference price. */
-const SHIFT = (REFERENCE * BigInt(pinnedAssets.tickPrice8)) / (2n * LEAST_REFERENCE_PRICE8);
+const SHIFT = REFERENCE / (2n * LEAST_STEPS);
 const known = new Map<string, bigint>();
 /**
  * The least budget of the market that is split at `bps` from the reference price: one strike, or the edges of a RANGE

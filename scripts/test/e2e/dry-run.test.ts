@@ -70,7 +70,7 @@ test(
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
     // PLTR's joining is the last one.
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(32);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(33);
     expect(lines).toContain("the whole launch went through on a copy of the live chain");
     // It says what was not real, and what the accounts spend.
     const said = lines.join("\n");
@@ -117,7 +117,7 @@ test(
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
     // One stage less: with two markets the guardian voids none.
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(31);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(32);
     expect(lines.join("\n")).toContain(
       "Later: PLTR joins, with its view and one batch of the owner",
     );
@@ -218,7 +218,7 @@ test(
     });
     if (failed) console.log(lines.join("\n"));
     expect(failed).toBeNull();
-    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(30);
+    expect(lines.filter((l) => l.startsWith("ok"))).toHaveLength(31);
     expect(log).toContain(`owner          ${raw.multisigs.owner.address}`);
     expect(log).toContain("if all 9 traded markets go against it");
     expect(log).toContain("$ bun run launch:batch --budgets launch");

@@ -15,7 +15,7 @@ import { CHAIN_ID, CHAIN_NAME, oldManifestProblem } from "./chain.ts";
 import {
   type Budgets,
   dayBudgets,
-  LEAST_REFERENCE_PRICE8,
+  LEAST_STEPS,
   type Limits,
   largest,
   leastBudgets,
@@ -39,6 +39,8 @@ const {
 export const SCHEMA_PATH = join(import.meta.dir, "../../infra/launch/manifest.schema.json");
 const PINNED_FILE = "contracts/config/assets.8453.json";
 const PINNED: Readonly<Record<string, { token: string; clFeed: string }>> = pinnedAssets.assets;
+/** The strike step of each stock. A stock without one is a fault, never a default. */
+const STEPS: Readonly<Record<string, number>> = pinnedAssets.tickPrice8;
 
 /** The timelock starts with no delay; the setup batch ends by setting the launch delay, and one later call the final one. */
 const MIN_LAUNCH_DELAY = 3_600;
@@ -51,10 +53,10 @@ const LAUNCH_PERIOD_MAX_DAYS = 30;
 const MIN_TIER = 10n ** 18n;
 /** 10,000,000 USDC. More is taken for an amount in the wrong unit. */
 const MAX_POOL_AMOUNT = 10_000_000_000_000n;
-const AT_LEAST_PRICE = "at a reference price of 50 USD";
-/** Half a strike tick, and the price of a template entry at the lowest reference price; both times 20,000, to be whole. */
-const HALF_TICK = 10_000n * BigInt(pinnedAssets.tickPrice8);
-const priceAt = (bps: number): bigint => 2n * LEAST_REFERENCE_PRICE8 * BigInt(10_000 + bps);
+const AT_LEAST_PRICE = `at a price of ${LEAST_STEPS} strike steps, 50 USD with a step of 0.50`;
+/** Half a strike step, and the price of a template entry at the lowest reference price; both in steps times 20,000, to be whole. */
+const HALF_TICK = 10_000n;
+const priceAt = (bps: number): bigint => 2n * LEAST_STEPS * BigInt(10_000 + bps);
 /** Every value a template entry may take lies strictly between minus this and this (MarketFactory._checkBps). */
 const TEMPLATE_BPS_LIMIT = 10_000;
 /**
@@ -907,8 +909,10 @@ function checkAssets(m: LaunchManifest, collect: Collector) {
       if (!isPlaceholder(a.token) && !same(a.token, pinned.token)) differs("token", pinned.token);
       if (!isPlaceholder(a.clFeed) && !same(a.clFeed, pinned.clFeed))
         differs("clFeed", pinned.clFeed);
-      if (!isPlaceholder(a.tickPrice8) && a.tickPrice8 !== pinnedAssets.tickPrice8)
-        differs("tickPrice8", pinnedAssets.tickPrice8);
+      const step = STEPS[ticker];
+      if (step === undefined)
+        tooling(`${at}.tickPrice8`, `${PINNED_FILE} has no strike step for it`);
+      else if (!isPlaceholder(a.tickPrice8) && a.tickPrice8 !== step) differs("tickPrice8", step);
     }
     within(`${at}.tieBandBps`, a.tieBandBps, CORE.MIN_TIE_BAND_BPS, CORE.MAX_TIE_BAND_BPS);
     within(`${at}.volBps`, a.volBps, CORE.MIN_VOL_BPS, CORE.MAX_VOL_BPS);
@@ -1245,7 +1249,7 @@ function poolLines(m: LaunchManifest): string[] {
 const LIMITS = [
   "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key " +
     "under 20 characters. Read the file before you pass it on.",
-  "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
+  `Strikes, RANGE edges and least budgets were checked for prices of ${LEAST_STEPS} strike steps and above, with their rounding: 50 USD with a step of 0.50, 10 USD with 0.10.`,
 ];
 
 function check(path: string, print: (line: string) => void): number {

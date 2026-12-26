@@ -55,6 +55,8 @@ const SHARE = 1_000_000n;
 const VOIDS: Record<number, End> = { 3: "tie", 10: "stale" };
 /** Constants.CL_STALE_MAX: a close from an older round is void. */
 export const STALE_MAX = 87_300n;
+const DAY = 86_400n;
+type Day = { dayId: number; openTs: bigint; closeTs: bigint };
 const MAX = 2n ** 256n - 1n;
 
 export type Settings = {
@@ -71,7 +73,7 @@ export type Settings = {
     volBps: number;
     budget: bigint;
   }[];
-  sessions: { dayId: number; openTs: bigint; closeTs: bigint }[];
+  sessions: Day[];
   strikeBps: number[];
   edgeBps: number[];
   baseFeeBps: number;
@@ -91,15 +93,21 @@ export function usualSettings(now = Date.now()): Settings {
     permit2: getAddress(chain.permit2.address),
     registry: getAddress(chain.oracleRegistry.address),
     b20Factory: getAddress(chain.b20Factory),
-    stocks: Object.entries(assets.assets).map(([ticker, a]) => ({
-      ticker,
-      token: getAddress(a.token),
-      clFeed: getAddress(a.clFeed),
-      tickPrice8: assets.tickPrice8,
-      tieBandBps: assets.tieBandBps,
-      volBps: (assets.volBps as Record<string, number>)[ticker] ?? 0,
-      budget: 3_000_000n,
-    })),
+    // The stocks of the launch. The file has more: those that are prepared to join.
+    stocks: assets.tickers.map((ticker) => {
+      const pinned = (assets.assets as Record<string, { token: string; clFeed: string }>)[ticker];
+      const volBps = (assets.volBps as Record<string, number>)[ticker];
+      const tickPrice8 = (assets.tickPrice8 as Record<string, number>)[ticker];
+      if (!pinned || !volBps || !tickPrice8)
+        throw new Error(`assets.8453.json has not everything of ${ticker}`);
+      return {
+        ticker,
+        token: getAddress(pinned.token),
+        clFeed: getAddress(pinned.clFeed),
+        ...{ tickPrice8, volBps, tieBandBps: assets.tieBandBps },
+        budget: BigInt(assets.budget),
+      };
+    }),
     sessions: sessionsOf.sessionsBetween(iso(1), iso(183)).map((s) => ({
       ...{ dayId: s.dayId, openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) },
     })),
@@ -260,8 +268,8 @@ const marketsADay = (strikes: readonly number[], edges: readonly number[]) =>
 type End = "YES" | "NO" | "tie" | "stale";
 /**
  * How the market of a strike ends when the price is where it was at the listing: YES above it, NO below, or a tie. `age` is
- * how old the feed's newest round is at the made-up bell. Around a weekend or a holiday, a quiet stock's can be too old for a
- * price, and then the day has to be void for that.
+ * how old the feed's newest round is at the made-up bell. A quiet stock's can be too old for a price even with the short
+ * session, and then the day has to be void for that.
  */
 export function expectedEnd(strikeBps: number, tieBandBps: number, age = 0n): End {
   if (age > STALE_MAX) return "stale";
@@ -284,12 +292,19 @@ function predictMarket(
   return getCreate2Address({ from: factory, salt, bytecode });
 }
 
-/** A session of the usual length that a listing made at `now` can still open, and that the feeds' newest round reaches. */
-export function madeUpDay(now: bigint): { dayId: number; openTs: bigint; closeTs: bigint } {
-  const [start, length] = [now - (now % 86_400n), 23_400n];
-  const soon = now + 7_200n;
-  const openTs = soon + length < start + 86_400n ? soon : start + 86_400n + 7_200n;
-  return { dayId: Number(openTs / 86_400n), openTs, closeTs: openTs + length };
+/**
+ * A session that a listing made at `now` can still open. The feeds write nothing in the simulation, so of the calendar's two
+ * lengths it takes the usual one only if the feed that has been quiet for longest is still fresh enough at the close.
+ */
+export function madeUpDay(now: bigint, oldestRound: bigint): Day {
+  const midnight = now - (now % DAY) + DAY;
+  const days = [23_400n, 12_600n].map((length): Day => {
+    const soon = now + 3_900n;
+    const openTs = soon + length < midnight ? soon : midnight > soon ? midnight : soon;
+    return { dayId: Number(openTs / DAY), openTs, closeTs: openTs + length };
+  });
+  const [usual, short] = days as [Day, Day];
+  return usual.closeTs <= oldestRound + STALE_MAX ? usual : short;
 }
 
 export type Outcome = { step: Step; ok: boolean; gas: bigint; fault: string | null };
@@ -328,7 +343,8 @@ export async function probe(
     blockNumber: parent < latest.number ? parent : latest.number,
   });
   const now = timestamp + 30n;
-  const day = madeUpDay(now);
+  const oldest = rounds.reduce((t, r) => (r[3] < t ? r[3] : t), newest);
+  const day = madeUpDay(now, oldest);
 
   const listing: Step[] = [];
   let into = listing;

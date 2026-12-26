@@ -405,11 +405,17 @@ describe("before listing starts", () => {
     expect(await marketsProblem(feed(1_200_000_000n), m)).toContain(
       "NVDA at 12 USD does not open every market: lower its tick",
     );
+    // A finer step carries a cheaper stock: INTC has 0.10.
+    const at = async (price: bigint) => String(await marketsProblem(feed(price), m));
+    const under = await at(4_900_000_000n);
+    expect(under).toContain("NVDA at 49 USD is under 50 USD, and nothing was checked for that");
+    expect(under).not.toContain("INTC");
+    expect(await at(990_000_000n)).toContain("INTC at 9.9 USD is under 10 USD");
   });
 
-  test("a market at the price of the listing opens at any price", async () => {
+  test("a market at the price of the listing opens at any price that was checked", async () => {
     const small = syntheticManifest() as CompleteManifest;
-    for (const price of [18_812_000_000n, 1_200_000_000n, 5_012_345_678n])
+    for (const price of [18_812_000_000n, 5_000_000_000n, 5_012_345_678n])
       expect(await marketsProblem(feed(price), small)).toBeNull();
   });
 

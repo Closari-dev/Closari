@@ -38,6 +38,7 @@ import {
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { coinbaseProblem, outsideFindings } from "./outside.ts";
 import { paced } from "./pace.ts";
+import { LEAST_STEPS } from "./pool.ts";
 import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
@@ -398,6 +399,11 @@ export async function marketsProblem(
     const read = { address: clFeed, abi: feedAbi, functionName: "latestRoundData" } as const;
     const [, price] = await client.readContract(read);
     const tick = BigInt(tickPrice8);
+    const least = LEAST_STEPS * tick;
+    if (price < least)
+      lines.push(
+        `${ticker} at ${Number(price) / 1e8} USD is under ${Number(least) / 1e8} USD, and nothing was checked for that: lower its tick`,
+      );
     const { strikeBps, edgeBps } = m.template;
     const collapsed = [strikeBps, edgeBps].flatMap((bps) => strikes.positional(price, bps, tick));
     if (collapsed.some((s) => s === 0n))

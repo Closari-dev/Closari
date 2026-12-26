@@ -70,9 +70,12 @@ export const completeJson = (): RawManifest => merge(exampleJson(), FILLED);
 /** A manifest's entry for a pinned stock, with the values of the example. */
 export function stockEntry(ticker: string): RawManifest {
   const { NVDA } = exampleJson().assets;
-  const { assets, volBps } = pinned as { assets: RawManifest; volBps: Record<string, number> };
-  if (!assets[ticker]) throw new Error(`contracts/config/assets.8453.json has no ${ticker}`);
-  return { ...NVDA, ...assets[ticker], volBps: volBps[ticker] };
+  const of = (x: object) => (x as Record<string, unknown>)[ticker];
+  const own = { volBps: of(pinned.volBps), tickPrice8: of(pinned.tickPrice8) };
+  const asset = of(pinned.assets);
+  if (!asset || !own.volBps || !own.tickPrice8)
+    throw new Error(`contracts/config/assets.8453.json has not everything of ${ticker}`);
+  return { ...NVDA, ...asset, ...own };
 }
 
 /**

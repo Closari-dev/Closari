@@ -217,7 +217,7 @@ It does not help against a transfer that went to the pool by mistake: programs s
 
 ## 8. Every evening
 
-1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept.
+1. After 16:05 ET: every stock has a result, with the round and its time, and every market is swept. **Only then is the next day listed.** The keeper keeps this order, and whoever does it by hand has to as well: settle, distribute, pay, sweep, process the queue, list. Two days of 12 USDC at once would need a pool of 120 USDC, so with 100 a part of the stocks would have no market.
 2. **Does the pool need money?** `bun run launch:pool`. Its last line says "nothing to do", or how much to top up and with which command. It goes by **what the pool holds**: its free cash and the budgets in open markets together. This figure stands still from the last sweep of one evening to the next one, so the answer is the same at any time in between. The free cash alone falls when a day is listed, without any loss. What waits in the queue for withdrawals is taken off.
 
    **Not all of it is the team's.** The line "whose money" says how much belongs to others. They can take it out at any time, so the tool warns when the team's part alone would be under the mark: have that much ready. More money in the pool is no reason for larger budgets: they stay at 2 USDC a market (point 3).
