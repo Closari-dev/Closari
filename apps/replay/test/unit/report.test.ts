@@ -282,6 +282,8 @@ describe("a gate passes only on data", () => {
       "the pool lost money on 18 of the 30 days, and on average 1.09 USDC a day.",
     );
     expect(text).toContain("--beside long`");
+    launch.voids = { markets: 60, voided: 11 };
+    expect(renderReport(r)).toContain("11 of 60 in this window, and 35 of 190 on all 95 days.");
     expect(text).toContain("ef".repeat(32));
   });
 

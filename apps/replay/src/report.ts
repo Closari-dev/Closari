@@ -574,12 +574,15 @@ const stockTable = (s: Section) =>
 
 const WORDS = ["", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 /** "About one market in eight ends void", for the summary. */
-function voidSentence({ voids: { markets, voided } }: Section): string | null {
+function voidSentence(
+  { voids: { markets, voided } }: Section,
+  longer: Longer | null,
+): string | null {
   if (voided === 0) return null;
   const every = Math.round(markets / voided);
   const often =
     every < 2 ? "Most markets end void" : `About one market in ${WORDS[every] ?? every} ends void`;
-  return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
+  return `${often} with the launch profile: ${voided} of ${markets} in this window${longer ? `, and ${longer.voids.voided} of ${longer.voids.markets} on all ${longer.window.days} days` : ""}. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
 }
 
 const cents = (x: number) => Math.abs(x).toFixed(2);
@@ -725,7 +728,7 @@ export function renderReport(r: Report): string {
         return `- **${TITLE[s.profile]}:** ${verdict(s)}.${late}`;
       })
       .join("\n"),
-    ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
+    ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s, r.longer) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
     ...r.sections.flatMap((s) => poolText(s, r)),
   ];
