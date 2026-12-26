@@ -20,7 +20,7 @@ import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK, SITE } from "./live/env.ts";
 import { launch } from "./markets.js";
-import { browse, deskAnswers, faqIntro } from "./site-words.js";
+import { browse, CHAIN_CLOCK, COINBASE_TRUST, deskAnswers, faqIntro } from "./site-words.js";
 
 const desk = deskAnswers(SITE);
 export const chapters = [
@@ -264,7 +264,7 @@ export const faq = [
   ],
   [
     "Can I put money into the pool?",
-    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${DAY_LIMIT} ${CHANGES} ${GUARDIAN_VOID} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
+    `${POOL_FUNDING} ${LOSE_ALL} ${SIMULATION} ${DAILY_USE} ${DAY_LIMIT} ${CHANGES} ${GUARDIAN_VOID} ${COINBASE_TRUST} ${CHAIN_CLOCK} ${CONTRACT_REVIEW} ${LAUNCH_CAP}`,
     "The pool",
   ],
   [

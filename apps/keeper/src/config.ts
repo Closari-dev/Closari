@@ -4,6 +4,7 @@ import {
   envReader,
   heartbeatUrl,
   LIVE_CHAIN_ID,
+  LOG_ADDRESSES_MAX,
   MOCK_CHAIN_ID,
   ServiceConfigError,
 } from "@closari/service";
@@ -15,7 +16,7 @@ export type KeeperConfig = {
   privateKey: Hex;
   factory: Address;
   tokens?: Address[];
-  /** Unset: 0. On chain 4663 it must be set. */
+  /** Unset: 0. On the live chain it must be set. */
   startBlock?: bigint;
   /** Anvil only: write the local MockProxy feeds' rounds (spec §11.1). */
   mockRounds: boolean;
@@ -27,12 +28,14 @@ export type KeeperConfig = {
   listEarlyClose: boolean;
   maxQueueItems: number;
   claimTraders: boolean;
-  /** Base units of USDG. The keeper pays no smaller claim: its trader can still claim it. */
+  /** Base units of USDC. The keeper pays no smaller claim: its trader can still claim it. */
   claimMin: bigint;
   claimChunk: number;
   claimMaxAgeDays: number;
   bountyClaimMin: bigint;
   logChunkBlocks: bigint;
+  /** Addresses in one request for logs. Public RPCs take 10. */
+  logAddressesMax: number;
   rpcBatchSize: number;
   txTimeoutSeconds: number;
   maxFeeGwei?: bigint;
@@ -99,6 +102,7 @@ export function loadConfig(
     claimMaxAgeDays: int("CLAIM_MAX_AGE_DAYS", 90),
     bountyClaimMin: big("BOUNTY_CLAIM_MIN", 5_000_000n) ?? 5_000_000n,
     logChunkBlocks: big("LOG_CHUNK_BLOCKS", 10_000n) ?? 10_000n,
+    logAddressesMax: int("LOG_ADDRESSES_MAX", LOG_ADDRESSES_MAX, 1),
     rpcBatchSize: int("RPC_BATCH_SIZE", 100, 1),
     txTimeoutSeconds: int("TX_TIMEOUT_SECONDS", 120, 1),
     maxFeeGwei: big("MAX_FEE_GWEI"),
@@ -113,7 +117,7 @@ export function loadConfig(
 /** Settling, sweeping and listing five stocks takes about this much gas a day. */
 const GAS_OF_A_DAY = 50_000_000n;
 
-/** The gas money kept for settling: MIN_BALANCE_WEI, or on chain 4663 one day of five stocks at MAX_FEE_GWEI, and 0.01
+/** The gas money kept for settling: MIN_BALANCE_WEI, or on the live chain one day of five stocks at MAX_FEE_GWEI, and 0.01
  *  ETH elsewhere. */
 export function reserveOf(
   cfg: Pick<KeeperConfig, "minBalanceWei" | "maxFeeGwei">,
@@ -126,7 +130,7 @@ export function reserveOf(
 }
 
 /** What can only be checked once the RPC has named its chain. Mock rounds on any chain but anvil would try
- *  MockProxy.setRound on real proxies, alert, and never settle. On 4663 one RPC is not enough, and a scan from block 0
+ *  MockProxy.setRound on real proxies, alert, and never settle. On the live chain one RPC is not enough, and a scan from block 0
  *  would take hours; without MAX_FEE_GWEI nothing limits what a transaction may cost. Names every problem, and no
  *  value. */
 export function assertChain(

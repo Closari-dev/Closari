@@ -1,18 +1,21 @@
-import { settlement, type steps } from "@closari/core";
+import { type leftOut, settlement, steps } from "@closari/core";
 import {
   type AlertSink,
+  byView,
   type Contracts,
+  changeBps,
   connect,
   createAlerts,
   createHeartbeat,
   discoverContracts,
   jsonLogger,
   type Logger,
+  leftOutOf,
   rawGetLogs,
   safeErrorText,
   TICK_FAIL_ALERT,
 } from "@closari/service";
-import type { Address } from "viem";
+import { type Address, formatUnits } from "viem";
 import { type Backoff, claimBackoffs, nextBackoff, pruneQueueBackoff } from "./backoff.ts";
 import { assertChain, type KeeperConfig, MOCK_CHAIN_ID, reserveOf } from "./config.ts";
 import { Discovery } from "./discovery.ts";
@@ -42,6 +45,7 @@ import {
   runOrder,
 } from "./planner.ts";
 import { dayKey, LOOKBACK_DAYS, newCache, type Snapshot, takeSnapshot } from "./snapshot.ts";
+import { Stocks } from "./stocks.ts";
 import { StuckActions, waitsForFeeds } from "./stuck.ts";
 import { DAY, isEarlyClose, State, utcDay } from "./time.ts";
 
@@ -69,8 +73,10 @@ export type KeeperOptions = {
   headTimeoutMs?: number;
   /** The wall clock in milliseconds (default Date.now). */
   now?: () => number;
-  /** The known ex-days (default steps.EX_DAYS of @closari/core). */
+  /** The known ex-days (default those of the chain, from @closari/core). */
   exDays?: readonly steps.ExDay[];
+  /** The days that are left out (default those of the chain, from @closari/core). */
+  leftOut?: leftOut.LeftOutLists;
   /** Stands in for fetch in the calls to HEARTBEAT_URL. */
   heartbeatFetch?: typeof fetch;
 };
@@ -106,7 +112,18 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const contracts = await discoverContracts(clients.client, cfg.factory);
   const rounds = opts.rounds ?? (cfg.mockRounds ? new MockRounds() : null);
   const executor = new Executor({ clients, contracts, rounds, log, alerts, cfg });
+  const stocks = new Stocks({
+    client: clients.client,
+    chainId: clients.chainId,
+    allowList: contracts.allowList,
+    log,
+    alerts,
+  });
+  await stocks.start(cfg.tokens ?? []);
   const discovery = new Discovery(contracts, cfg.startBlock ?? 0n, {
+    stockToken: (t) => stocks.known.get(t),
+    watched: cfg.tokens,
+    maxAddresses: cfg.logAddressesMax,
     getLogs: rawGetLogs(clients.client),
     initialSpan: cfg.logChunkBlocks,
     log,
@@ -121,6 +138,10 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const refusals = new Map<string, string>();
   /** Days whose single tie is in the log. They leave the snapshot after LOOKBACK_DAYS, so this grows by a few keys a month. */
   const oneTies = new Set<string>();
+  /** Days that are left out for good, and were logged as such. */
+  const heldFor = new Set<string>();
+  /** The changes of a multiplier that were told. A block can be read more than once. */
+  const multipliersTold = new Set<string>();
   /** Days whose wait for the feeds was logged. */
   const waited = new Set<number>();
   const doneDays = new Set<string>();
@@ -222,7 +243,9 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         cache,
         skipDays,
         oldDays: old.found.values(),
-        exDays: opts.exDays,
+        exDays: byView(opts.exDays ?? steps.exDaysOf(clients.chainId), stocks.known),
+        stocks: stocks.known,
+        leftOut: opts.leftOut ?? leftOutOf(clients.chainId),
       },
       head,
     );
@@ -285,9 +308,26 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     });
   };
 
-  /** Says once for each day that it waits for a dividend or split step. */
+  /** Says once for each day why it is left out. */
   const sayHeldBack = (s: Snapshot) => {
-    for (const { token, dayId, step } of heldBack(s, rules)) {
+    for (const { token, dayId, step, hold } of heldBack(s, rules)) {
+      if (hold?.by === "leftOut" && !heldFor.has(`${token}:${dayId}`)) {
+        heldFor.add(`${token}:${dayId}`);
+        // The monitor asks the guardian for the skip (daySkipNeeded).
+        log("info", "the day is not listed: it is on the list of days that are left out", {
+          token,
+          dayId,
+          ...hold.day,
+        });
+      }
+      if (hold?.by === "feed")
+        alerts.raise(
+          "dayHeldBack",
+          `${token}:${dayId}:feed`,
+          "the keeper does not list this day yet: the stock token's multiplier has changed and the price feed has written no round since",
+          { token, dayId, changedAt: hold.at, changeBps: hold.changeBps },
+          { once: true },
+        );
       if (!step) continue;
       const why =
         step.by === "token"
@@ -307,6 +347,30 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       );
       if (fired) log("info", "the day waits for the stock's step", { token, dayId, ...why });
     }
+  };
+
+  /** A change of a multiplier since the keeper started, by the token's own event. */
+  const sayMultipliers = (since: bigint) => {
+    for (const [token, all] of discovery.multiplierSteps)
+      for (const step of all) {
+        const key = `${token}:${step.block}`;
+        if (step.block <= since || multipliersTold.has(key)) continue;
+        multipliersTold.add(key);
+        alerts.raise(
+          "multiplierChanged",
+          key,
+          "a stock token's multiplier has changed: a day that was listed before it is not what it was",
+          {
+            token,
+            from: formatUnits(step.from, 18),
+            to: formatUnits(step.to, 18),
+            changeBps: changeBps(step.from, step.to),
+            at: new Date(step.at * 1_000).toISOString(),
+            block: step.block,
+          },
+          { once: true },
+        );
+      }
   };
 
   /** Reads the event logs as far as they come in time. Returns whether all of them up to `head` are known. */
@@ -408,7 +472,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
       const refused = new Set(r.deferredAccounts?.map((x) => x.toLowerCase()));
       payouts.markPaid(
         a.market,
-        a.accounts.filter((x) => !refused.has(x.toLowerCase())),
+        // Only as many as the batch had room for: the rest is asked again in the next tick.
+        a.accounts.slice(0, r.asked).filter((x) => !refused.has(x.toLowerCase())),
       );
     }
   };
@@ -497,6 +562,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
     const fresh = isFresh(head);
     history ??= head.number;
     const synced = await syncLogs(head.number);
+    await stocks.learn(discovery.tokens.keys());
+    sayMultipliers(history);
 
     let s: Snapshot | null = null;
     try {

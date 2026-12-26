@@ -3,9 +3,8 @@ pragma solidity 0.8.28;
 
 import {DeployMainnet} from "../../script/DeployMainnet.s.sol";
 import {LaunchInput} from "../../script/LaunchInput.sol";
-import {MockBeacon} from "../mocks/MockBeacon.sol";
+import {MockB20, MockB20Factory, MockOracleRegistry} from "../mocks/MockB20.sol";
 import {MockProxy} from "../mocks/MockProxy.sol";
-import {MockStockToken} from "../mocks/MockStockToken.sol";
 import {MockUSDG} from "../mocks/MockUSDG.sol";
 import {Test} from "forge-std/Test.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
@@ -63,6 +62,18 @@ contract DeployMainnetHarness is DeployMainnet {
         _checkConstants(i, d);
     }
 
+    function checkViews(LaunchInput.Input memory i, LaunchInput.Deployed memory d) external view {
+        _checkViews(i, d);
+    }
+
+    function viewOf(LaunchInput.Input memory i, LaunchInput.Deployed memory d, address token)
+        external
+        pure
+        returns (address)
+    {
+        return LaunchInput.viewOf(i, d, token);
+    }
+
     function checkNotConfigured(LaunchInput.Input memory i, LaunchInput.Deployed memory d) external view {
         _checkNotConfigured(i, d);
     }
@@ -87,12 +98,13 @@ interface ISafeSetup {
     function setFallbackHandler(address handler) external;
 }
 
-/// @notice Chain 4663 without an RPC: the outside contracts are mocks at their real addresses. The multisigs are real Safes,
+/// @notice Base without an RPC: the outside contracts are mocks at their real addresses. The multisigs are real Safes,
 ///         of the recorded code of version 1.4.1 (test/fixtures/safe.runtime.json). The accounts are made up.
 abstract contract LaunchFixture is Test {
-    address internal constant USDG = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168;
+    address internal constant USDG = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913; // USDC
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
-    address internal constant BEACON = 0xe10b6f6B275de231345c20D14Ab812db62151b00;
+    address internal constant REGISTRY = 0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD;
+    address internal constant B20_FACTORY = 0xB20f000000000000000000000000000000000000;
     address internal constant SAFE_L2_141 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
     address internal constant SAFE_L2_130 = 0x3E5c63644E683549055b9Be8653de26E0B4CD36E;
     address internal constant SAFE_L2_150 = 0xEdd160fEBBD92E350D4D398fb636302fccd67C7e;
@@ -112,7 +124,7 @@ abstract contract LaunchFixture is Test {
     MockProxy[] internal feeds;
 
     function setUp() public virtual {
-        vm.chainId(4663);
+        vm.chainId(8453);
         vm.warp(NOW);
         script = new DeployMainnetHarness();
 
@@ -123,12 +135,14 @@ abstract contract LaunchFixture is Test {
         vm.etch(HANDLER_130, vm.parseJsonBytes(safe, ".handler130"));
         vm.etch(USDG, type(MockUSDG).runtimeCode);
         vm.etch(PERMIT2, vm.parseBytes(vm.trim(vm.readFile("test/fixtures/permit2.runtime.hex"))));
-        deployCodeTo("MockBeacon.sol:MockBeacon", abi.encode(makeAddr("implementation")), BEACON);
+        vm.etch(REGISTRY, type(MockOracleRegistry).runtimeCode);
+        vm.etch(B20_FACTORY, type(MockB20Factory).runtimeCode);
 
         _accounts();
         input.usdg = LaunchInput.Pinned(USDG, USDG.codehash);
         input.permit2 = LaunchInput.Pinned(PERMIT2, PERMIT2.codehash);
-        input.beacon = LaunchInput.Pinned(BEACON, BEACON.codehash);
+        input.oracleRegistry = LaunchInput.Pinned(REGISTRY, REGISTRY.codehash);
+        input.b20Factory = B20_FACTORY;
         _stock("NVDA", 18_812_000_000);
         _stock("PLTR", 19_100_000_000);
         input.stockToken = LaunchInput.Pinned(input.assets[0].token, input.assets[0].token.codehash);
@@ -143,7 +157,7 @@ abstract contract LaunchFixture is Test {
         input.finalDelay = 48 hours;
         input.signed = LaunchInput.Signed(8_000, 1_000, 500, 500);
         input.clsr.symbol = "CLSR";
-        string memory chain = vm.readFile("config/chain.4663.json");
+        string memory chain = vm.readFile("config/chain.8453.json");
         input.safe.proxyCode = vm.parseJsonBytes32Array(chain, ".safe.proxyCodeHashes");
         _pins(input.safe.implementations, chain, ".safe.implementations");
         _pins(input.safe.fallbackHandlers, chain, ".safe.fallbackHandlers");
@@ -192,10 +206,11 @@ abstract contract LaunchFixture is Test {
     }
 
     function _stock(string memory ticker, int256 price8) internal {
-        MockProxy feed = new MockProxy(8, string.concat("RH", ticker, " / USD"));
+        MockProxy feed = new MockProxy(8, string.concat("Coinbase ", ticker));
         feed.push(price8, block.timestamp);
         feeds.push(feed);
-        address token = address(new MockStockToken(1e18));
+        address token = address(new MockB20(string.concat(ticker, "c"), 1e18));
+        MockB20Factory(B20_FACTORY).setInitialized(token, true);
         input.assets.push(LaunchInput.Asset(ticker, token, address(feed), 50_000_000));
     }
 }

@@ -10,7 +10,7 @@ import { zAddress } from "./schemas.ts";
 const b = (a: string) => Buffer.from(a.slice(2), "hex");
 const WAD = 10n ** 18n;
 
-/** What an account put into the pool and took out, by its own events: the USDG of deposits for its shares, the USDG of its
+/** What an account put into the pool and took out, by its own events: the USDC of deposits for its shares, the USDC of its
  *  withdrawals (paid, or owed to the receiver it named), the shares that wait in the queue, and the balance that follows. */
 async function poolHistory(sql: Sql, account: Buffer) {
   const [d] = await sql<Record<"deposited" | "minted" | "paid" | "burned", string>[]>`

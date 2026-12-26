@@ -13,6 +13,8 @@ import { enc } from "../envelope.ts";
 export type MarketRow = {
   address: Buffer;
   token: Buffer;
+  /** The stock token, when `token` is a view of it. */
+  stock_token: Buffer | null;
   ticker: string | null;
   day_id: number;
   slot: number;
@@ -41,7 +43,7 @@ export type MarketRow = {
 };
 
 export const MARKET_SELECT = `
-  m.address, m.token, a.ticker, m.day_id, m.slot, m.kind, m.n, m.edges_price8, m.b_wad::text, m.budget::text, m.multiplier::text,
+  m.address, m.token, a.stock_token, a.ticker, m.day_id, m.slot, m.kind, m.n, m.edges_price8, m.b_wad::text, m.budget::text, m.multiplier::text,
   m.prior_wad, m.base_fee_bps, m.ramp_max_bps, m.state, m.winner, m.void_reason, m.void_prices_wad, m.settle_price8::text,
   m.open_ts, m.halt_ts, m.close_ts, m.created_ts,
   (select l.tie_band_bps from listings l where l.token = m.token and l.day_id = m.day_id) as tie_band_bps,
@@ -72,6 +74,14 @@ export function marketKind(n: number, market: string): "ABOVE" | "RANGE" {
   throw new Error(`market ${market} has kind ${n} (${k}), a reserved format that is never listed`);
 }
 
+/** Both addresses of a stock, so that nobody takes the one for the other. `token`: what Closari's contracts call it; on Base a
+ *  view, which only answers their questions. `stockToken`: what people hold and trade. */
+export const stockAddresses = (token: Buffer, stockToken: Buffer | null | undefined) => ({
+  token: toAddress(token),
+  tokenIsView: Boolean(stockToken),
+  stockToken: toAddress(stockToken ?? token),
+});
+
 /** A market as every endpoint shows it (spec §8.1: haltTs, the rule, share-price equivalents labelled display only). */
 export function encodeMarket(r: MarketRow) {
   const kind = marketKind(r.kind, toAddress(r.address));
@@ -81,7 +91,7 @@ export function encodeMarket(r: MarketRow) {
   const closeTs = enc.ts(r.close_ts) as number;
   return {
     address: toAddress(r.address),
-    token: toAddress(r.token),
+    ...stockAddresses(r.token, r.stock_token),
     ticker,
     date,
     dayId: r.day_id,

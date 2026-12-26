@@ -82,7 +82,7 @@ describe("listAgeFindings", () => {
   ];
   const listed = [{ token: A(1), ticker: "NVDA" }];
   const day = (iso: string) => calendar.dayIdOf(iso);
-  const on = (iso: string, chainId = 4_663, stocks = listed) =>
+  const on = (iso: string, chainId = 8_453, stocks = listed) =>
     listAgeFindings(stocks, day(iso) * 86_400 + 3_600, chainId, checks);
 
   test("a warn from 14 days before, a new one each day, and critical once the date has passed", () => {
@@ -102,7 +102,7 @@ describe("listAgeFindings", () => {
 
   test("a stock without an entry is critical on the live chain, and nothing on another one", () => {
     const other = [{ token: A(9), ticker: "NEW" }];
-    expect(on("2027-01-01", 4_663, other).map((f) => f.code)).toEqual(["stepListEnded"]);
+    expect(on("2027-01-01", 8_453, other).map((f) => f.code)).toEqual(["stepListEnded"]);
     expect(on("2027-01-01", 31_337, other)).toEqual([]);
   });
 });

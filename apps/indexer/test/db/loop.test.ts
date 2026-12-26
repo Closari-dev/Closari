@@ -3,7 +3,8 @@ import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { type GetLogs, LogPager, type ReadClients } from "@closari/service";
 import { getAddress, toEventSelector } from "viem";
 import { aggregateDue } from "../../src/aggregate.ts";
-import { logFilters } from "../../src/events.ts";
+import type { IndexerCtx } from "../../src/context.ts";
+import { logFilters, marketFilter } from "../../src/events.ts";
 import { buildIndexer } from "../../src/indexer.ts";
 import { setHalted } from "../../src/meta.ts";
 import {
@@ -15,6 +16,8 @@ import {
   testCtx,
 } from "../support/index.ts";
 
+/** The context whose markets the pager asks for, as in openIndexer. */
+let current: IndexerCtx | undefined;
 /** A chain of `head` blocks holding the scenario's logs, served the way eth_getLogs filters them. */
 const fakeChain = (head: bigint, span: bigint) => {
   const logs = scenarioLogs();
@@ -26,7 +29,7 @@ const fakeChain = (head: bigint, span: bigint) => {
         (l.blockNumber ?? 0n) >= q.fromBlock &&
         (l.blockNumber ?? 0n) <= q.toBlock &&
         tops.has(l.topics[0] as `0x${string}`) &&
-        (!addrs || addrs.has(getAddress(l.address))),
+        addrs?.has(getAddress(l.address)),
     );
   };
   const rc = {
@@ -36,6 +39,7 @@ const fakeChain = (head: bigint, span: bigint) => {
   const pager = new LogPager({
     getLogs,
     filters: logFilters(CONTRACTS),
+    follow: (logs) => [marketFilter(CONTRACTS, current?.known.markets.keys() ?? [], logs)],
     initialSpan: span,
     maxSpan: span,
   });
@@ -54,6 +58,7 @@ describe.skipIf(noPg())("the main loop (spec §6.1)", () => {
   test("a tick pages from START_BLOCK to the head, resumes from the cursor, and refreshes price_1m once caught up", async () => {
     const { rc, pager } = fakeChain(BigInt(S.lastBlock), 7n);
     const ctx = await testCtx(t, scenarioReader());
+    current = ctx;
     const ix = buildIndexer(ctx, pager, rc, t.sql, async () => {});
     const r = await ix.tick();
     expect([r.cursor, r.target, r.halted]).toEqual([
@@ -84,6 +89,7 @@ describe.skipIf(noPg())("the main loop (spec §6.1)", () => {
     try {
       const { rc, pager } = fakeChain(BigInt(S.lastBlock), 100n);
       const ctx = await testCtx(d, scenarioReader());
+      current = ctx;
       await setHalted(d.sql, { block: 5, reason: "test" });
       const r = await buildIndexer(ctx, pager, rc, d.sql, async () => {}).tick();
       expect([r.halted, r.pages]).toEqual([true, 0]);
@@ -105,6 +111,7 @@ describe.skipIf(noPg())("the main loop (spec §6.1)", () => {
         return dayInfo(...a);
       };
       const ctx = await testCtx(d, stub);
+      current = ctx;
       const ix = buildIndexer(ctx, pager, rc, d.sql, async () => {});
       await expect(ix.tick()).rejects.toThrow(/rpc down/);
       expect((await d.sql`select count(*)::int as n from config_events`)[0]?.n).toBe(0);

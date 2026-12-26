@@ -11,7 +11,7 @@ import {
 import type { Intent } from "../../src/trade/intent.ts";
 import { isIntentExecution } from "../../src/trade/supersede.ts";
 
-const USDG: Address = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
+const USDC: Address = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 const MARKET: Address = "0x1111111111111111111111111111111111111111";
 const OWNER: Address = "0x2222222222222222222222222222222222222222";
 const OTHER: Address = "0x3333333333333333333333333333333333333333";
@@ -58,13 +58,13 @@ const trade = (
   );
 const transfer = (from: Address, to: Address, value: bigint) =>
   log(
-    USDG,
+    USDC,
     encodeEventTopics({ abi: usdgEvents, eventName: "Transfer", args: { from, to } }) as Hex[],
     encodeAbiParameters([{ type: "uint256" }], [value]),
   );
 const auth = (eventName: "AuthorizationUsed" | "AuthorizationCanceled") =>
   log(
-    USDG,
+    USDC,
     encodeEventTopics({
       abi: usdgEvents,
       eventName,
@@ -76,24 +76,24 @@ const auth = (eventName: "AuthorizationUsed" | "AuthorizationCanceled") =>
 describe("superseded only when the intent was traded (fix round 2)", () => {
   test("EIP-3009: the market's Trade and the pull of exactly maxTotal to the market", () => {
     const pull = transfer(OWNER, MARKET, t.maxTotal);
-    expect(isIntentExecution(t, USDG, [auth("AuthorizationUsed"), pull, trade()])).toBe(true);
+    expect(isIntentExecution(t, USDC, [auth("AuthorizationUsed"), pull, trade()])).toBe(true);
   });
   test("a cancellation, or an authorisation paid elsewhere, is not a trade", () => {
-    expect(isIntentExecution(t, USDG, [auth("AuthorizationCanceled")])).toBe(false);
+    expect(isIntentExecution(t, USDC, [auth("AuthorizationCanceled")])).toBe(false);
     expect(
-      isIntentExecution(t, USDG, [auth("AuthorizationUsed"), transfer(OWNER, OWNER, 1n)]),
+      isIntentExecution(t, USDC, [auth("AuthorizationUsed"), transfer(OWNER, OWNER, 1n)]),
     ).toBe(false);
   });
   test("a trade that is not this intent's is not a match", () => {
     const pull = transfer(OWNER, MARKET, t.maxTotal);
-    expect(isIntentExecution(t, USDG, [pull, trade({ shares: 2_000_000n })])).toBe(false);
-    expect(isIntentExecution(t, USDG, [pull, trade({ outcome: 0 })])).toBe(false);
-    expect(isIntentExecution(t, USDG, [pull, trade({ owner: OTHER })])).toBe(false);
-    expect(isIntentExecution(t, USDG, [pull, trade({ isBuy: false })])).toBe(false);
+    expect(isIntentExecution(t, USDC, [pull, trade({ shares: 2_000_000n })])).toBe(false);
+    expect(isIntentExecution(t, USDC, [pull, trade({ outcome: 0 })])).toBe(false);
+    expect(isIntentExecution(t, USDC, [pull, trade({ owner: OTHER })])).toBe(false);
+    expect(isIntentExecution(t, USDC, [pull, trade({ isBuy: false })])).toBe(false);
     // A direct buy pulls the exact cost, not maxTotal.
-    expect(isIntentExecution(t, USDG, [transfer(OWNER, MARKET, 505_000n), trade()])).toBe(false);
+    expect(isIntentExecution(t, USDC, [transfer(OWNER, MARKET, 505_000n), trade()])).toBe(false);
     // A pull from another token contract does not count.
     const fake = { ...transfer(OWNER, MARKET, t.maxTotal), address: OTHER } as Log;
-    expect(isIntentExecution(t, USDG, [fake, trade()])).toBe(false);
+    expect(isIntentExecution(t, USDC, [fake, trade()])).toBe(false);
   });
 });

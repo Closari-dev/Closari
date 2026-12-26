@@ -46,6 +46,8 @@ describe("pool copy", () => {
       "The open markets together can use at most 20% of the pool.",
       "With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If the team's keys were stolen, up to 50% of the pool could be at risk in one day.",
       "The guardian, also the team, can void a market before trading ends; that can move money between traders and the pool.",
+      "Whoever controls Coinbase's keys for a stock token could change its share ratio, or pause its price, shortly before the close and undo it again. The day could then settle on a wrong price. The contracts refuse only a price that is more than double or less than half the day's reference price. Closari's monitor raises an alert, but nobody can undo a settled day.",
+      "If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.",
       "A deposit can be worth less right after it is made, while trades are open, and is then often refused. The best time is after the day's settlement and before the next day's opening trade.",
       "The contracts have not had an external review yet.",
       "The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of USDC, can freeze the pool's address, pause USDC for everybody and replace USDC's contract code.",
@@ -97,7 +99,7 @@ describe("pool copy", () => {
       reservedCapBps: null,
       minRequest: null,
     });
-    expect(none.points).toHaveLength(12);
+    expect(none.points).toHaveLength(14);
     expect(none.points.filter((p) => p.includes("could not be read"))).toHaveLength(3);
   });
 

@@ -104,6 +104,8 @@ type Pending = {
   lastSent: number;
   /** A node said it has the latest version. */
   taken: boolean;
+  /** A node refused a replacement for too little: one of the versions is out, though no node may show it. */
+  occupied?: boolean;
 };
 
 /** viem's generics want literal ABIs; calls are built at run time, so the client is used loosely. */
@@ -184,7 +186,7 @@ export class TxSender {
     p.versions.push(version);
     this.pending = p;
     try {
-      p.taken = await this.broadcast(version);
+      p.taken = (await this.broadcast(version)).taken;
     } catch (e) {
       this.pending = null;
       if (says(e, NONCE_USED)) this.floor = Math.max(this.floor, nonce + 1);
@@ -238,7 +240,7 @@ export class TxSender {
       if (!(await this.replace(p))) return null;
     } else if (last && !p.taken) {
       try {
-        p.taken = await this.broadcast(last);
+        p.taken = (await this.broadcast(last)).taken;
       } catch (e) {
         this.d.log("warn", "a keeper transaction never arrived", {
           nonce: p.nonce,
@@ -269,7 +271,10 @@ export class TxSender {
     }
     if (!p.call) gas = withMargin(await this.c.estimateGas(this.nothing()));
     const { market } = await this.market();
-    const out = p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
+    // On a chain without a public list of pending transactions (Base) a node may not know one that waits at the sequencer. Then
+    // only the refusal of a replacement tells that it is out.
+    const out =
+      p.occupied || p.versions.length === 0 || (await this.known(...p.versions.map((v) => v.hash)));
     if (out && p.versions.length > 0 && p.fees.max >= ENOUGH * market.max) return false;
     // One that no node has any more has nothing to outbid.
     const fees = out ? raiseFees(p.fees, market, this.cap) : this.withinCap(market);
@@ -279,10 +284,16 @@ export class TxSender {
     }
     const version = await this.sign({ ...p, gas, fees }, p.call);
     try {
-      p.taken = await this.broadcast(version);
+      const sent = await this.broadcast(version);
+      p.taken = sent.taken;
+      // The same bytes as before, and the node has them: nothing was replaced. It is out, so the next offer is higher.
+      if (sent.had && !p.occupied && p.versions.some((v) => v.hash === version.hash)) {
+        p.occupied = true;
+        return this.replace(p);
+      }
     } catch (e) {
       // Refused for too little: the next tick offers more. Any other refusal is not cured by a higher fee.
-      if (says(e, OCCUPIED)) p.fees = fees;
+      if (says(e, OCCUPIED)) Object.assign(p, { fees, occupied: true });
       this.d.log("error", "a stuck transaction could not be replaced", {
         nonce: p.nonce,
         maxFeePerGas: fees.max,
@@ -290,7 +301,7 @@ export class TxSender {
       });
       return false;
     }
-    Object.assign(p, { gas, fees, lastSent: Date.now() });
+    Object.assign(p, { gas, fees, lastSent: Date.now(), occupied: false });
     p.versions.push(version);
     this.d.log("warn", "stuck transaction replaced", {
       nonce: p.nonce,
@@ -328,20 +339,21 @@ export class TxSender {
     return new TxInFlight();
   }
 
-  /** Whether a node took it (true) or its answer was lost (false). Throws when it was refused and no node knows it. */
-  private async broadcast(v: Version): Promise<boolean> {
+  /** Whether a node took it, or its answer was lost (`taken` false). `had`: the node held these very bytes already, so they are
+   *  out. Throws when it was refused and no node knows it. */
+  private async broadcast(v: Version): Promise<{ taken: boolean; had: boolean }> {
     try {
       await this.c.sendRawTransaction({ serializedTransaction: v.raw });
-      return true;
+      return { taken: true, had: false };
     } catch (e) {
-      if (says(e, HAS_IT)) return true;
+      if (says(e, HAS_IT)) return { taken: true, had: true };
       // With two RPCs the refusal can be the second one's, after the primary took it.
       if (answered(e) && !(await this.known(v.hash))) throw e;
       this.d.log("warn", "a send was not confirmed by the node", {
         hash: v.hash,
         error: safeErrorText(e),
       });
-      return false;
+      return { taken: false, had: false };
     }
   }
 

@@ -6,7 +6,7 @@ import type { ApiCode, McpCode } from "./api/client.ts";
 export const RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 export const SERVER_INSTRUCTIONS =
-  "Closari lists daily yes/no and range markets on where Robinhood Chain stock tokens close, priced by an automated market maker and settled in USDG. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDG, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
+  "Closari lists daily yes/no and range markets on where the stock tokens on Base close, priced by an automated market maker and settled in USDC. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDC, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
 
 export const MCP_MESSAGES: Record<McpCode, string> = {
   API_UNREACHABLE: "The Closari API could not be reached.",
@@ -74,7 +74,7 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_ACCOUNT_CAP: DIRECT_INSTEAD,
   RELAY_CONNECTION_CAP: DIRECT_INSTEAD,
   RELAY_GLOBAL_CAP: DIRECT_INSTEAD,
-  RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small (minGross in the details is the least cost before the fee, in units of 0.000001 USDG). Build a larger trade, or this one again ${DIRECT_TAIL}`,
+  RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small (minGross in the details is the least cost before the fee, in units of 0.000001 USDC). Build a larger trade, or this one again ${DIRECT_TAIL}`,
   MARKET_HALTED:
     "No trade is possible in this market any more, so do not build it again. closari_get_market gives the time of the close; after the result, closari_build_claim builds the claim.",
   USDG_MODE_CHANGED: "Build the trade again.",
@@ -86,7 +86,7 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_DUPLICATE:
     "Check closari_get_intent_status for this intent; do not send a direct trade for the same purpose.",
   WITHDRAW_REQUEST_TOO_SMALL:
-    "Use kind instant: it takes any amount, less the exit fee. min and value in the details are in units of 0.000001 USDG.",
+    "Use kind instant: it takes any amount, less the exit fee. min and value in the details are in units of 0.000001 USDC.",
   SIMULATION_REVERTED:
     "Read error in the details. PriceOutOfBounds or TradeTooLarge: the trade is too large for this market, so make it smaller; maxShares, when given, is the largest one in units of 0.000001 shares. Slippage: the price has moved, so quote again.",
   RECOVERY_UNSUPPORTED: `The tools that work in recovery mode: ${RECOVERY_TOOLS.join(", ")}.`,
@@ -178,12 +178,12 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_relay_signed_trade: {
     title: "Relay a signed buy",
-    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps and a least order size apply (relay in closari_get_status, minGross in units of 0.000001 USDG). ${poolCopy.CONTRACT_REVIEW}`,
+    description: `Sends a buy that the owner signed from closari_build_trade. The relayer pays the gas and cannot change any field of the trade. Daily relay caps and a least order size apply (relay in closari_get_status, minGross in units of 0.000001 USDC). ${poolCopy.CONTRACT_REVIEW}`,
   },
   closari_get_positions: {
     title: "Positions",
     description:
-      "An account's open positions, the USDG it can claim now (read live from the chain) and deferred claims. In recovery mode it is read from the chain without the Closari API, with the LP balance and stake.",
+      "An account's open positions, the USDC it can claim now (read live from the chain) and deferred claims. In recovery mode it is read from the chain without the Closari API, with the LP balance and stake.",
   },
   closari_get_account: {
     title: "Account",
@@ -193,7 +193,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_claim: {
     title: "Build claims",
     description:
-      "One claim transaction per market where the account has USDG to claim now, deferred claims (claims a frozen wallet could not take earlier) included. Anyone may send them; the payout always goes to the account. Works without the Closari API in recovery mode.",
+      "One claim transaction per market where the account has USDC to claim now, deferred claims (claims a frozen wallet could not take earlier) included. Anyone may send them; the payout always goes to the account. Works without the Closari API in recovery mode.",
   },
   closari_get_intent_status: {
     title: "Intent status",
@@ -208,7 +208,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_build_lp_withdraw: {
     title: "Build an LP withdrawal",
     description:
-      "Builds a house pool exit for the LP share owner: instant (withdrawInstant, paid now from free cash less the pool's exit fee, with a least amount of USDG) or queued (requestWithdraw, no exit fee, paid by the pool in queue order). The owner sends it from their own wallet. Works without the Closari API: in recovery mode it is built from the chain.",
+      "Builds a house pool exit for the LP share owner: instant (withdrawInstant, paid now from free cash less the pool's exit fee, with a least amount of USDC) or queued (requestWithdraw, no exit fee, paid by the pool in queue order). The owner sends it from their own wallet. Works without the Closari API: in recovery mode it is built from the chain.",
   },
   closari_build_unstake: {
     title: "Build an unstake",
@@ -232,12 +232,12 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   },
   closari_get_pool: {
     title: "House pool",
-    description: `The house pool: its USDG, NAVs, limits and queue, whether it takes deposits, the most the newest listed day can cost, and its measured result over 7 and 30 days and since the launch. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it. The summary gives the delay in force.`,
+    description: `The house pool: its USDC, NAVs, limits and queue, whether it takes deposits, the most the newest listed day can cost, and its measured results. ${poolCopy.POOL_FUNDING} ${DEPOSIT_ON_SITE} ${poolCopy.LOSE_ALL} ${poolCopy.SIMULATION} A change to the contracts' settings waits in a timelock: 1 hour during the launch period, 48 hours after it; the summary has the one in force.`,
   },
   closari_get_status: {
     title: "Status",
     description:
-      "Indexer progress, open and recent alerts, settlement of the last 5 trading days, the USDG signing mode, relay state and the geofence mode.",
+      "Indexer progress, open and recent alerts, settlement of the last 5 trading days, the USDC signing mode, relay state and the geofence mode.",
   },
   closari_get_stats: {
     title: "Stats",
@@ -273,10 +273,10 @@ export const FIELD = {
   outcome:
     "Outcome index, a number (never a name). ABOVE: 1 = the settlement price is strictly above the strike, 0 = not above (a settlement price within 0.5% of the strike voids the market). RANGE: buckets ascend from 0; the index is the number of edges below the price",
   shares:
-    "Number of shares in whole shares, for example 2 or 0.5 (up to 6 decimals). A winning share pays 1 USDG. Markets can be small: closari_quote shows how far a trade moves the price",
+    "Number of shares in whole shares, for example 2 or 0.5 (up to 6 decimals). A winning share pays 1 USDC. Markets can be small: closari_quote shows how far a trade moves the price",
   side: "buy or sell (default buy)",
-  maxTotal: "Buys only: the most USDG to pay including the fee, in whole USDG (for example 1.25)",
-  minNet: "Sells only: the least USDG to receive after the fee, in whole USDG",
+  maxTotal: "Buys only: the most USDC to pay including the fee, in whole USDC (for example 1.25)",
+  minNet: "Sells only: the least USDC to receive after the fee, in whole USDC",
   slippageBps: "Allowed price move in basis points when no limit is given, 0 to 500 (default 50)",
   deadline:
     "Unix seconds after which the trade cannot execute; never after the halt (default 120 s from now)",
@@ -293,9 +293,9 @@ export const FIELD = {
   lpShares: "LP shares in whole shares, for example 10 or 2.5; converted with the pool's decimals",
   lpKind:
     "instant (withdrawInstant: paid now from free cash, less the exit fee) or queued (requestWithdraw: no exit fee, paid in queue order)",
-  receiver: "The address the USDG is paid to (default: the owner)",
+  receiver: "The address the USDC is paid to (default: the owner)",
   minAssets:
-    "Instant only: the least USDG to receive after the exit fee, in whole USDG (default: the pool's quote less 0.5%)",
+    "Instant only: the least USDC to receive after the exit fee, in whole USDC (default: the pool's quote less 0.5%)",
   staker: "The staking account; it sends the unstake itself",
   stakeAmount: "CLSR to unstake in whole tokens, for example 100 or 2.5",
   infoAccount: "An account to summarise what it can exit now (optional)",
@@ -331,7 +331,7 @@ export const RECOVERY_TEXT = {
   noLpOwed: "No LP payout is owed to this receiver.",
   lpQueueWait: "Queued withdrawal requests are processed in order by the pool; check again later.",
   lpOtherReceiver: (receiver: string, owner: string) =>
-    `WARNING: the USDG goes to ${receiver}, which is not the owner ${owner}. The contract pays whoever is named, and nobody can take it back. Send this only if the owner asked for exactly this address.`,
+    `WARNING: the USDC goes to ${receiver}, which is not the owner ${owner}. The contract pays whoever is named, and nobody can take it back. Send this only if the owner asked for exactly this address.`,
   lpClaimSend: "Send the call from any account; the payout goes to the receiver.",
   processQueue:
     "A matured queued request is waiting: anyone may call processQueue(maxItems) on the pool while no traded market is live, then check again.",
@@ -469,12 +469,12 @@ export const NEXT_STEPS = {
   relay:
     "Call closari_relay_signed_trade with intentId and the signature. The relayer pays the gas.",
   permit2Approve:
-    "Permit2 needs a USDG allowance: send approve from the owner and wait for it to be mined before relaying.",
+    "Permit2 needs a USDC allowance: send approve from the owner and wait for it to be mined before relaying.",
   directAlt: `Or call closari_build_trade again ${DIRECT_TAIL}`,
   directSell: "Send direct from the owner with the gas limit given. Sells are never relayed.",
   directBuy: "Send approve from the owner when present, then direct, with the gas limit given.",
   fundsUnchecked:
-    "The owner's USDG balance or allowance was short when this was simulated; the trade fails until it is enough.",
+    "The owner's USDC balance or allowance was short when this was simulated; the trade fails until it is enough.",
   afterRelay:
     "When the transaction is mined, closari_get_positions shows the shares; closari_get_account shows the relay status.",
   claim:
@@ -482,6 +482,10 @@ export const NEXT_STEPS = {
   nothingToClaim: "Nothing is claimable now for this account.",
   apiKey: APIKEY_USE,
 } as const;
+
+/** On Base Closari's contracts know a stock by a contract of their own, and both addresses are in the answers. */
+export const STOCK_ADDRESSES = (stockToken: string, view: string) =>
+  `The stock token is ${stockToken}. Closari's contracts read it through their own contract ${view} (the field token), which is no token: nobody can buy, hold or send it.`;
 
 /** A market between its halt and its result has the state TRADING and takes no trade. */
 export const WAITING = {

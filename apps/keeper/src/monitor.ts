@@ -41,7 +41,7 @@ export type MonitorInput = {
   marketMissing: boolean;
   /** A claim was not paid, because it would have taken the wallet below the reserve. */
   claimsWait: boolean;
-  /** The base fee of the newest block: what a unit of gas costs on chain 4663. */
+  /** The base fee of the newest block: what a unit of gas costs, but for a tip of about a tenth of it. */
   gasPrice: bigint;
   /** One market of a day ended in its tie band. Called on every run; `key` names the token and the day. */
   oneTie: (key: string, fields: Record<string, unknown>) => void;
@@ -50,7 +50,7 @@ export type MonitorInput = {
 /** A traded market is normally swept minutes after its close, and at the latest once its settle window has closed and
  *  the day has expired. This many seconds after the bell, it is stuck. */
 const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
-/** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDG's own checks on top. */
+/** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDC's own checks on top. */
 const QUEUED_GAS = 60_000n;
 /** And the rest of an evening with three markets: settling, sweeping and listing. */
 const EVENING_GAS = 5_000_000n;

@@ -35,6 +35,28 @@ describe("the list", () => {
     expect(L.leftOut("NVDA", id("2026-12-02"))).toBeNull();
     for (const t of ["TSLA", "PLTR"]) expect(L.nextLeftOut(t, 0)).toBeNull();
   });
+  test("only the launch's stocks are on it, and each of them that has paid a dividend has a next day or a question", () => {
+    const launched = chain.LAUNCH_STOCKS.map((s) => s.ticker);
+    for (const x of [...DAYS, ...OPEN]) expect(launched).toContain(x.ticker);
+    for (const t of new Set(
+      DAYS.filter((d) => d.reason === "dividend payment").map((d) => d.ticker),
+    )) {
+      const last = DAYS.filter((d) => d.ticker === t && d.reason === "dividend payment")
+        .map((d) => d.day)
+        .sort()
+        .at(-1) as string;
+      const q = OPEN.filter((x) => x.ticker === t && x.reason === "dividend payment");
+      expect([t, q.length]).toEqual([t, 1]);
+      expect(q[0]?.since).toBe(calendar.isoOf(id(last) + 1));
+    }
+  });
+  test("a stock that is not launched is in no answer, whatever this file knows of its company", () => {
+    for (const t of ["PLTR", "AAPL", "META", "MSFT", "SNDK", "CRCL"])
+      if (!chain.LAUNCH_STOCKS.some((s) => s.ticker === t)) {
+        expect([t, L.nextLeftOut(t, 0)]).toEqual([t, null]);
+        expect(L.openQuestions(id("2027-06-01")).map((q) => q.ticker)).not.toContain(t);
+      }
+  });
   test("other chains have no list", () => {
     for (const c of [4663, 46630, 31337])
       expect([L.leftOutDaysOf(c), L.openQuestionsOf(c)]).toEqual([[], []]);
@@ -59,10 +81,10 @@ describe("the questions", () => {
   });
   test("NVIDIA's next payment day is an open question until the list has it", () => {
     const since = id("2026-12-24");
-    expect(L.openQuestions(since - 1)).toEqual([]);
-    expect(L.openQuestions(since).map((q) => [q.ticker, q.reason])).toEqual([
-      ["NVDA", "dividend payment"],
-    ]);
+    const nvidia = (from: number, o: L.LeftOutLists = {}) =>
+      L.openQuestions(from, o).filter((q) => q.ticker === "NVDA");
+    expect(nvidia(since - 1)).toEqual([]);
+    expect(nvidia(since).map((q) => q.reason)).toEqual(["dividend payment"]);
     const known: L.LeftOutDay = {
       ticker: "NVDA",
       day: "2027-04-01",
@@ -70,10 +92,8 @@ describe("the questions", () => {
       source: "https://company.invalid/made-up-for-this-test",
       lookedUp: "2027-02-25",
     };
-    expect(L.openQuestions(since, { days: [...DAYS, known] })).toEqual([]);
+    expect(nvidia(since, { days: [...DAYS, known] })).toEqual([]);
     // A split does not answer when the dividend is paid.
-    expect(L.openQuestions(since, { days: [...DAYS, { ...known, reason: "split" }] })).toHaveLength(
-      1,
-    );
+    expect(nvidia(since, { days: [...DAYS, { ...known, reason: "split" }] })).toHaveLength(1);
   });
 });

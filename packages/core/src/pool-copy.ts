@@ -1,4 +1,5 @@
 // Shared house pool copy. The site and the MCP server import these sentences, so they say the same.
+import { CHAIN_CLOCK, COINBASE_TRUST } from "./settlement/copy.ts";
 
 /** The contracts' review status, shown next to the deposit form. Change this one line when the external review is done. */
 export const CONTRACT_REVIEW = "The contracts have not had an external review yet.";
@@ -106,7 +107,7 @@ export function minimumsText(
 }
 
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
-export const DISCLOSURE_VERSION = "2026-12-25.1";
+export const DISCLOSURE_VERSION = "2026-12-26.1";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
 /** The figures in force; null for each one that could not be read, and then the text says so. */
 export type DisclosureFigures = {
@@ -126,6 +127,8 @@ export const poolDisclosure = (f: DisclosureFigures): PoolDisclosure => ({
     dayLimit(f.maxReservedBps),
     changesText(f),
     GUARDIAN_VOID,
+    COINBASE_TRUST,
+    CHAIN_CLOCK,
     ENTRY_COST,
     CONTRACT_REVIEW,
     CLOSING,

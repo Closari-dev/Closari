@@ -107,6 +107,8 @@ bundle.verification = {
 
 const wire: Settlement = {
   ...bundle,
+  tokenIsView: false,
+  stockToken: bundle.token,
   summary: {
     level: v.level,
     verifyOk: v.ok,

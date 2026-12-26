@@ -1,7 +1,8 @@
-import { calendar, settlement, steps } from "@closari/core";
-import { type Contracts, limiter } from "@closari/service";
+import { calendar, leftOut, settlement, steps } from "@closari/core";
+import { type Contracts, changeBps, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
+  aggregatorAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
@@ -54,7 +55,15 @@ export type Candidate = {
   skipped: boolean;
   /** The dividend or split step that this day has to wait for, once the bell before it has rung. */
   step?: steps.StepAhead | null;
+  /** Why the keeper leaves the day out for now, or for good. */
+  hold?: Hold | null;
 };
+/** `leftOut`: the day is on core's list of days that are left out. `unknownStock`: what the address stands for is not known. `feed`: the multiplier has
+ *  changed by more than the feed's own step, and the feed has not written since, so the day would get an old reference. */
+export type Hold =
+  | { by: "leftOut"; day: leftOut.LeftOutDay }
+  | { by: "unknownStock" }
+  | { by: "feed"; at: number; changeBps: number };
 export type Snapshot = {
   now: number;
   blockNumber: bigint;
@@ -103,8 +112,12 @@ export type SnapshotCtx = {
   skipDays: ReadonlySet<string>;
   /** Days outside the last sessions, or of other tokens, that still hold a market (old-days.ts). */
   oldDays: Iterable<{ token: Address; dayId: number }>;
-  /** The known ex-days (default steps.EX_DAYS). */
+  /** The known ex-days, by the addresses of our contracts (default steps.EX_DAYS). */
   exDays?: readonly steps.ExDay[];
+  /** Address of our contracts → stock token. */
+  stocks: ReadonlyMap<Address, Address>;
+  /** The days that are left out (default: none; keeper.ts gives those of the chain). */
+  leftOut?: leftOut.LeftOutLists;
 };
 
 export const newCache = (): SnapshotCache => ({
@@ -281,11 +294,16 @@ export async function takeSnapshot(
       .filter((c) => !c.skipped && now >= c.prevCloseTs)
       .map(async (c) => {
         c.step = steps.stepAhead(c, await stateOf(c.token), ctx.exDays);
+        const asset = listedFlags[tokens.indexOf(c.token)] as { clFeed: Address } | undefined;
+        c.hold = await holdOf(reads, c, now, asset?.clFeed);
       }),
     ...unlisted
       .filter((u) => !u.skipped)
       .map(async (u) => {
-        u.forStep = steps.heldForStep(u, await stateOf(u.token), ctx.exDays);
+        const stock = ctx.stocks.get(u.token);
+        u.forStep =
+          steps.heldForStep(u, await stateOf(u.token), ctx.exDays) ||
+          (stock !== undefined && leftOut.leftOut(stock, u.dayId, ctx.leftOut) !== null);
       }),
   ]);
   days.sort((a, b) => a.dayId - b.dayId || a.token.localeCompare(b.token));
@@ -326,6 +344,34 @@ export async function takeSnapshot(
     treasuryOwed: treasuryOwed as bigint,
     sessions: { today: session(today), tomorrow: session(today + 1) },
   };
+}
+
+/** The feed writes a round when its price has moved by this much. A smaller change of the multiplier can go without a round for
+ *  a day, and is no more than the feed's own accuracy. */
+const FEED_STEP_BPS = 50;
+
+async function holdOf(
+  { ctx, read }: Reads,
+  c: Candidate,
+  now: number,
+  feed: Address | undefined,
+): Promise<Hold | null> {
+  const stock = ctx.stocks.get(c.token);
+  if (!stock) return { by: "unknownStock" };
+  const day = leftOut.leftOut(stock, c.dayId, ctx.leftOut);
+  if (day) return { by: "leftOut", day };
+  const step = ctx.discovery.multiplierSteps
+    .get(stock)
+    ?.filter((s) => s.at <= now)
+    .at(-1);
+  const bps = step ? changeBps(step.from, step.to) : 0;
+  if (!step || !feed || bps <= FEED_STEP_BPS) return null;
+  const [, , , updatedAt] = (await read({
+    address: feed,
+    abi: aggregatorAbi,
+    functionName: "latestRoundData",
+  })) as readonly [bigint, bigint, bigint, bigint, bigint];
+  return Number(updatedAt) < step.at ? { by: "feed", at: step.at, changeBps: bps } : null;
 }
 
 async function readSteps(read: Reader, token: Address): Promise<steps.StepState> {

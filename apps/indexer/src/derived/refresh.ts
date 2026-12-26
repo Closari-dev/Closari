@@ -27,11 +27,13 @@ export async function refreshAsset(tx: Tx, token: Address): Promise<void> {
     asset: Record<string, string | number | boolean>;
     ticker: string;
     tickerSource: string;
+    stockToken?: string | null;
   };
   const v = {
     token,
     ticker: a.ticker,
     tickerSource: a.tickerSource,
+    stockToken: a.stockToken ? getAddress(a.stockToken) : null,
     clFeed: getAddress(a.asset.clFeed as string),
     tieBandBps: Number(a.asset.tieBandBps),
     tickPrice8: BigInt(a.asset.tickPrice8 as string | number),

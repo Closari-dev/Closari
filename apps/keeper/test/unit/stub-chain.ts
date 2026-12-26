@@ -1,4 +1,5 @@
-import { calendar } from "@closari/core";
+import { calendar, chain, stockViewAbi, stockViewsAbi } from "@closari/core";
+import { LIVE_CHAIN_ID, MULTIPLIER_EVENT, ORACLE_REGISTRY } from "@closari/service";
 import {
   type Abi,
   type AbiEvent,
@@ -24,7 +25,6 @@ import {
   feeRouterAbi,
   housePoolAbi,
   iLMSRMarketAbi,
-  iStockTokenAbi,
   marketFactoryAbi,
   settlementOracleAbi,
   stockTokenAllowListAbi,
@@ -32,6 +32,7 @@ import {
 import { addr, CLOSE, D, ROUND, T1 } from "./fixtures.ts";
 
 const FEED = addr(0xfeed);
+const HUB = addr(0xf6);
 export const FACTORY = addr(0xf0);
 const C = {
   calendar: addr(0xf1),
@@ -48,7 +49,9 @@ const ABIS: Record<string, Abi> = {
   [C.oracle]: settlementOracleAbi,
   [C.router]: feeRouterAbi,
   [FEED]: aggregatorAbi,
+  [HUB]: stockViewsAbi,
 };
+const TOKEN_ABI: Abi = stockViewAbi;
 /** The block at closeTs − GENESIS is number 0; one block a second. */
 const GENESIS = CLOSE - 10_000;
 const HASH = `0x${"22".repeat(32)}`;
@@ -117,7 +120,7 @@ export class StubChain {
   costOfBatch = 0n;
   /** A processQueue takes its whole gas limit at the most it offers out of the wallet: the worst case. */
   batchTakesItsLimit = false;
-  /** What a trade leaves its trader to claim: 5 USDG. */
+  /** What a trade leaves its trader to claim: 5 USDC. */
   claim = 5_000_000n;
   /** What each claimMany takes out of the wallet. */
   costOfClaims = 0n;
@@ -138,6 +141,13 @@ export class StubChain {
   skipped = false;
   /** What every stock token says of its multiplier. */
   multiplier = { now: 10n ** 18n, next: 10n ** 18n, effectiveAt: 0n };
+  /** Address of the factory (lower case) → the stock token behind it. None: the address is the token itself, as on a local
+   *  chain. */
+  readonly views = new Map<string, Address>();
+  /** A node that does not show a transaction before it is mined, as on Base. */
+  hidesPending = false;
+  /** The gas of one account in claimMany. */
+  claimGas = 0n;
   /** The stock tokens answer nothing. */
   tokensFail = false;
   /** How often each view was called. */
@@ -222,7 +232,26 @@ export class StubChain {
     d.traded = true;
   }
 
-  /** A payout that USDG refused: the pool owes `receiver` nothing any more, as after a later claim. */
+  /** What is behind an address: as a test says, and on the live chain one of the launch's stocks. */
+  private stockAt(to: Address): string | undefined {
+    const i = this.tokens.findIndex((t) => t.toLowerCase() === to.toLowerCase());
+    return (
+      this.views.get(to.toLowerCase()) ??
+      (this.chainId === LIVE_CHAIN_ID ? chain.LAUNCH_STOCKS[i]?.token : undefined)
+    );
+  }
+
+  /** The issuer changes the multiplier at once, with nothing scheduled: only the stock token's own event has the time. */
+  stepMultiplier(stockToken: Address, to: bigint): void {
+    this.log(this.block(), stockToken, [MULTIPLIER_EVENT], "UIMultiplierUpdated", {
+      oldMultiplier: this.multiplier.now,
+      newMultiplier: to,
+      at: BigInt(CLOSE + this.now),
+    });
+    this.multiplier = { now: to, next: to, effectiveAt: 0n };
+  }
+
+  /** A payout that USDC refused: the pool owes `receiver` nothing any more, as after a later claim. */
   deferWithdrawal(receiver: Address): void {
     this.log(this.block(), C.pool, housePoolAbi, "WithdrawDeferred", { receiver });
   }
@@ -407,10 +436,14 @@ export class StubChain {
         const { head, tail } = this.queue;
         return functionName === "processQueue"
           ? numberToHex(30_000 + Math.min(Number(args[0]), tail - head) * QUEUE_ITEM_GAS)
-          : "0x30000";
+          : functionName === "claimMany" && this.claimGas > 0n
+            ? numberToHex(30_000n + BigInt((args[0] as Address[]).length) * this.claimGas)
+            : "0x30000";
       }
       case "eth_getTransactionByHash": {
-        const known = [...this.mempool, ...this.mined].some((t) => t.hash === params[0]);
+        const known = [...(this.hidesPending ? [] : this.mempool), ...this.mined].some(
+          (t) => t.hash === params[0],
+        );
         return known ? { hash: params[0], type: "0x2", blockNumber: null } : null;
       }
       case "eth_getTransactionReceipt":
@@ -461,7 +494,7 @@ export class StubChain {
     const abi =
       ABIS[to.toLowerCase()] ??
       (this.marketAt(to) ? iLMSRMarketAbi : undefined) ??
-      (this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()) ? iStockTokenAbi : undefined);
+      (this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()) ? TOKEN_ABI : undefined);
     if (!abi) throw new Error(`no contract at ${to}`);
     return abi;
   }
@@ -480,6 +513,8 @@ export class StubChain {
       return { code: -32603, message: "Internal error" };
     if (this.tokensFail && this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()))
       return { code: -32603, message: "Internal error" };
+    if ((name === "token" || name === "registry") && !this.stockAt(to))
+      return { code: 3, message: "execution reverted", data: "0x" };
     const errorName =
       this.refuse[name] ??
       (name === "settleClose" && this.dayAt(args)?.close.final_
@@ -552,6 +587,16 @@ export class StubChain {
         return [0n, BigInt(m?.close.dayVoid ?? 0)];
       case "tradedLiveMarkets":
         return BigInt(this.tradedLive());
+      case "token":
+        return this.stockAt(to);
+      case "registry":
+        return ORACLE_REGISTRY;
+      case "BEACON":
+        return HUB;
+      case "viewOf":
+        return this.tokens.find(
+          (t) => this.stockAt(t)?.toLowerCase() === String(args[0]).toLowerCase(),
+        );
       case "uiMultiplier":
         return this.multiplier.now;
       case "newUIMultiplier":

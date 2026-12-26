@@ -8,6 +8,8 @@ import {LMSRMarket} from "../src/LMSRMarket.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
+import {StockViews} from "../src/base/StockViews.sol";
+import {IB20Factory, IOracleRegistry} from "../src/interfaces/external/IB20.sol";
 import {MarketSettlement} from "../src/lib/MarketSettlement.sol";
 import {PriorMath} from "../src/lib/PriorMath.sol";
 import {DeployedChecks} from "./DeployedChecks.sol";
@@ -16,8 +18,9 @@ import {LaunchInput} from "./LaunchInput.sol";
 import {Script, console2} from "forge-std/Script.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
-/// @notice The mainnet deploy (M8 spec §8.2): eleven transactions of a fresh account, at nonces 0 to 10, so every address
-///         is known before the opening one. Start it with `bun run launch:deploy`, which checks the manifest, writes
+/// @notice The mainnet deploy (M8 spec §8.2): twelve transactions of a fresh account, at nonces 0 to 11, so every address
+///         is known before the opening one. The stocks' views are not among them: StockViews.create asks Base's B20
+///         factory, which forge cannot run, so a tool sends those calls afterwards. Start it with `bun run launch:deploy`, which checks the manifest, writes
 ///         launch/input.json and passes the libraries' addresses. The deployer sets no parameter and holds no role.
 ///         $CLSR is not deployed here, and ClsrStaking comes from another account (DeployStaking).
 contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
@@ -31,7 +34,7 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
     error StepMissing(string what, address at);
 
     /// @dev The number of transactions.
-    uint256 internal constant STEPS = 11;
+    uint256 internal constant STEPS = 12;
 
     /// @dev LAUNCH_FROM_NONCE is 0, or the number of transactions that a deploy which was cut off has sent. Everything is
     ///      read from the chain and checked again; no saved transaction is ever used.
@@ -87,11 +90,12 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
             revert StepMissing("Timelock.initialize", d.timelock);
         }
         if (from > 5) _isThere("ExchangeCalendar", d.calendar);
-        if (from > 6) _isThere("StockTokenAllowList", d.allowList);
-        if (from > 7) _isThere("HousePool", d.pool);
-        if (from > 8) _isThere("FeeRouter", d.router);
-        if (from > 9) _isThere("SettlementOracle", d.oracle);
-        if (from > 10) _isThere("MarketFactory", d.factory);
+        if (from > 6) _isThere("StockViews", d.stockViews);
+        if (from > 7) _isThere("StockTokenAllowList", d.allowList);
+        if (from > 8) _isThere("HousePool", d.pool);
+        if (from > 9) _isThere("FeeRouter", d.router);
+        if (from > 10) _isThere("SettlementOracle", d.oracle);
+        if (from > 11) _isThere("MarketFactory", d.factory);
     }
 
     function _isThere(string memory what, address at) private view {
@@ -114,19 +118,24 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
         if (from <= 4) _initialize(Timelock(payable(d.timelock)), i.multisig("owner"), i.multisig("guardian"));
         if (from <= 5) _at("ExchangeCalendar", address(new ExchangeCalendar(d.timelock, d.factory)), d.calendar);
         if (from <= 6) {
-            address list = address(new StockTokenAllowList(i.beacon.at, i.stockToken.codehash, d.timelock));
-            _at("StockTokenAllowList", list, d.allowList);
+            IOracleRegistry registry = IOracleRegistry(i.oracleRegistry.at);
+            _at("StockViews", address(new StockViews(IB20Factory(i.b20Factory), registry, d.timelock)), d.stockViews);
         }
         if (from <= 7) {
+            bytes32 viewCode = StockViews(d.stockViews).VIEW_CODEHASH();
+            address list = address(new StockTokenAllowList(d.stockViews, viewCode, d.timelock));
+            _at("StockTokenAllowList", list, d.allowList);
+        }
+        if (from <= 8) {
             address pool = address(new HousePool(i.usdg.at, d.router, d.factory, d.timelock, i.depositor));
             _at("HousePool", pool, d.pool);
         }
-        if (from <= 8) {
+        if (from <= 9) {
             address treasury = i.multisig("treasury");
             address router = address(new FeeRouter(i.usdg.at, d.pool, d.factory, d.oracle, d.timelock, treasury));
             _at("FeeRouter", router, d.router);
         }
-        if (from <= 9) {
+        if (from <= 10) {
             _at("SettlementOracle", address(new SettlementOracle(d.factory, d.router, d.timelock)), d.oracle);
         }
         MarketFactory.Params memory p = MarketFactory.Params({
@@ -140,7 +149,7 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
             timelock: d.timelock,
             guardian: i.multisig("guardian")
         });
-        if (from <= 10) _at("MarketFactory", address(new MarketFactory(p)), d.factory);
+        if (from <= 11) _at("MarketFactory", address(new MarketFactory(p)), d.factory);
     }
 
     /// @dev D20. There is no delay yet: the setup batch runs right after the deploy, before any outside money is in the
@@ -171,6 +180,7 @@ contract DeployMainnet is Script, LaunchChecks, DeployedChecks {
         console2.log("LMSRMarket         ", d.marketImpl);
         console2.log("Timelock           ", d.timelock);
         console2.log("ExchangeCalendar   ", d.calendar);
+        console2.log("StockViews         ", d.stockViews);
         console2.log("StockTokenAllowList", d.allowList);
         console2.log("HousePool          ", d.pool);
         console2.log("FeeRouter          ", d.router);

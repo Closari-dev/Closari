@@ -12,9 +12,10 @@ import {HousePool} from "../src/HousePool.sol";
 import {MarketFactory} from "../src/MarketFactory.sol";
 import {SettlementOracle} from "../src/SettlementOracle.sol";
 import {StockTokenAllowList} from "../src/StockTokenAllowList.sol";
+import {StockViews} from "../src/base/StockViews.sol";
 import {IExchangeCalendar} from "../src/interfaces/IExchangeCalendar.sol";
 import {IStockTokenAllowList} from "../src/interfaces/IStockTokenAllowList.sol";
-import {MockStockToken} from "./mocks/MockStockToken.sol";
+import {MockB20, MockB20Factory} from "./mocks/MockB20.sol";
 import {LaunchFixture} from "./utils/LaunchFixture.sol";
 import {Timelock} from "solady/accounts/Timelock.sol";
 
@@ -46,6 +47,7 @@ contract LaunchConfigTest is LaunchFixture {
     LaunchInput.Deployed internal d;
     LaunchConfig.Config internal config;
     address[] internal known;
+    address[] internal views;
     uint32 internal constant MON = 20_815; // 2026-12-28
 
     function setUp() public override {
@@ -55,9 +57,12 @@ contract LaunchConfigTest is LaunchFixture {
         d = script.deploy(input, deployer);
         new StakingHarness().deploy(input);
         for (uint256 k; k < input.assets.length; ++k) {
-            known.push(input.assets[k].token);
+            views.push(StockViews(d.stockViews).create(input.assets[k].token));
+            known.push(views[k]);
         }
-        known.push(address(new MockStockToken(1e18)));
+        address other = address(new MockB20("OTHERc", 1e18));
+        MockB20Factory(B20_FACTORY).setInitialized(other, true);
+        known.push(StockViews(d.stockViews).create(other));
         _configure();
         vm.startPrank(d.timelock);
         _apply();
@@ -86,7 +91,7 @@ contract LaunchConfigTest is LaunchFixture {
             _session(config.dayIds[k], config.openTs[k], config.closeTs[k]);
         }
         for (uint256 k; k < input.assets.length; ++k) {
-            StockTokenAllowList(d.allowList).setAsset(input.assets[k].token, _asset(k));
+            StockTokenAllowList(d.allowList).setAsset(views[k], _asset(k));
         }
         MarketFactory factory = MarketFactory(d.factory);
         factory.setTemplate(_two(-150, 150), _two(-150, 150));
@@ -171,7 +176,7 @@ contract LaunchConfigTest is LaunchFixture {
 
     function test_assets_eachWrongField() public {
         StockTokenAllowList list = StockTokenAllowList(d.allowList);
-        address token = input.assets[1].token;
+        address token = views[1];
         IStockTokenAllowList.Asset memory a = _asset(1);
         a.listed = false;
         list.setAsset(token, a);

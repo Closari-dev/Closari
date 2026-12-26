@@ -29,13 +29,13 @@ export type ExecResult = {
   gasUsed?: bigint;
   error?: string;
   errorName?: string;
-  /** Deferral events in the receipt (a payout USDG refused again). */
+  /** Deferral events in the receipt (a payout USDC refused again). */
   deferred?: number;
   /** claimMany only: the accounts of the market's ClaimDeferred events (backed off per account). */
   deferredAccounts?: Address[];
   /** processQueue only: the WithdrawProcessed events in the receipt (0: the queue did not move). */
   processed?: number;
-  /** processQueue only: how many requests the batch asked for; fewer processed means the queue stopped. */
+  /** processQueue and claimMany: how many requests or accounts the batch had. */
   asked?: number;
   /** settleClose skipped: no round at or before the bell can be found (the feed wrote none, or reverts). */
   noRound?: boolean;
@@ -59,9 +59,9 @@ export const HINT_TRIES = 3;
 /** The pause before each re-search, so the proxy (or a lagging RPC node) can settle first. */
 export const HINT_RETRY_MS = 2_000;
 
-/** processQueue: no batch may need more gas than a quarter of the block's limit, nor than this. An Orbit chain's header
- *  names a limit far above the 32 M gas that one transaction can use there. */
-export const QUEUE_GAS_MAX = 8_000_000n;
+/** processQueue and claimMany: no batch may need more gas than a quarter of the block's limit, nor than this. On Base one
+ *  transaction may use 16,777,216 whatever the block's limit says (EIP-7825), and other chains have limits of their own. */
+export const BATCH_GAS_MAX = 8_000_000n;
 
 type Loose = {
   readContract(p: Record<string, unknown>): Promise<unknown>;
@@ -293,22 +293,41 @@ export class Executor {
     deadline: number,
     keep?: bigint,
   ): Promise<{ call: Call; asked?: number }> {
-    if (a.kind === "processQueue") return this.queueBatch(a.maxItems, keep);
+    if (a.kind === "processQueue")
+      return this.batch(
+        (n) => ({
+          address: this.d.contracts.pool,
+          abi: housePoolAbi,
+          functionName: "processQueue",
+          args: [BigInt(n)],
+        }),
+        a.maxItems,
+        keep,
+      );
+    if (a.kind === "claimMany")
+      return this.batch(
+        (n) => ({
+          address: a.market,
+          abi: iLMSRMarketAbi,
+          functionName: "claimMany",
+          args: [a.accounts.slice(0, n)],
+        }),
+        a.accounts.length,
+        keep,
+      );
     return { call: await this.callFor(a, s, deadline) };
   }
 
-  /** As many requests as fit the gas of one batch, at most `most`. A request takes about 60,000 to 100,000 gas, so the
-   *  estimate decides. With `keep`, also no more than the wallet can pay for with that much left in it: anybody can fill the queue,
-   *  and settling must not wait for gas money because of it. processQueue stops by itself at a request that is not matured or that the pool cannot pay. */
-  private async queueBatch(most: number, keep?: bigint): Promise<{ call: Call; asked: number }> {
-    const batch = (n: number): Call => ({
-      address: this.d.contracts.pool,
-      abi: housePoolAbi,
-      functionName: "processQueue",
-      args: [BigInt(n)],
-    });
+  /** As many requests, or claims, as fit the gas of one batch, at most `most`. One takes about 60,000 to 100,000 gas, so the
+   *  estimate decides. With `keep`, also no more than the wallet can pay for with that much left in it: anybody can make many of
+   *  them, and settling must not wait for gas money because of it. processQueue stops by itself at a request that is not matured or that the pool cannot pay. */
+  private async batch(
+    batch: (n: number) => Call,
+    most: number,
+    keep?: bigint,
+  ): Promise<{ call: Call; asked: number }> {
     const quarter = (await this.c.getBlock()).gasLimit / 4n;
-    let room = quarter < QUEUE_GAS_MAX ? quarter : QUEUE_GAS_MAX;
+    let room = quarter < BATCH_GAS_MAX ? quarter : BATCH_GAS_MAX;
     if (keep !== undefined) {
       const paid = await this.tx.gasAbove(keep);
       if (paid < room) room = paid;
@@ -324,7 +343,7 @@ export class Executor {
   }
 
   private async callFor(
-    a: Exclude<Action, { kind: "processQueue" }>,
+    a: Exclude<Action, { kind: "processQueue" | "claimMany" }>,
     s: Snapshot,
     deadline: number,
   ): Promise<Call> {
@@ -389,13 +408,6 @@ export class Executor {
           abi: housePoolAbi,
           functionName: "claimWithdrawal",
           args: [a.receiver],
-        };
-      case "claimMany":
-        return {
-          address: a.market,
-          abi: iLMSRMarketAbi,
-          functionName: "claimMany",
-          args: [a.accounts],
         };
     }
   }

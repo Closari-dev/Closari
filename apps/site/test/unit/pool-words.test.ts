@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { poolCopy } from "@closari/core";
 import { launch, launchMarket } from "../../src/markets.js";
 import * as words from "../../src/pool-words.js";
+import { CHAIN_CLOCK, COINBASE_TRUST } from "../../src/site-words.js";
 
 const README = readFileSync(join(import.meta.dir, "../../../../README.md"), "utf8").replace(
   /\s+/g,
@@ -56,6 +57,8 @@ describe("the pool's words", () => {
       words.ENTRY_COST,
       words.SMALL_HOLDING,
       words.GUARDIAN_VOID,
+      COINBASE_TRUST,
+      CHAIN_CLOCK,
     ])
       expect(README).toContain(t);
     expect(README).not.toMatch(/takes no deposits/);

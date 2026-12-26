@@ -86,8 +86,8 @@ describe("the parts of a check", () => {
 
   test("the chain id after --check", () => {
     expect(wantedChain(["bun", "main.ts", "--check"])).toBeUndefined();
-    expect(wantedChain(["bun", "main.ts", "--check", "4663"])).toBe(4663);
-    for (const bad of ["mainnet", "0", "-1", "0x1237", "4663;", ""])
+    expect(wantedChain(["bun", "main.ts", "--check", "8453"])).toBe(8453);
+    for (const bad of ["mainnet", "0", "-1", "0x2105", "8453;", ""])
       expect(() => wantedChain(["--check", bad])).toThrow("must be a chain id");
   });
 });
@@ -106,7 +106,7 @@ describe("checkChain", () => {
         needsSecond: true,
         factory: FACTORY,
         startBlock: 900n,
-        wanted: 4663,
+        wanted: 8453,
         ...o,
       }),
     );
@@ -115,7 +115,7 @@ describe("checkChain", () => {
     const { a, b } = setup();
     const r = await chain(a, b);
     expect(r.code).toBe(0);
-    expect(r.lines[0]).toMatch(/ok +RPC_URL \(chain 4663, newest block 1000, [0-3] s old\)/);
+    expect(r.lines[0]).toMatch(/ok +RPC_URL \(chain 8453, newest block 1000, [0-3] s old\)/);
     for (const x of [a, b])
       expect(
         [...x.asked].filter((m) => !/^eth_(chainId|get\w+|call|blockNumber)$/.test(m)),
@@ -123,7 +123,7 @@ describe("checkChain", () => {
   });
 
   const cases: [string, (a: FakeRpc, b: FakeRpc) => void, string][] = [
-    ["another chain", (a) => (a.chainId = 46630), "RPC_URL: it serves chain 46630, not 4663"],
+    ["another chain", (a) => (a.chainId = 46630), "RPC_URL: it serves chain 46630, not 8453"],
     ["an old head", (_a, b) => (b.age = 121), "RPC_URL_SECONDARY: its newest block is 12"],
     ["no factory", (a) => (a.deployed = false), "RPC_URL: there is no contract at FACTORY_ADDRESS"],
     [
@@ -154,7 +154,7 @@ describe("checkChain", () => {
   test("the live chain needs a second RPC, on another host", async () => {
     const { a } = setup();
     expect((await chain(a, undefined)).missing).toEqual([
-      "  MISSING  RPC_URL_SECONDARY: it is not set, and chain 4663 needs one",
+      "  MISSING  RPC_URL_SECONDARY: it is not set, and chain 8453 needs one",
     ]);
     expect((await chain(a, undefined, { needsSecond: false })).code).toBe(0);
     expect((await chain(a, rpc())).missing).toEqual([
@@ -166,14 +166,14 @@ describe("checkChain", () => {
     const { a, b } = setup();
     b.chainId = 1;
     expect((await chain(a, b, { wanted: undefined })).missing[0]).toContain(
-      "they serve chains 4663 and 1",
+      "they serve chains 8453 and 1",
     );
   });
 });
 
 describe("the webhooks and the wallet", () => {
   const URL_ = "https://hooks.check.invalid/services/T0k3nT0k3n";
-  const hooks = (h: Parameters<typeof checkWebhooks>[1], chainId = 4663) =>
+  const hooks = (h: Parameters<typeof checkWebhooks>[1], chainId = 8453) =>
     run((c) => checkWebhooks(c, h, chainId));
 
   test("both severities need an https URL on the live chain, and no URL is shown", async () => {

@@ -452,7 +452,7 @@ export default function Settlement({ route }: { route: string }) {
       intro={
         data && incompleteReason(data) === null ? (
           <>
-            Bell at {etDateTime(data.closeTs)}. <StockToken address={data.token} />. Chainlink feed{" "}
+            Bell at {etDateTime(data.closeTs)}. <StockToken s={data} />. Chainlink feed{" "}
             <AddressText address={data.clFeed} />.
           </>
         ) : undefined

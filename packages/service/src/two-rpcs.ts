@@ -10,6 +10,8 @@ import {
   type Transport,
 } from "viem";
 
+import { isNodeBehind } from "./rpc.ts";
+
 export type RpcName = "primary" | "secondary";
 const NAMES = ["primary", "secondary"] as const;
 type Ask = (args: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>;
@@ -87,6 +89,8 @@ export function twoRpcs(
             return await ask[n](args, options);
           } catch (error) {
             if (options?.signal?.aborted) throw error;
+            // One block behind: the same node has it in a moment, and the other RPC may take none of these requests.
+            if (isNodeBehind(error)) throw error;
             const silent = unanswered(error);
             if (silent) {
               proven[n] = false;

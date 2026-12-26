@@ -77,6 +77,9 @@ export type RelayResult = z.infer<typeof zRelayResult>;
 export const zMarket = z.looseObject({
   address: zAddr,
   token: zAddr,
+  /** `token` is Closari's view of the stock, and `stockToken` what people hold. An API of an earlier build has neither field. */
+  tokenIsView: z.boolean().optional(),
+  stockToken: zAddr.optional(),
   ticker: z.string(),
   date: z.string(),
   dayId: z.number().int(),

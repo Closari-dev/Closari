@@ -16,7 +16,9 @@ import {
   createAlerts,
   discoverAll,
   jsonLogger,
+  LIVE_CHAIN_ID,
   type Logger,
+  RealClock,
   type ServiceContracts,
   safeErrorText,
 } from "@closari/service";
@@ -55,10 +57,12 @@ export type ApiDeps = {
   guards: Guard[];
   meta(): Promise<Meta>;
   now(): number;
+  /** Real time in unix seconds, also when this server's clock is wrong. Absent: `now`. */
+  realTime?: () => number;
   build: string;
-  /** Services added by later tasks (USDG state, relay, keys, stream), keyed by name. */
+  /** Services added by later tasks (USDC state, relay, keys, stream), keyed by name. */
   services: Record<string, unknown>;
-  /** Stops the background timers (USDG probe, intent purge). The database pool is closed separately. */
+  /** Stops the background timers (USDC probe, intent purge). The database pool is closed separately. */
   stop(): void;
 };
 
@@ -100,7 +104,11 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const log = opts.log ?? jsonLogger();
   const h = openDb(cfg.databaseUrl, { max: 10, app: "closari-api" });
   await checkSchema(h.sql);
-  const rc = await connectRead({ rpcUrl: cfg.rpcUrl, rpcBatchSize: cfg.rpcBatchSize });
+  const rc = await connectRead({
+    rpcUrl: cfg.rpcUrl,
+    rpcBatchSize: cfg.rpcBatchSize,
+    impatient: true,
+  });
   assertLiveSettings(cfg, rc.chainId);
   const contracts = await discoverAll(rc.client, cfg.factory);
   const once = createPublicClient({
@@ -111,6 +119,13 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   const chain = rpcChain(rc.client, contracts);
   const sink = createAlerts({ log, webhooks: cfg.alertWebhooks });
   const timers: ReturnType<typeof setInterval>[] = [];
+  const clock = new RealClock({ urls: [cfg.rpcUrl] });
+  if (rc.chainId === LIVE_CHAIN_ID) {
+    await clock.refresh();
+    const t = setInterval(() => void clock.refresh(), 60_000);
+    t.unref?.();
+    timers.push(t);
+  }
   const deps: ApiDeps = {
     cfg,
     sql: h.sql,
@@ -124,6 +139,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     guards: [],
     meta: metaFn(h.sql, chain, rc.chainId),
     now: () => Math.floor(Date.now() / 1_000),
+    realTime: () => clock.seconds(),
     build: buildId(),
     services: {},
     stop() {

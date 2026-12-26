@@ -673,6 +673,9 @@ describe("refusals and errors", () => {
   test("relay refusal sentences", () => {
     expect(refusalText("UNCONFIRMED")).toBe(UNCONFIRMED_TEXT);
     expect(refusalText("NOT_FILLED")).toBe(NOT_FILLED_TEXT);
+    expect(refusalText("CHAIN_TIME_LATE")).toBe(
+      "The chain's clock is behind real time. Trading here and signed orders wait until it has caught up.",
+    );
     expect(refusalText("RELAY_FEE_CAP")).toBe(
       "Network fees are above the relay's limit right now. Try again later, or send from your wallet.",
     );
@@ -916,6 +919,9 @@ describe("signedNext", () => {
     );
     // An outright refusal (the relay never took it): offer.
     expect(signedNext(input({ code: "RELAY_FEE_CAP", status: st({}, null) }))).toBe("offer");
+    // While the chain runs on time that is over, the site offers no way to send it.
+    expect(signedNext(input({ code: "CHAIN_TIME_LATE", status: st({}, null) }))).toBe("late");
+    expect(signedText("late")).toContain("once the chain has caught up");
     // A relay answer after which it may have submitted: unknown.
     expect(signedNext(input({ code: "TIMEOUT", status: st({}, null) }))).toBe("unknown");
     expect(signedNext(input({ code: "UNKNOWN", status: st({}, null) }))).toBe("unknown");

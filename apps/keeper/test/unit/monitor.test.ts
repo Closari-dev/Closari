@@ -114,7 +114,7 @@ describe("monitor", () => {
       return a.sent.map((x) => x.key);
     };
     const start = 3n * 10n ** 15n; // 0.003 ETH
-    // As many as a pool of 10,000 USDG can make: twice from a full wallet, and named before the third evening.
+    // As many as a pool of 10,000 USDC can make: twice from a full wallet, and named before the third evening.
     expect(await run(1_000, start)).toEqual([]);
     expect(await run(1_000, (start * 6n) / 10n)).toEqual([]);
     expect(await run(1_000, (start * 5n) / 10n)).toEqual(["balance:queue"]);

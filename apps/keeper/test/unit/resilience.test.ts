@@ -144,6 +144,8 @@ describe("the snapshot's reads", () => {
   test("are all of the tick's head block, and no more run at once than one batch holds", async () => {
     const tokens = Array.from({ length: 8 }, (_, i) => addr(0xa1 + i));
     const k = await start({ RPC_BATCH_SIZE: "20" }, {}, new StubChain(tokens));
+    k.chain.now = -9_060;
+    await k.keeper.tick(); // it looks up once which stock is behind each address
     k.chain.now = -9_000; // nothing to send: every eth_call is the snapshot's
     k.chain.readMs = 2;
     k.chain.blocksRead.clear();
@@ -251,9 +253,9 @@ describe("two RPCs", () => {
     );
   });
 
-  test("on chain 4663 a keeper without a second RPC, START_BLOCK and MAX_FEE_GWEI does not start", async () => {
+  test("on chain 8453 a keeper without a second RPC, START_BLOCK and MAX_FEE_GWEI does not start", async () => {
     const chain = new StubChain();
-    chain.chainId = 4663;
+    chain.chainId = 8453;
     const e = await start({}, {}, chain).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ConfigError);
     expect((e as Error).message).toMatch(/RPC_URL_SECONDARY.*START_BLOCK.*MAX_FEE_GWEI/);

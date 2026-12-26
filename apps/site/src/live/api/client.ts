@@ -229,6 +229,9 @@ export async function listMarkets(
 const baseUnits = (x: unknown): bigint | null =>
   typeof x === "string" && /^[0-9]{1,30}$/.test(x) ? BigInt(x) : null;
 
+export const CHAIN_LATE =
+  "The chain's clock is behind real time. Trading here and signed orders wait until it has caught up.";
+
 // Fixed copy per code. The server's message is never shown: API copy may change.
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return "The request could not be completed.";
@@ -259,6 +262,8 @@ export function errorText(e: unknown): string {
       return "This order needs more gas than the relay allows. Send from your wallet instead.";
     case "RELAY_FEE_CAP":
       return "Network fees are above the relay's limit right now. Try again later, or send from your wallet.";
+    case "CHAIN_TIME_LATE":
+      return CHAIN_LATE;
     case "RATE_LIMITED":
       return "Too many requests. Try again shortly.";
     case "NETWORK":

@@ -56,7 +56,7 @@ import { connect, env, type Route, structured, textOf } from "../support.ts";
 
 const OWNER = addr(0xa1);
 const RECV = addr(0xa3);
-const M1 = addr(0x101); // resolved: 25 USDG claimable
+const M1 = addr(0x101); // resolved: 25 USDC claimable
 const M2 = addr(0x102); // trading: 7 shares of outcome 1
 const M3 = addr(0x103); // listed, never traded by OWNER
 const HALT = 1_800_000_600;
@@ -282,14 +282,14 @@ describe("closari_get_positions from the chain (D34)", () => {
           haltTime: isoTime(HALT),
         },
       ],
-      claimable: [{ market: M1, amount: "25.00 USDG" }],
+      claimable: [{ market: M1, amount: "25.00 USDC" }],
       deferred: [],
-      lp: { balance: "50 LP shares", owedWithdrawal: "0.00 USDG" },
+      lp: { balance: "50 LP shares", owedWithdrawal: "0.00 USDC" },
       staking: { mature: "9 CLSR", pending: "4 CLSR" },
     });
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 1 holding in settled markets; 25.00 USDG claimable now in 1 market.",
+        "[recovery mode] 1 open position, 1 holding in settled markets; 25.00 USDC claimable now in 1 market.",
       ),
     ).toBe(true);
     const blocks = new Set(
@@ -320,13 +320,13 @@ describe("closari_build_claim from the chain (D34)", () => {
     const d = decodeFunctionData({ abi: iLMSRMarketAbi, data: calls[0]?.data as Hex });
     expect([d.functionName, d.args]).toEqual(["claim", [OWNER]]);
     expect(x.display).toEqual({
-      total: "25.00 USDG",
-      perMarket: [{ market: M1, amount: "25.00 USDG" }],
+      total: "25.00 USDC",
+      perMarket: [{ market: M1, amount: "25.00 USDC" }],
       note: expect.any(String),
     });
     expect(x.nextSteps).toEqual([NEXT_STEPS.claim]);
     expect(
-      textOf(r).startsWith("[recovery mode] 1 claim transaction for 25.00 USDG in total."),
+      textOf(r).startsWith("[recovery mode] 1 claim transaction for 25.00 USDC in total."),
     ).toBe(true);
     expect(s.calls.length).toBe(0);
     await s.close();
@@ -357,7 +357,7 @@ describe("closari_build_lp_claim from the chain (D34)", () => {
     expect([c.call.to, c.call.value]).toEqual([CONTRACTS.pool, "0"]);
     const d = decodeFunctionData({ abi: housePoolAbi, data: c.call.data });
     expect([d.functionName, d.args]).toEqual(["claimWithdrawal", [RECV]]);
-    expect(x.display).toMatchObject({ owed: "2.50 USDG" });
+    expect(x.display).toMatchObject({ owed: "2.50 USDC" });
     expect(x.nextSteps).toEqual([RECOVERY_TEXT.lpClaimSend]);
     expect(s.calls.length).toBe(0);
     await s.close();
@@ -430,9 +430,9 @@ describe("closari_build_trade in recovery mode: sells only (D34)", () => {
     expect(q?.args).toEqual([1, 2_000_000n, OWNER]);
     expect(q?.blockNumber).toBe(1_000n);
     expect(x.display).toMatchObject({
-      total: "1.287 USDG",
-      limit: "1.2805 USDG",
-      limitMeaning: "least USDG received, after the fee",
+      total: "1.287 USDC",
+      limit: "1.2805 USDC",
+      limitMeaning: "least USDC received, after the fee",
       deadline: isoTime(HEAD_TS + 120),
       gasLimit: data.direct.gas,
     });
@@ -604,9 +604,9 @@ describe("closari_build_lp_withdraw (D34)", () => {
     });
     expect(x.display).toMatchObject({
       shares: "10 LP shares",
-      minAssets: "9.9002 USDG",
-      expectedAssets: "9.95 USDG",
-      exitFee: "0.05 USDG",
+      minAssets: "9.9002 USDC",
+      expectedAssets: "9.95 USDC",
+      exitFee: "0.05 USDC",
       decimals: RECOVERY_TEXT.lpDecimalsChain,
     });
     // The money goes to somebody else: that is said before anything else.
@@ -653,7 +653,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
       data: (sc(m).data.call as { data: Hex }).data,
     });
     expect(dm.args?.[2]).toBe(500_000n);
-    // 1 share pays 0.995 USDG now: a higher minimum would revert Slippage, so it is refused here.
+    // 1 share pays 0.995 USDC now: a higher minimum would revert Slippage, so it is refused here.
     const high = await run(s, "closari_build_lp_withdraw", {
       owner: OWNER,
       shares: "1",
@@ -682,7 +682,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
       minAssets: "1",
     });
     expect(sc(qm).error?.details?.field).toBe("minAssets");
-    // 10 shares → 9.95 USDG; free cash after the queue is 5 USDG.
+    // 10 shares → 9.95 USDC; free cash after the queue is 5 USDC.
     const short = await run(s, "closari_build_lp_withdraw", {
       owner: OWNER,
       shares: "10",
@@ -997,14 +997,14 @@ describe("closari_recovery_info (D34, §8b)", () => {
       },
     });
     expect(x.display).toMatchObject({
-      claimable: [{ market: M1, amount: "25.00 USDG" }],
-      lpOwed: "1.00 USDG",
+      claimable: [{ market: M1, amount: "25.00 USDC" }],
+      lpOwed: "1.00 USDC",
       lpBalance: "50 LP shares",
       stakeMature: "9 CLSR",
       stakePending: "4 CLSR",
     });
     expect(textOf(r)).toContain(
-      `${OWNER} can claim 25.00 USDG in 1 market, is owed 1.00 USDG by the pool, holds 50 LP shares and has 13 CLSR staked.`,
+      `${OWNER} can claim 25.00 USDC in 1 market, is owed 1.00 USDC by the pool, holds 50 LP shares and has 13 CLSR staked.`,
     );
     await s.close();
   });
@@ -1271,7 +1271,7 @@ describe("Task 11 fix round 1", () => {
     const r = await run(s, "closari_get_positions", { account: OWNER });
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDG claimable now in 1 market.",
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 25.00 USDC claimable now in 1 market.",
       ),
     ).toBe(true);
     await s.close();
@@ -1295,7 +1295,7 @@ describe("final review fixes", () => {
     expect(RECOVERY_TEXT.settledNothing).toBe("nothing to claim (claimed or lost)");
     expect(
       textOf(r).startsWith(
-        "[recovery mode] 1 open position, 0 holdings in settled markets; 0.00 USDG claimable now in 0 markets.",
+        "[recovery mode] 1 open position, 0 holdings in settled markets; 0.00 USDC claimable now in 0 markets.",
       ),
     ).toBe(true);
     await s.close();

@@ -34,7 +34,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const want = { chainId: 31337, factory: A(0xf1), startBlock: 5n, contracts: {} };
     expect(await checkMeta(t.db, want)).toBe("created");
     expect(await checkMeta(t.db, want)).toBe("ok");
-    await expect(checkMeta(t.db, { ...want, chainId: 4663 })).rejects.toBeInstanceOf(
+    await expect(checkMeta(t.db, { ...want, chainId: 8453 })).rejects.toBeInstanceOf(
       MetaMismatchError,
     );
     await expect(checkMeta(t.db, { ...want, factory: A(0xf2) })).rejects.toBeInstanceOf(
@@ -47,7 +47,7 @@ describe.skipIf(noPg())("start-up (spec §6.2)", () => {
     const d = await freshDatabase();
     try {
       const of = (clsr: string | null) => ({
-        chainId: 4663,
+        chainId: 8453,
         factory: A(0xf1),
         startBlock: 5n,
         contracts: { staking: A(0x57), clsr },

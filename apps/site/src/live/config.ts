@@ -8,7 +8,8 @@ export type LiveConfig = {
   apiUrl: string;
   chainId: ChainId;
   rpcUrl: string;
-  /** Asked when `rpcUrl` gives no answer or refuses one: the public nodes of Base limit their rate. */
+  /** Asked when `rpcUrl` gives no answer or refuses one: the public nodes of Base limit their rate. Asked first about a
+   *  transaction, so it has to answer null for a hash that it does not know (chain/client.ts). */
   fallbackRpcUrl: string | null;
   factory: Address;
   explorerUrl: string | null;

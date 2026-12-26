@@ -1,8 +1,8 @@
 // A stock's day waits for a dividend or split step that is still to come, and is listed after it.
 import { afterEach, describe, expect, test } from "bun:test";
-import { calendar, type steps } from "@closari/core";
+import { calendar, chain as core, type leftOut, type steps } from "@closari/core";
 import { createAlerts, jsonLogger } from "@closari/service";
-import { getAddress } from "viem";
+import { type Address, getAddress } from "viem";
 import { loadConfig } from "../../src/config.ts";
 import { createKeeper } from "../../src/keeper.ts";
 import { CLOSE, D, T1, T2 } from "./fixtures.ts";
@@ -26,8 +26,14 @@ afterEach(() => {
   for (const s of stops.splice(0)) s();
 });
 
-async function boot(exDays: steps.ExDay[], tokens = [T1]) {
+async function boot(
+  exDays: steps.ExDay[],
+  tokens = [T1],
+  leftOut?: leftOut.LeftOutLists,
+  views: Record<string, Address> = {},
+) {
   const chain = new StubChain(tokens);
+  for (const [view, token] of Object.entries(views)) chain.views.set(view.toLowerCase(), token);
   stops.push(() => chain.stop());
   const lines: Record<string, unknown>[] = [];
   const log = jsonLogger((l) => lines.push(JSON.parse(l)), "debug");
@@ -40,7 +46,7 @@ async function boot(exDays: steps.ExDay[], tokens = [T1]) {
   };
   const keeper = await createKeeper(
     loadConfig(env, () => {}),
-    { log, alerts, exDays },
+    { log, alerts, exDays, leftOut },
   );
   return {
     chain,
@@ -55,6 +61,7 @@ async function boot(exDays: steps.ExDay[], tokens = [T1]) {
     listed: () => chain.sent.filter((s) => s.call === "listDay"),
     /** Ticks ten minutes apart also bring the alert of a day settled late. */
     keys: () => alerts.sent.map((a) => a.key).filter((x) => !x.startsWith("noDayFinal")),
+    said: (msg: string) => lines.filter((l) => l.msg === msg),
     infos: () => lines.filter((l) => l.msg === "the day waits for the stock's step"),
   };
 }
@@ -86,6 +93,9 @@ describe("a stock's day before a dividend or split step", () => {
   test("without a step ahead the day is listed at once, also when the token does not answer", async () => {
     for (const fails of [false, true]) {
       const k = await boot([]);
+      // What the address stands for was read while it answered. Without that it would not be listed.
+      k.chain.now = -HOUR;
+      await k.until(-60);
       k.chain.tokensFail = fails;
       await k.until(HOUR);
       expect(k.listed()).toHaveLength(1);
@@ -95,6 +105,8 @@ describe("a stock's day before a dividend or split step", () => {
 
   test("on a known ex-day a token that does not answer keeps the day back", async () => {
     const k = await boot([EX]);
+    k.chain.now = -HOUR;
+    await k.until(-60);
     k.chain.tokensFail = true;
     k.apply();
     await k.until(HOUR);
@@ -133,5 +145,73 @@ describe("a stock's day before a dividend or split step", () => {
     await k.until(open - HOUR + 5, 5);
     const missed = () => [...new Set(k.keys().filter((x) => x.startsWith("dayNotListed")))];
     expect(missed()).toEqual([`dayNotListed:${getAddress(T2)}:${FRI}`]);
+  }, 60_000);
+});
+
+describe("a day that is left out, and a stock behind a view", () => {
+  const STOCK = `0x${"5c".repeat(20)}` as Address;
+  const stocks = [{ ticker: "AAA", symbol: "AAAc", token: STOCK, view: null, feed: STOCK }];
+  const LISTS: leftOut.LeftOutLists = {
+    stocks,
+    days: [
+      {
+        ticker: "AAA",
+        day: calendar.isoOf(FRI),
+        reason: "dividend payment",
+        source: "https://example.com",
+        lookedUp: "2026-12-25",
+      },
+    ],
+  };
+  test("the keeper does not list it, says why once, and misses nothing; the other stocks go on", async () => {
+    const k = await boot([], [T1, T2], LISTS, { [T1]: STOCK });
+    await k.until(HOUR);
+    expect(() => k.chain.day(T2, FRI)).not.toThrow();
+    expect(() => k.chain.day(T1, FRI)).toThrow();
+    expect(
+      k.said("the day is not listed: it is on the list of days that are left out"),
+    ).toMatchObject([{ level: "info", dayId: FRI, reason: "dividend payment" }]);
+    // Also in the session itself: that it is not there is no fault.
+    k.chain.now = open - HOUR;
+    await k.until(open + 60, 60);
+    expect(k.keys().filter((x) => x.startsWith("dayNotListed"))).toEqual([]);
+    expect(k.listed()).toHaveLength(1);
+  }, 60_000);
+
+  test("the list of Base leaves NVDA's payment days out, by the stock token behind the view", async () => {
+    const nvda = core.LAUNCH_STOCKS[0]?.token as Address;
+    const { leftOut } = await import("@closari/core");
+    const day = calendar.dayIdOf("2026-12-23");
+    expect(leftOut.leftOut(nvda, day)?.reason).toBe("dividend payment");
+    expect(leftOut.leftOut(nvda, day + 1)).toBeNull();
+  });
+});
+
+describe("a multiplier that changes with nothing scheduled", () => {
+  const STOCK = `0x${"5c".repeat(20)}` as Address;
+  test("a split: the day waits until the feed has written since, and the change is reported once", async () => {
+    const k = await boot([], [T1], undefined, { [T1]: STOCK });
+    k.chain.now = -HOUR;
+    await k.until(-1_800);
+    k.chain.stepMultiplier(STOCK, 8n * E18);
+    k.chain.round = CLOSE - 2 * HOUR;
+    await k.until(HOUR);
+    expect(k.listed()).toEqual([]);
+    expect(k.keys().filter((x) => x.startsWith("multiplierChanged"))).toHaveLength(1);
+    expect(k.keys()).toContain(`${HELD}:feed`);
+    k.chain.round = CLOSE + HOUR;
+    await k.until(HOUR + 60, 5);
+    expect(k.listed()).toHaveLength(1);
+  }, 60_000);
+
+  test("a dividend is smaller than the feed's own step: it is reported, and the next day is listed", async () => {
+    const k = await boot([], [T1], undefined, { [T1]: STOCK });
+    k.chain.now = -HOUR;
+    await k.until(-1_800);
+    k.chain.stepMultiplier(STOCK, 1_000_700_000_000_000_000n);
+    k.chain.round = CLOSE - 2 * HOUR;
+    await k.until(HOUR);
+    expect(k.listed()).toHaveLength(1);
+    expect(k.keys().filter((x) => x.startsWith("multiplierChanged"))).toHaveLength(1);
   }, 60_000);
 });

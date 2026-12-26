@@ -38,9 +38,9 @@ export type ApiConfig = {
   relayPerAccountDay: number;
   /** Relays of one connection a UTC day, over all accounts. */
   relayPerConnectionDay: number;
-  /** The least cost of a relayed buy before its fee, in USDG base units. */
+  /** The least cost of a relayed buy before its fee, in USDC base units. */
   relayMinGross: bigint;
-  /** The least deposit into the pool of anybody but the team, in USDG base units. */
+  /** The least deposit into the pool of anybody but the team, in USDC base units. */
   poolMinDeposit: bigint;
   relayDailyMax: number;
   relayMaxGas: bigint;
@@ -88,7 +88,7 @@ export function loadApiConfig(env: Record<string, string | undefined>): ApiConfi
   const relayDailyMax = r.int("RELAY_DAILY_MAX", 500, 1);
   const relayMaxGas = r.big("RELAY_MAX_GAS", RELAY_MAX_GAS_DEFAULT) ?? RELAY_MAX_GAS_DEFAULT;
   if (relayMaxGas < 21_000n) r.problems.push("RELAY_MAX_GAS must be at least 21000");
-  // 7150 would mean 0.00715 USDG: an amount under 1 USDG is taken for one that lacks its six decimals.
+  // 7150 would mean 0.00715 USDC: an amount under 1 USDC is taken for one that lacks its six decimals.
   const cfg: ApiConfig = {
     databaseUrl: r.postgres("DATABASE_URL"),
     rpcUrl: r.req("RPC_URL"),
