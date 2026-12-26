@@ -161,7 +161,16 @@ describe("the text of a failure, written by the node or the contract", () => {
       expect(tries[3]).toContain(`${lead}, request 3 to <url>`);
       for (const text of [...k.lines, ...k.posts]) {
         expect(text).not.toContain("k3yS3cr3tValue");
-        expect(text.length).toBeLessThan(1_500);
+        // The node wrote 10,000 of them.
+        expect(text).not.toContain("x".repeat(400));
+      }
+      for (const line of k.lines) expect(line.length).toBeLessThan(1_500);
+      // A post has our own words three times, for each kind of chat. The sentence about the day is one for people, without a word
+      // of the node's.
+      for (const post of k.posts) {
+        const { code: what, content } = JSON.parse(post) as { code: string; content: string };
+        expect(content.length).toBeLessThan(1_000);
+        if (what === "noDayFinal") expect(content).not.toMatch(/xxx|request \d/);
       }
       const keys = k.alerts.sent.map((a) => a.key).filter((x) => x.startsWith("action:"));
       expect(keys).toEqual(alerted);

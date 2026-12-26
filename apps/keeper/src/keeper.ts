@@ -100,7 +100,11 @@ export type Keeper = {
 const whyNotSettled = (r: ExecResult): string => {
   if (r.noRound) return "its price feed has no round at or before the bell, or does not answer";
   const name = /^\w+/.exec(r.errorName ?? "")?.[0];
-  return name ? `the settlement is refused (${name})` : "the settlement could not be sent";
+  if (!name) return "the settlement could not be sent";
+  // "Error" alone is a revert with a text; RpcRequestError, TimeoutError and their like are the node's.
+  return name !== "Error" && name.endsWith("Error")
+    ? `the node did not take the settlement (${name})`
+    : `the settlement is refused (${name})`;
 };
 
 export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}): Promise<Keeper> {
