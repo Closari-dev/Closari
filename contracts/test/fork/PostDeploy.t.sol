@@ -29,7 +29,7 @@ contract PostDeployTest is Test, DeployedChecks {
             require(!vm.envOr("REQUIRE_DEPLOYMENT", false), missing);
             return;
         }
-        vm.createSelectFork(rpc); // the newest block: FORK_BLOCK may lie before the deploy
+        vm.createSelectFork(rpc); // the newest block: FORK_BLOCK_8453 may lie before the deploy
         inputJson = vm.readFile("launch/input.json");
         deployedJson = vm.readFile(file);
     }

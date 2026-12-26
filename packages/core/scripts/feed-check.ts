@@ -3,14 +3,16 @@
 // aggregator() non-zero, phaseAggregators(phaseId()) == aggregator(); C16), its current aggregator agrees with it (the
 // same latest round, phase prefix removed, and answer), and its latest answer is positive, fits int64 and passes the
 // listing scale guard (20 to 1,000,000 ticks, spec §8) and, when a closes file from the replay dataset is given, lies
-// within a factor of 2 of that last close. Failing any check blocks launch. The 4663 aggregators answer direct reads
-// (they are not access-gated): reported, not a failure, since Closari reads only through the proxy.
+// within a factor of 2 of that last close. Failing any check blocks launch. Base's aggregators answer an account and refuse
+// other contracts: reported, not a failure, since Closari reads only through the proxy.
 //
-// The proxy must also be a standard one (spec §4.1, C31). A 4663 aggregator (DualAggregator 1.0.0) serves two proxies and
+// The proxy must also be a standard one (spec §4.1, C31). Chainlink's DualAggregator serves two proxies and
 // holds the address of its SVR proxy as an immutable in its runtime code; it hides new rounds from that proxy until its
 // cutoff time has passed. A configured proxy whose own address is in its aggregator's code is that SVR proxy: a failure.
 //
-// Usage: RPC_4663=<url> bun run --cwd packages/core feed-check [--closes <file>]
+// The stocks are all of contracts/config/assets.8453.json: the launch's and the ones that join later, each with its own step.
+//
+// Usage: RPC_8453=<url> bun run --cwd packages/core feed-check [--closes <file>]
 // where the file maps tickers to their last close in token terms, 8 decimals: { "NVDA": "18812000000", ... }.
 //
 // It also pins two facts the close rule relies on (spec §4.1, §4.2), per feed: the latest round's `updatedAt` is the
@@ -28,10 +30,11 @@ import {
   parseAbi,
   parseAbiItem,
 } from "viem";
+import { BASE } from "../src/chain.ts";
 import { isRevert } from "../src/proof/reader.ts";
 import { hideUrl, safeErrorText } from "./safe-error.ts";
 
-/** The launch tick ($0.50) from `contracts/config/assets.4663.json`, the default for the scale guard. */
+/** 0.50 USD, the strike step of most stocks. The command takes each stock's own. */
 export const LAUNCH_TICK_PRICE8 = 50_000_000n;
 
 const INT64_MAX = (1n << 63n) - 1n;
@@ -105,7 +108,7 @@ export function checkFeed(
   const notMeasured: string[] = [];
   const notes: string[] = [];
   if (f.decimals !== 8) problems.push(`decimals ${f.decimals}, expected 8`);
-  if (f.description !== `RH${ticker} / USD` && f.description !== `Robinhood ${ticker} / USD`)
+  if (f.description !== `Coinbase ${ticker}` && f.description !== `Coinbase ${ticker} / USD`)
     problems.push(`description "${f.description}" does not name ${ticker}`);
   if (f.accessController.toLowerCase() !== ZERO)
     problems.push(`access controller ${f.accessController} is set`);
@@ -317,7 +320,12 @@ export async function checkRounds(
   }
 
   // The blocks stamped exactly updatedAt; the round's AnswerUpdated event must be in one of them.
-  const from = await lowestBlockAfter(client, updatedAt, 0n, head.number, true);
+  // Back from the head, doubling, to a block stamped earlier: a public node refuses the oldest blocks.
+  let back = 1n;
+  while (back < head.number && (await blockTime(client, head.number - back)) >= updatedAt)
+    back *= 2n;
+  const early = back < head.number ? head.number - back : 0n;
+  const from = await lowestBlockAfter(client, updatedAt, early, head.number, true);
   // A few blocks share a second: step forward, doubling, to a block stamped later, then search back.
   let upper = from + 1n;
   while (upper < head.number && (await blockTime(client, upper)) <= updatedAt)
@@ -376,29 +384,38 @@ async function main(rpc: string): Promise<number> {
     "..",
     "contracts",
     "config",
-    "assets.4663.json",
+    "assets.8453.json",
   );
   const cfg = JSON.parse(readFileSync(cfgPath, "utf8")) as {
-    tickers: string[];
-    tickPrice8: number;
+    tickPrice8: Record<string, number>;
     assets: Record<string, { clFeed?: Address }>;
   };
-  const tick = BigInt(cfg.tickPrice8);
   const closes = closesPath
     ? (JSON.parse(readFileSync(closesPath, "utf8")) as Record<string, string>)
     : undefined;
-  const client = createPublicClient({ transport: http(rpc) });
+  const client = createPublicClient({ transport: http(rpc, { retryCount: 5, retryDelay: 500 }) });
+  const id = await client.getChainId();
+  if (id !== BASE.id) {
+    console.error(`RPC_8453 is a node of chain ${id}, not of Base (${BASE.id})`);
+    return 1;
+  }
   let failed = 0;
-  for (const t of cfg.tickers) {
-    const feed = cfg.assets[t]?.clFeed;
-    if (!feed) {
-      console.error(`${t}: no clFeed in contracts/config/assets.4663.json`);
+  for (const [t, { clFeed: feed }] of Object.entries(cfg.assets)) {
+    const step = cfg.tickPrice8[t];
+    if (!feed || !step) {
+      console.error(`${t}: no clFeed or no tickPrice8 in contracts/config/assets.8453.json`);
       failed++;
       continue;
     }
     const close = closes?.[t];
     const facts = await readFacts(client, feed);
-    const r = checkFeed(t, feed, facts, close === undefined ? undefined : BigInt(close), tick);
+    const r = checkFeed(
+      t,
+      feed,
+      facts,
+      close === undefined ? undefined : BigInt(close),
+      BigInt(step),
+    );
     const rounds = await checkRounds(client, feed, facts.aggregator);
     const problems = [...r.problems, ...rounds.problems];
     const notMeasured = [...r.notMeasured, ...rounds.notMeasured];
@@ -413,9 +430,9 @@ async function main(rpc: string): Promise<number> {
 }
 
 if (import.meta.main) {
-  const rpc = process.env.RPC_4663;
+  const rpc = process.env.RPC_8453;
   if (!rpc) {
-    console.error("RPC_4663 is not set");
+    console.error("RPC_8453 is not set");
     process.exit(1);
   }
   hideUrl(rpc);

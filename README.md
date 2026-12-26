@@ -305,10 +305,10 @@ Checks (as CI runs them; it also scans the history for secrets with gitleaks):
     bun run site:build && bun run site:check
     bun run site:e2e                                # Playwright on anvil
 
-Fork tests run against Base (8453). `RPC_8453` defaults to the public RPC, which serves state only for
-recent blocks, so `FORK_BLOCK` (a pinned block) needs an archive RPC; without it the tests run at `latest`.
+Fork tests run against Base (8453) and need `RPC_8453`. Without `FORK_BLOCK_8453` they run on a block of a few seconds ago; an
+older one needs an archive RPC. A suite that skips is a failure, except the tests that `scripts/checks/run-fork.ts` names.
 
-    RPC_8453=<archive rpc> FORK_BLOCK=<block> bun run contracts:test:fork
+    RPC_8453=<rpc> [FORK_BLOCK_8453=<block>] bun run contracts:test:fork
 
 Local deploy (anvil only; mocks are never deployed to 8453). The script refuses unless `CLOSARI_LOCAL_DEPLOY=true`
 and the RPC is an anvil node (31337, or an anvil fork of 8453):

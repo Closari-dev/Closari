@@ -202,18 +202,20 @@ The checklists are written against the candidate commit and re-checked against t
 
 Amended by the Chainlink settlement design (§13.3): the Pyth fixtures, feed ids and the Hermes fork day are void.
 
-- **Feed checks (D10).** `bun run --cwd packages/core feed-check` reads `config/assets.4663.json` and checks, for
+- **Feed checks (D10).** `bun run --cwd packages/core feed-check` reads `config/assets.8453.json` and checks, for
   each asset's proxy: `decimals() == 8`, `description()` names the ticker, `accessController() == 0`, the proxy
   shape (`phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), the aggregator
   agreeing with its proxy (the same latest round, phase prefix removed, and answer), and a latest answer that is
-  positive, fits `int64` and passes the listing scale guard. The 4663 aggregators are not access-gated: open direct
-  reads are reported, not a failure, since Closari reads only through the proxy. It also reads the aggregator's runtime
+  positive, fits `int64` and passes the listing scale guard at the stock's own step. Base's aggregators answer an account and
+  refuse other contracts: reported, not a failure, since Closari reads only through the proxy. It also reads the aggregator's runtime
   code at the same block: an aggregator hides new rounds from its SVR proxy until a cutoff has passed and holds that
   proxy's address as an immutable, so a configured proxy whose own address is in the code fails the check, and any
   other is noted as a standard proxy (Chainlink settlement design §4.1, C31). With `--closes <file>` (the replay
   dataset's last closes) it also checks that the latest answer lies within a factor of 2 of that close; without the
   file that item is reported as not measured. It runs in CI's fork job. Failing it blocks launch.
-- **Token pin (D9).** `scan` runs on a host that reaches 4663 (the shared host, or a `workflow_dispatch` job that
+- **Token pin (D9), until 2026-12-26.** On Base there is no factory log to pin: `bun run scripts/checks/coinbase-list.ts` compares
+  the known tokens with Coinbase's public list every night, `probe` asks Base's B20 factory about each, and the pin file and
+  the scan are gone. As it was on Robinhood Chain: `scan` runs on a host that reaches 4663 (the shared host, or a `workflow_dispatch` job that
   uploads the file as an artefact). The new `4663-assets.json` is committed from the maintainer's machine. The
   launch symbols, the beacon, its implementation and the proxy codehash must be unchanged; any change stops M8 and
   is reported, since the allow-list takes the codehash as an immutable (T7).
@@ -357,7 +359,8 @@ pool's simulated result is not part of it.
   and void reason; strikes chained across days; the share decided at the open; report rendering; the skip messages.
 - Synthetic end to end in CI: generate, run layers 1 and 2, compare with zero mismatches, and a deliberately
   altered reference output that the comparison must catch.
-- The fork replay of one real day runs in the fork job when `RPC_4663_ARCHIVE` is set; it skips otherwise.
+- The fork replay of one real day runs with `bun run replay fork <id>`, which sets `RPC_8453_ARCHIVE`; in the fork job it skips. The
+  other skips there are named one by one in `scripts/checks/run-fork.ts`, and any other is a failure.
 
 ## 7. Services hardening (M8b)
 
@@ -490,7 +493,7 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   `...Env` field when it has an underscore and no part of 20 or more characters that mixes letters and digits. In a backup
   target, `user@host:/path` passes, with or without `sftp:`, `scp:`, `ssh:` or `rsync:` before it; with a password it does not.
 - **Rules.** Fees, bounties, pool limits, template, tie band and volatility within the contracts' bounds; token, feed and
-  tick as pinned in `contracts/config/assets.4663.json`; canary budgets at or below the launch budgets; one budget for
+  tick as pinned in `contracts/config/assets.8453.json`; canary budgets at or below the launch budgets; one budget for
   every market of a stock, since a pool between two limits would list a day without its larger markets; the signed fee split
   equal to the code's; and:
   - the timelock has two delays: `launchDelaySeconds`, 1 hour to 48 hours, from the setup batch on, and `delaySeconds`, 48
@@ -587,14 +590,14 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
 `bun run launch:deploy` runs it. Solidity never reads the manifest: `scripts/launch/input.ts` checks it and writes the values the
 scripts need, with the manifest's sha256, to `contracts/launch/input.json` (git-ignored).
 
-- **Refuses** unless: the chain id is 4663; `input.json` has the sha256 of the manifest as it is now; the sender is the
+- **Refuses** unless: the chain id is 8453; `input.json` has the sha256 of the manifest as it is now; the sender is the
   manifest's deployer and its nonce is 0; the staking deployer's nonce is 0; both timelock delays are within the manifest's
-  rules; every multisig passes D23 and is a plain Safe (below); USDG, Permit2 and the beacon have the code hashes pinned in
-  `contracts/config/chain.4663.json`; NVDA and every launch stock have the pinned proxy code; each Chainlink proxy passes the
+  rules; every multisig passes D23 and is a plain Safe (below); USDC, Permit2 and Coinbase's oracle registry have the code hashes pinned in
+  `contracts/config/chain.8453.json`; NVDA and every launch stock have the one-byte code of a B20 token; each Chainlink proxy passes the
   checks of `setAsset` and D10 (the factor of 2 against the replay's last close stays with `feed-check --closes`); and, once
   $CLSR is in the manifest, the token has code, 18 decimals, a supply and the manifest's symbol, and delivers the exact amount
   in a `transferFrom` and a `transfer` of the holder's whole balance, tried on a state that is dropped.
-- **A plain Safe.** The proxy and implementation code is that of Safe 1.3.0, 1.4.1 or 1.5.0 (`contracts/config/chain.4663.json`),
+- **A plain Safe.** The proxy and implementation code is that of Safe 1.3.0, 1.4.1 or 1.5.0 (`contracts/config/chain.8453.json`),
   with no module, no guard for transactions or modules, and no fallback handler or one of Safe's own. Whoever creates a Safe
   can add these, and nonce, owners and threshold do not show it. A module acts without signatures. A Safe passes unknown calls
   on to its handler as the caller, so with the timelock as the handler anybody could propose.

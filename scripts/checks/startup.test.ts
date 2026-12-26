@@ -27,7 +27,7 @@ const DB_URL = "DATABASE_URL must be a postgres://";
 
 const envOf = (u: Urls): Record<string, string> => ({
   RPC_URL: u.rpc,
-  RPC_4663: u.rpc,
+  RPC_8453: u.rpc,
   DATABASE_URL: u.db,
   FACTORY_ADDRESS: CONTRACT,
   START_BLOCK: "1",
@@ -86,6 +86,7 @@ describe("a failed start prints no RPC key, database password or signer key", ()
     ["db:migrate", "packages/db/scripts/migrate.ts", [], "migrate: ", DB_URL],
     ["the chain probe", "packages/core/scripts/chain-probe.ts", [], "chain probe failed"],
     ["the feed check", "packages/core/scripts/feed-check.ts", [], "feed-check failed"],
+    ["the fork suites", "scripts/checks/run-fork.ts", [], "fork suites failed to start"],
   ] as [string, string, string[], string, string?][])(
     "%s",
     async (_, file, args, says, ofMalformed = says) => {
@@ -133,23 +134,6 @@ describe("a failed start prints no RPC key, database password or signer key", ()
     },
     120_000,
   );
-
-  // It tries a network error again for four minutes; an answer of 400 ends it at once, and viem's error for that
-  // holds the URL too.
-  test("the token scan", async () => {
-    const refusing = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response("no", { status: 400 }),
-    });
-    try {
-      const rpc = `http://127.0.0.1:${refusing.port}/v2/${RPC_KEY}`;
-      const env = envOf({ ...CLOSED, rpc });
-      await expectRefusal("packages/core/scripts/scan-tokens.ts", ["--check"], env, "scan failed");
-    } finally {
-      refusing.stop(true);
-    }
-  }, 120_000);
 
   test.each(["apps/mcp/src/stdio.ts", "apps/mcp/src/main-http.ts"])(
     "%s, with a URL that does not parse",

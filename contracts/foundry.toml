@@ -69,9 +69,6 @@ seed = "0x4d32"
 runs = 32
 depth = 100
 
-[rpc_endpoints]
-rh = "${RPC_4663}"
-
 [fmt]
 line_length = 120
 sort_imports = true

@@ -19,7 +19,7 @@ import {
 } from "../scripts/feed-check.ts";
 import { safeErrorText } from "../scripts/safe-error.ts";
 
-const FEED = "0x379EC4f7C378F34a1B47E4F3cbeBCbAC3E8E9F15" as Address;
+const FEED = "0x04689a41629776563E6822F76f2e57D148d28513" as Address;
 const AGG = "0x00000000000000000000000000000000000a6600" as Address;
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const PHASE1 = 1n << 64n;
@@ -58,7 +58,7 @@ const nodeFailure = (functionName: Read) => {
 
 const good = (over: Partial<FeedFacts> = {}): FeedFacts => ({
   decimals: 8,
-  description: "RHNVDA / USD",
+  description: "Coinbase NVDA",
   accessController: ZERO,
   aggregator: AGG,
   phaseId: 1,
@@ -77,16 +77,18 @@ describe("D10 feed check", () => {
     const r = checkFeed("NVDA", FEED, good());
     expect(r.problems).toEqual([]);
     expect(r.notMeasured).toHaveLength(1);
-    expect(checkFeed("NVDA", FEED, good({ description: "Robinhood NVDA / USD" })).problems).toEqual(
+    expect(checkFeed("NVDA", FEED, good({ description: "Coinbase NVDA / USD" })).problems).toEqual(
       [],
     );
   });
 
   test("each failing fact is named", () => {
     expect(checkFeed("NVDA", FEED, good({ decimals: 18 })).problems[0]).toContain("decimals 18");
-    expect(checkFeed("NVDA", FEED, good({ description: "RHTSLA / USD" })).problems[0]).toContain(
-      "does not name NVDA",
-    );
+    // Another stock, the feed that runs all day, and the old chain's names.
+    for (const description of ["Coinbase TSLA", "Coinbase NVDA (24/7)", "RHNVDA / USD"])
+      expect(checkFeed("NVDA", FEED, good({ description })).problems[0]).toContain(
+        "does not name NVDA",
+      );
     expect(checkFeed("NVDA", FEED, good({ accessController: AGG })).problems[0]).toContain(
       "access controller",
     );
@@ -199,7 +201,7 @@ describe("D10 feed check", () => {
 
   const proxyValues: Record<string, unknown> = {
     decimals: 8,
-    description: "RHNVDA / USD",
+    description: "Coinbase NVDA",
     accessController: ZERO,
     aggregator: AGG,
     phaseId: 1,
@@ -318,7 +320,7 @@ describe("errors print without the RPC URL", () => {
     const proc = Bun.spawn(
       ["bun", "run", join(import.meta.dir, "..", "scripts", "feed-check.ts")],
       {
-        env: { ...process.env, RPC_4663: `http://127.0.0.1:1/v2/${key}` },
+        env: { ...process.env, RPC_8453: `http://127.0.0.1:1/v2/${key}` },
         stdout: "pipe",
         stderr: "pipe",
       },

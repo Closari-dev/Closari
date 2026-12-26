@@ -1,5 +1,5 @@
 // What a chain script or the proof verifier may print or store about an error. A viem error's message and cause
-// carry the request URL, and an RPC URL can hold an API key (CI's RPC_4663 secret): use only the short message, or
+// carry the request URL, and an RPC URL can hold an API key (CI's RPC_8453 secret): use only the short message, or
 // the error's name, never the message or the cause, and blank anything that still looks like a URL.
 
 /** A shorter part of a path or query is an ordinary word such as "v2" or "rpc". A key is longer. */
