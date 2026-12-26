@@ -87,7 +87,7 @@ export const ALERT_CODES = {
     meaning:
       "A day has no result 7 minutes after the bell, 2 minutes after settlement opened. That holds up every stock: while a traded market of the day is open, the factory takes no new day from anybody. If nobody can settle it, the keeper goes on by itself two hours after the bell (18:00 ET, 15:00 on an early close): it voids the day (NO_PRICE), sweeps it and lists all stocks.",
     action:
-      "Read in the alert why the day cannot be settled, and if it is the keeper's own fault, call settleClose from any funded account within 2 hours of the bell; if the price feed does not answer, tell the traders that the day will be void, and check after 18:05 ET that all stocks are listed.",
+      "If the keeper itself is at fault, call settleClose from any funded account within 2 hours of the bell; if the price feed is silent, tell the traders that the day will be void, and check after 18:05 ET that all stocks are listed.",
   },
   lateSettlement: {
     severity: "critical",
