@@ -10,7 +10,6 @@ import { dirname, join, relative } from "node:path";
 import { type Address, getAddress, getContractAddress, isAddress, isAddressEqual } from "viem";
 import { CHAIN_ID } from "./chain.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
-import { sha256Of } from "./sha256.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
 export const CONTRACTS_DIR = join(import.meta.dir, "../../contracts");
@@ -61,11 +60,6 @@ export type Prediction = {
   addresses: Addresses;
   /** They follow from the code and the stocks, so `predict` alone does not know them. */
   views?: Views;
-  /**
-   * The sha256 of the manifest's file. The depositor and the guardian are fixed for good by the deploy, so it takes no other file
-   * than the one that was reviewed with the addresses.
-   */
-  manifestSha256?: string;
 };
 
 export const isCreated = (step: Step): step is Created => step !== "timelockInitialize";
@@ -119,22 +113,6 @@ export function predictions(m: CompleteManifest, spare: string | undefined): Pre
   return [main, predict(getAddress(spare), stakingDeployer)];
 }
 
-/**
- * Each prediction with the hash of its manifest. The spare deployer's is the same file with only the deployer's address
- * replaced, so somebody who has to change to it changes exactly that.
- */
-export const withManifest = (all: readonly Prediction[], text: string): Prediction[] => {
-  const { deployer } = JSON.parse(text) as { deployer: string };
-  return all.map((p) => ({
-    ...p,
-    manifestSha256: sha256Of(
-      isAddressEqual(p.deployer, deployer as Address)
-        ? text
-        : text.replaceAll(deployer, p.deployer),
-    ),
-  }));
-};
-
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -145,16 +123,14 @@ if (import.meta.main) {
     const argv = process.argv.slice(2);
     const at = argv.indexOf("--spare");
     const [, spare = ""] = at < 0 ? [] : argv.splice(at, 2);
-    const file = argv[0] ?? process.env.LAUNCH_MANIFEST ?? "";
-    const { manifest } = readManifest(file || undefined);
+    const { manifest, hash } = readManifest(argv[0]);
     // Only this command needs a build, and stock-views.ts needs this module first.
     const { withViews } = await import("./stock-views.ts");
-    const own = await withViews(predictions(manifest, at < 0 ? undefined : spare), manifest);
-    const all = withManifest(own, readFileSync(file, "utf8"));
+    const all = await withViews(predictions(manifest, at < 0 ? undefined : spare), manifest);
     const path = predictedPath(process.env);
     writeJson(path, all);
     say(JSON.stringify(all, null, 2));
-    say(`manifest       sha256 ${all[0]?.manifestSha256}: the deploy takes this file and no other`);
+    say(`manifest       sha256 ${hash.slice(2)}: compare it with the one that the deploy shows`);
     say(`wrote contracts/${relative(CONTRACTS_DIR, path).replaceAll("\\", "/")}`);
   } catch (e) {
     complain(errorText(e));

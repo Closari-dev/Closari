@@ -53,7 +53,6 @@ import {
   STEPS,
   sameAddresses,
   samePrediction,
-  withManifest,
 } from "./predict.ts";
 import {
   checkHistory,
@@ -66,7 +65,6 @@ import {
   stepInput,
 } from "./progress.ts";
 import { creationFault } from "./safe.ts";
-import { sha256Of } from "./sha256.ts";
 import { completeJson, type RawManifest, synthetic, syntheticManifest } from "./testing.ts";
 
 const address = (byte: number) => synthetic(byte) as Address;
@@ -233,19 +231,6 @@ test("a spare deployer has a prediction of its own beside the manifest's", () =>
   expect(() => predictions(m, "")).toThrow("address of a fresh account");
 });
 
-test("each prediction names its manifest's file, and the spare one the same file with the other deployer", () => {
-  const m = syntheticManifest() as CompleteManifest;
-  const spare = address(0x91);
-  const text = `${JSON.stringify(m, null, 2)}\n`;
-  const [main, other] = withManifest(predictions(m, spare), text) as [Prediction, Prediction];
-  expect(main.manifestSha256).toBe(sha256Of(text));
-  // Whoever has to take the spare deployer changes the address in the file and nothing else.
-  const changed = text.replace(m.deployer, spare);
-  expect(changed).not.toBe(text);
-  expect(other.manifestSha256).toBe(sha256Of(changed));
-  expect(sha256Of("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-});
-
 describe("a broadcast to the live chain", () => {
   // Accounts as real ones look: a made-up one is refused.
   const { pool, oracle } = PREDICTED.addresses;
@@ -270,26 +255,6 @@ describe("a broadcast to the live chain", () => {
       expect(problem({ changed: `?? contracts/deployments/${name}.json` })).toBeNull();
     const predicted = "?? contracts/deployments/8453.predicted.json";
     expect(problem({ changed: predicted })).toContain("commit this");
-  });
-
-  test("takes no other manifest than the reviewed one, also when it gives the same addresses", () => {
-    const [ownFile, otherFile] = ["a1".repeat(32), "b2".repeat(32)] as const;
-    const says = (reviewed: string | undefined, sent: string | undefined) =>
-      liveProblem(
-        ["--ledger"],
-        { ...real, ...(sent ? { manifestSha256: sent } : {}) },
-        {
-          ...repository,
-          predictions: [{ ...real, ...(reviewed ? { manifestSha256: reviewed } : {}) }],
-        },
-      );
-    expect(says(ownFile, ownFile)).toBeNull();
-    const refused = says(ownFile, otherFile);
-    expect(refused).toContain("this is not the manifest that was reviewed with the addresses");
-    for (const hash of [ownFile, otherFile]) expect(refused).toContain(hash);
-    expect(says(undefined, otherFile)).toContain("8453.predicted.json has none");
-    // The staking contract follows later, with a manifest that has $CLSR.
-    expect(says(ownFile, undefined)).toBeNull();
   });
 
   test("needs the phrase, typed in full; it names what is sent", () => {

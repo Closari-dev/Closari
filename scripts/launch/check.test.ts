@@ -37,7 +37,6 @@ import {
 } from "./testing.ts";
 
 const HASH = "b2".repeat(32); // the report that the synthetic manifest signs
-const MANIFEST_HASH = "c3".repeat(32);
 const TREE = "7e".repeat(20);
 /** Accounts as real ones look: a made-up one is refused in the prediction. */
 const real = (nonce: bigint) => getContractAddress({ from: `0x${"11".repeat(20)}`, nonce });
@@ -108,7 +107,6 @@ const siteOf = (of: LaunchManifest): SiteFacts => ({
 const world = (change: Partial<Offline> = {}): Offline => ({
   site: siteOf(change.manifest ?? m),
   now: Date.UTC(2026, 11, 28) / 1_000,
-  manifestSha256: MANIFEST_HASH,
   ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
   headers: new Map([
     ["src/A.sol", "BUSL-1.1"],
@@ -119,7 +117,7 @@ const world = (change: Partial<Offline> = {}): Offline => ({
     predictions: [
       {
         ...predict(m.deployer, m.clsr.stakingDeployer),
-        ...{ views: VIEWS, manifestSha256: MANIFEST_HASH },
+        views: VIEWS,
       },
     ],
   },
@@ -246,11 +244,6 @@ describe("before the deploy", () => {
         /cannot read a review report/,
       ],
       ["prediction", { repository: { ...world().repository, predictions: [] } }, /launch:predict/],
-      [
-        "prediction",
-        { manifestSha256: HASH },
-        /made with another manifest, sha256 (c3){32}, and this one is (b2){32}/,
-      ],
       [
         "prediction",
         {

@@ -229,8 +229,6 @@ export type Offline = {
   /** Unix seconds. */
   now: number;
   manifest: LaunchManifest;
-  /** The sha256 of its file; null when it comes from no file. */
-  manifestSha256: string | null;
   reports: readonly Report[];
   /** Git's names for contracts/src as this commit has it: with the licence, and as it was reviewed (licence.ts). */
   contractsTrees: readonly string[];
@@ -243,7 +241,6 @@ const licenceOf = (m: LaunchManifest, { headers, licenceText }: Offline): string
   const { spdx } = m.signoffs.licence;
   return isPlaceholder(spdx) ? "no licence is chosen" : licenceProblem(spdx, headers, licenceText);
 };
-const sameAccount = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
 export async function offlineFindings(world: Offline): Promise<Finding[]> {
   const { manifest: m, repository } = world;
   const problems = manifestProblems(m).map(
@@ -260,9 +257,6 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
         predict(m.deployer as `0x${string}`, m.clsr.stakingDeployer as `0x${string}`),
       ),
     );
-  const reviewed = repository.predictions.find((p) => sameAccount(p.deployer, m.deployer));
-  const isOther =
-    world.manifestSha256 !== null && reviewed?.manifestSha256 !== world.manifestSha256;
   const viewless = repository.predictions.some((p) =>
     Object.keys(m.assets).some((ticker) => !p.views?.[ticker]),
   );
@@ -299,9 +293,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       "tooling",
       predictionsProblem(repository.predictions) ??
         (isPredicted && !viewless
-          ? isOther
-            ? `it was made with another manifest, sha256 ${reviewed?.manifestSha256 ?? "unknown"}, and this one is ${world.manifestSha256}: take that file, or bun run launch:predict again`
-            : null
+          ? null
           : "bun run launch:predict, review the addresses, commit them"),
     ),
     item(
@@ -312,7 +304,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
   ];
 }
 
-export function readOffline(manifest: LaunchManifest, path?: string): Offline {
+export function readOffline(manifest: LaunchManifest): Offline {
   const reports = join(ROOT, "replay/reports");
   const git = Bun.spawnSync(["git", "rev-parse", "HEAD:contracts/src"], { cwd: ROOT });
   const tree = git.exitCode === 0 ? git.stdout.toString().trim() : "unknown";
@@ -322,7 +314,6 @@ export function readOffline(manifest: LaunchManifest, path?: string): Offline {
   return {
     now: Math.floor(Date.now() / 1_000),
     manifest,
-    manifestSha256: path ? sha256Of(readFileSync(path)) : null,
     reports: (existsSync(reports) ? readdirSync(reports) : [])
       .filter((name) => name.endsWith(".json"))
       .map((name) => {
@@ -638,7 +629,7 @@ if (import.meta.main) {
     await runCommand(async () => {
       const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
-      const findings = await offlineFindings(readOffline(loadManifest(path), path));
+      const findings = await offlineFindings(readOffline(loadManifest(path)));
       say(`manifest       sha256 ${sha256Of(readFileSync(path))}`);
       if (!parsed.live)
         findings.push(

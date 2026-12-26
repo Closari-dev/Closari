@@ -206,16 +206,28 @@ export function allCalls(transactions: readonly Transaction[]): timelock.Timeloc
     return [{ to, value: 0n, data }];
   });
 }
-/** The days on which a file sets other trading hours than the calendar of this checkout has. */
+/**
+ * The days on which a file sets other trading hours than the calendar of this checkout has. `mayClose`: a correction takes days
+ * off that are beyond the manifest's quarters. On a closed day nobody trades, and the file's words name each one.
+ */
 export function calendarFaults(
   transactions: readonly Transaction[],
   { calendar: at }: Pick<Addresses, "calendar">,
+  mayClose = false,
 ): string[] {
   const found = allCalls(transactions).flatMap(({ to, data }) => {
     if (!isAddressEqual(to, at)) return [];
     try {
       const { functionName, args } = decodeFunctionData({ abi: exchangeCalendarAbi, data });
-      return functionName === "setSessions" ? timelock.sessionFaults(...args) : [];
+      if (functionName !== "setSessions") return [];
+      const [days, sessions] = args;
+      if (!mayClose || days.length !== sessions.length)
+        return timelock.sessionFaults(days, sessions);
+      const isOpen = (i: number) => sessions[i]?.openTs !== 0n || sessions[i]?.closeTs !== 0n;
+      return timelock.sessionFaults(
+        days.filter((_, i) => isOpen(i)),
+        sessions.filter((_, i) => isOpen(i)),
+      );
     } catch {
       return ["a call to the calendar that cannot be read"];
     }

@@ -31,7 +31,7 @@ import {
 } from "./batch.ts";
 import { CHAIN_ID, checkChain, RPC } from "./chain.ts";
 import { type Deployment, type Role, readDeployment } from "./deploy.ts";
-import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE } from "./files.ts";
+import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE, titleOf } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { patient } from "./pace.ts";
@@ -152,7 +152,10 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
   if (!written || text.replaceAll("\r\n", "\n").trim() !== written.trim())
     throw new Error(`the file holds something that launch:batch does not write: ${DONT}`);
   // The calls hash comes from the computer that made the file. Only this checkout can say whether the hours are right.
-  const hours = addresses ? calendarFaults(calls, addresses) : [];
+  const isCorrection = [false, true].some(
+    (executes) => title === titleOf("correct", { isRehearsal, executes }),
+  );
+  const hours = addresses ? calendarFaults(calls, addresses, isCorrection) : [];
   if (hours.length)
     throw new Error(
       `the trading hours in this file are not those of this checkout's calendar: ${DONT}. If this checkout is not the newest commit, pull and read the file again\n${hours.join("\n")}`,

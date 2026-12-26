@@ -207,8 +207,12 @@ describe("the setup batch", () => {
     const [first, ...others] = calls as [timelock.TimelockCall, ...timelock.TimelockCall[]];
     const { args } = decodeFunctionData({ abi: exchangeCalendarAbi, data: first.data });
     const [days, sessions] = args as unknown as [number[], { openTs: bigint; closeTs: bigint }[]];
-    const file = (shift: bigint) => {
-      const moved = sessions.map((s) => ({ openTs: s.openTs + shift, closeTs: s.closeTs + shift }));
+    const file = (shift: bigint, step: "setup" | "correct" = "setup", closed = false) => {
+      const moved = sessions.map((s) =>
+        closed
+          ? { openTs: 0n, closeTs: 0n }
+          : { openTs: s.openTs + shift, closeTs: s.closeTs + shift },
+      );
       const data = encodeFunctionData({
         ...{ abi: exchangeCalendarAbi, functionName: "setSessions", args: [days, moved] },
       });
@@ -226,7 +230,7 @@ describe("the setup batch", () => {
           }),
         },
       }));
-      return fileText(fileOf(titleOf("setup"), owner.address, again, a, 0, VIEWS));
+      return fileText(fileOf(titleOf(step), owner.address, again, a, 0, VIEWS));
     };
     expect(readBatchFile(file(0n), RECORD).words.join()).toContain(
       "all as this checkout's calendar has them",
@@ -235,6 +239,12 @@ describe("the setup batch", () => {
     expect(refused).toThrow(
       "the trading hours in this file are not those of this checkout's calendar: do not sign it",
     );
+    // A correction may close days beyond the manifest's quarters, and says which. It never moves an hour, and a setup closes none.
+    expect(readBatchFile(file(0n, "correct", true), RECORD).words.join()).toContain(
+      "NOT AS THIS CHECKOUT'S CALENDAR HAS THEM: 2027-02-10: closed;",
+    );
+    expect(() => readBatchFile(file(3_600n, "correct"), RECORD)).toThrow("the trading hours");
+    expect(() => readBatchFile(file(0n, "setup", true), RECORD)).toThrow("the trading hours");
     // Every day is named, once.
     let said = "";
     try {
