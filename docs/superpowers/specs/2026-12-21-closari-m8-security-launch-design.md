@@ -510,7 +510,8 @@ Amended when it was built (`scripts/launch/manifest.ts`; `bun run launch:manifes
   - the replay window ends on the newest full trading day that is 7 days or more before the launch date (§6.2).
 - **Strikes against the tick.** The factory skips an ABOVE market whose strike rounds to zero, or to the same tick as the
   strike before it. Neighbouring strikes must be a whole tick apart at a reference price of 50 USD, which is 100 bps with the
-  0.50 USD tick. Then they differ at every price from 50 USD up; under it the check says nothing.
+  0.50 USD tick. Then they differ at every price from 50 USD up; under it the check says nothing. Only the ratio of the two
+  counts: with the tick of 0.10 USD that INTC and MSTR have on Base, the same rules hold from 10 USD up.
 - **RANGE edges against the tie band.** The factory skips a RANGE market when an inner bucket is narrower than three tie
   bands, measured on edges rounded to the tick. For every asset and every two neighbouring edges, the manifest asks for that
   width at a reference price of 50 USD, with a whole tick taken off for the rounding. Edges that pass there pass at every

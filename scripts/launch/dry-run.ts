@@ -930,6 +930,10 @@ export async function dryRun(options: DryRun): Promise<void> {
 
     await clock(session.closeTs + 5 * 60 + 5);
     const oracleAbi = settlementOracleAbi as Abi;
+    const [next] = calendar.sessionsBetween(
+      calendar.isoOf(session.dayId + 1),
+      calendar.COVERED_TO,
+    ) as [calendar.Session];
     await stage("The bell: the day is settled from the feeds, paid and swept", async () => {
       // The last stock ends right on a strike or an edge, the others away from all of them.
       const [line] = [...m.template.strikeBps, ...m.template.edgeBps] as [number];
@@ -944,6 +948,10 @@ export async function dryRun(options: DryRun): Promise<void> {
         await act(a.oracle, oracleAbi, "settleMarkets", [token, session.dayId, 0n, 99n]);
         aside(`${ticker} settled at ${Number(answer) / 1e8} USD from round ${round}`);
       }
+      // Settled is not enough: the next day waits for the sweeps, and for whoever asked to get out.
+      const isDue = await client.readContract({ ...poolAt, functionName: "maturedQueuePending" });
+      const why = isDue ? "QueuePending" : "SweepsPending";
+      await refused(why, a.factory, factoryAbi, "listDay", [anyToken, next.dayId]);
       const ends = { resolved: 0, tie: 0 };
       for (const market of markets) {
         const read = { address: market, abi: lMSRMarketAbi } as const;
@@ -1075,6 +1083,26 @@ export async function dryRun(options: DryRun): Promise<void> {
         expects(await bun("pool"), "are closed for everybody but the treasury");
       });
     }
+    await stage("Swept and paid out, the pool has room again: the next day is listed", async () => {
+      const before = await test.snapshot();
+      const read = { address: a.factory, abi: marketFactoryAbi } as const;
+      let made = 0;
+      for (const [ticker, { token }] of stocks) {
+        const args = [token, next.dayId] as const;
+        if (await client.readContract({ ...read, functionName: "isSkipped", args })) {
+          aside(`${ticker} is left out on ${next.iso}`);
+          continue;
+        }
+        await act(a.factory, factoryAbi, "listDay", args);
+        made += (await client.readContract({ ...read, functionName: "marketsOf", args })).length;
+      }
+      if (!made) throw new Error(`nothing was listed for ${next.iso}`);
+      const out = await client.readContract({ ...poolAt, functionName: "reserved" });
+      equal(`the budgets of ${next.iso}`, out, BigInt(m.canary.budgetAbove) * BigInt(made));
+      expects(await bun("pool"), "nothing to do", "are in open markets");
+      await test.revert({ id: before });
+      aside(`${made} markets for ${next.iso}. The copy goes back to before them`);
+    });
     await stage("Step 8: the pool falls under its mark, and is topped up", async () => {
       expects(await bun("pool"), "nothing to do");
       await sign("--withdraw", await sharesUnderTheMark());

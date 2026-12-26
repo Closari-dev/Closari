@@ -57,7 +57,7 @@ contract DeployMainnetForkTest is LaunchFixture {
                         ticker: tickers[k],
                         token: vm.parseJsonAddress(config, string.concat(key, ".token")),
                         clFeed: vm.parseJsonAddress(config, string.concat(key, ".clFeed")),
-                        tickPrice8: vm.parseJsonUint(config, ".tickPrice8")
+                        tickPrice8: vm.parseJsonUint(config, string.concat(".tickPrice8.", tickers[k]))
                     })
                 );
         }
