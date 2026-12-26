@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { readDataset } from "../../src/dataset.ts";
 import { buildReport, type Mismatches, renderReport, type Section } from "../../src/report.ts";
-import { PROFILES } from "../../src/settings.ts";
+import { CLOSE_DISTANCE_ON_BASE, PROFILES } from "../../src/settings.ts";
 
 setDefaultTimeout(60_000);
 
@@ -242,12 +242,13 @@ describe("a gate passes only on data", () => {
     const launch = r.sections[0] as Section;
     const day = (days: number, down: number, average: number) => ({ days, down, average });
     launch.stocks = ["NVDA", "TSLA"];
+    const row = (ticker: string, expected: number) => ({ ticker, markets: 30, ties: 3, expected });
     launch.ties = {
       expected: 0.118,
       standardError: 0.042,
       limit: 0.21,
       isLimit: true,
-      byStock: [],
+      byStock: [row("NVDA", 0.132), row("TSLA", 0.105)],
     };
     launch.simulated = { atStake: 6, base: day(30, 18, -1.09), others: [day(30, 17, -1)] };
     r.chain = { id: 8453, name: "Base", coin: "USDC" };
@@ -273,7 +274,7 @@ describe("a gate passes only on data", () => {
     expect(text).toContain(
       "the same gate has 17.6% (33 of 188 markets) against at most 17.0%, and **would fail**.",
     );
-    expect(text).toContain("NVDA on 13.7%, TSLA on 14.4%");
+    expect(text).toContain("NVDA 13.7% and 13.2%, TSLA 14.4% and 10.5%");
     expect(text).toContain(
       "**On all 95 trading days** that NVDA and TSLA have on this chain (2026-08-10 to 2026-12-23), with the same markets and the same trader, the pool lost money on 66 of the 95 days, and on average 1.17 USDC a day.",
     );
@@ -282,6 +283,18 @@ describe("a gate passes only on data", () => {
     );
     expect(text).toContain("--beside long`");
     expect(text).toContain("ef".repeat(32));
+  });
+
+  test("the distance from the exchange's closing price, for the six stocks it was measured on", () => {
+    expect(BASE.closeDistance).toBeNull();
+    expect(renderReport(BASE)).toContain("no file with share closes was supplied");
+    const r = structuredClone(BASE);
+    r.closeDistance = CLOSE_DISTANCE_ON_BASE;
+    const text = renderReport(r);
+    expect(text).toContain("**The largest distance was 1.37%:** INTC on 2026-10-30.");
+    expect(text).toContain("within 0.42% of each other on 95% of the days");
+    expect(text).toContain("**On 0 of the 570 stock days did the two lie on different sides");
+    expect(text).toContain("a true rate of up to 0.5%");
   });
 
   test("the sentence for whoever deposits, with the figures of the launch window", () => {

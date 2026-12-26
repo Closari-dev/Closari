@@ -1,6 +1,7 @@
 // What a replay sets the contracts to. Everything else about a token-day comes from the dataset.
 import { lmsr, strikes } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
+import onBase from "../../../contracts/config/assets.8453.json";
 
 export type Settings = {
   strikeBps: readonly number[];
@@ -72,10 +73,9 @@ export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFIL
 
 /** The volatility of a made-up ticker. */
 const SYNTHETIC_VOL_BPS = 300;
-/** Of the stocks that came with Base: the volatility of their daily closes on the 1,157 days to 2026-08-07, rounded. */
-const ADDED_VOL_BPS: Record<string, number> = { INTC: 350, MSTR: 580 };
-export const volBpsOf = (ticker: string): number =>
-  (config.volBps as Record<string, number>)[ticker] ?? ADDED_VOL_BPS[ticker] ?? SYNTHETIC_VOL_BPS;
+/** The stocks that are configured on both chains have the same setting on both (chains.test.ts). */
+const VOL_BPS: Record<string, number> = { ...config.volBps, ...onBase.volBps };
+export const volBpsOf = (ticker: string): number => VOL_BPS[ticker] ?? SYNTHETIC_VOL_BPS;
 
 /** What the model of the opening prices expects of a stock's ABOVE markets: the share that ends in the tie zone, when the
  *  price moves from the listing to the bell with the configured volatility. The mean over the template's strikes. */
@@ -103,6 +103,16 @@ export const FIVE_YEAR_TIES: Readonly<Record<string, number>> = {
   GOOGL: 268 / 1_157,
   INTC: 191 / 1_157,
   MSTR: 102 / 1_157,
+};
+
+/** The settlement price against the exchange's closing price on Base, for the launch's six stocks on the 95 days to 2026-12-23. From
+ *  precision.ts, on record in the same file. The closes are not ours to publish, so a report cannot work this out again. */
+export const CLOSE_DISTANCE_ON_BASE = {
+  stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
+  stockDays: 570,
+  within95: 0.0042,
+  largest: { share: 0.0137, ticker: "INTC", iso: "2026-10-30" },
+  otherSide: 0,
 };
 
 export type TieRule = { expected: number; standardError: number; limit: number };

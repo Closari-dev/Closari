@@ -2,6 +2,7 @@
 // than this file, and its hash must not change.
 import { chain } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
+import onBase from "../../../contracts/config/assets.8453.json";
 
 type Address = `0x${string}`;
 export type ChainInfo = {
@@ -33,45 +34,19 @@ export const ROBINHOOD: ChainInfo = {
   ),
 };
 
-/** Stocks on Base that core's list does not have yet: AMZN, GOOGL, INTC and MSTR are in the launch (decision of 2026-12-26).
- *  Token and feed as read on the chain that day. */
-const ADDED: Record<string, { token: string; clFeed: string }> = {
-  AAPL: {
-    token: "0xb200000000000000000000C2e324d24d7eEcd1fb",
-    clFeed: "0x787f13dEa48Db0897CbCDD985de77809D837F988",
-  },
-  AMZN: {
-    token: "0xb200000000000000000000d9192b6B456483C2E8",
-    clFeed: "0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295",
-  },
-  GOOGL: {
-    token: "0xb2000000000000000000002D0BA3164cc74f58B7",
-    clFeed: "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
-  },
-  META: {
-    token: "0xb2000000000000000000008bC8786B856E61707C",
-    clFeed: "0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D",
-  },
-  INTC: {
-    token: "0xB2000000000000000000004AFF16039bA04bdFBc",
-    clFeed: "0xAB657C39bac0D5886250D70849e2E3E008F2EECB",
-  },
-  MSTR: {
-    token: "0xb2000000000000000000004884b426556b92883d",
-    clFeed: "0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a",
-  },
-};
-/** The step of each stock's strikes on Base. INTC and MSTR cost about 60 dollars: half a step of 0.50 would be nearly as wide as
- *  the tie zone. */
-const BASE_TICKS: Record<string, string> = {
-  ...{ NVDA: "50000000", TSLA: "50000000", AMZN: "50000000", GOOGL: "50000000" },
-  ...{ INTC: "10000000", MSTR: "10000000" },
-  ...{ AAPL: "50000000", META: "50000000", PLTR: "50000000" },
-};
-function withTick([ticker, a]: [string, { token: string; clFeed: string }]) {
-  const tickPrice8 = BASE_TICKS[ticker];
-  if (tickPrice8 === undefined) throw new Error(`no strike step is set for ${ticker} on Base`);
-  return [ticker, { ...a, tickPrice8 }] as const;
+/** Token, feed and strike step as the launch configures them: the contracts' own file. A stock without a step is an error,
+ *  because a guess would replay other markets than the launch lists. */
+export function assetsOf(file: {
+  assets: Record<string, { token: string; clFeed: string }>;
+  tickPrice8: Record<string, number>;
+}): ChainInfo["assets"] {
+  return Object.fromEntries(
+    Object.entries(file.assets).map(([ticker, a]) => {
+      const step = file.tickPrice8[ticker];
+      if (step === undefined) throw new Error(`no strike step is configured for ${ticker} on Base`);
+      return [ticker, { ...a, tickPrice8: String(step) }];
+    }),
+  );
 }
 
 /** The feeds are Chainlink's proxies: the share's price times the token's multiplier, 8 decimals. An aggregator behind a
@@ -83,14 +58,7 @@ export const BASE: ChainInfo = {
   publicRpc: chain.BASE.publicRpcUrl,
   blocksPerSecond: 5,
   registry: "0x3f3E8cf41cdd3b1D118c16471aB0113DfDDd5CaD",
-  assets: Object.fromEntries(
-    Object.entries({
-      ...ADDED,
-      ...Object.fromEntries(
-        chain.LAUNCH_STOCKS.map(({ ticker, token, feed }) => [ticker, { token, clFeed: feed }]),
-      ),
-    }).map(withTick),
-  ),
+  assets: assetsOf(onBase),
 };
 
 const CHAINS = [ROBINHOOD, BASE];

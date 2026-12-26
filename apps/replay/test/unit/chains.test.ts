@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { chain } from "@closari/core";
+import old from "../../../../contracts/config/assets.4663.json";
 import config from "../../../../contracts/config/assets.8453.json";
-import { BASE, chainOf, ROBINHOOD } from "../../src/chains.ts";
+import { assetsOf, BASE, chainOf, ROBINHOOD } from "../../src/chains.ts";
 import { PROFILES, volBpsOf } from "../../src/settings.ts";
 
 test("every launch stock has its token, feed, step and volatility on Base", () => {
@@ -19,24 +21,31 @@ test("every launch stock has its token, feed, step and volatility on Base", () =
   expect(stocks.map(volBpsOf)).toEqual([300, 380, 190, 175, 350, 580]);
 });
 
-test("where the contracts' configuration names a stock too, both say the same", () => {
-  const { assets, volBps, tickPrice8 } = config as {
-    assets: Record<string, { token: string; clFeed: string }>;
-    volBps: Record<string, number>;
-    tickPrice8: number | Record<string, number>;
-  };
-  let compared = 0;
-  for (const [ticker, theirs] of Object.entries(assets)) {
+test("what the contracts configure and what the site lists is the same stock", () => {
+  expect(chain.LAUNCH_STOCKS.map((x) => x.ticker).sort()).toEqual(
+    [...(PROFILES.launch.stocks as string[])].sort(),
+  );
+  for (const { ticker, token, feed } of chain.LAUNCH_STOCKS) {
     const mine = BASE.assets[ticker];
-    if (!mine) continue;
-    compared += 1;
-    expect(mine.token.toLowerCase(), ticker).toBe(theirs.token.toLowerCase());
-    expect(mine.clFeed.toLowerCase(), ticker).toBe(theirs.clFeed.toLowerCase());
-    expect(volBpsOf(ticker), ticker).toBe(volBps[ticker] as number);
-    const step = typeof tickPrice8 === "number" ? tickPrice8 : tickPrice8[ticker];
-    expect(mine.tickPrice8, ticker).toBe(String(step));
+    expect(mine?.token.toLowerCase(), ticker).toBe(token.toLowerCase());
+    expect(mine?.clFeed.toLowerCase(), ticker).toBe(feed.toLowerCase());
   }
-  expect(compared).toBeGreaterThan(3);
+});
+
+test("a stock without a strike step is an error, not a guess", () => {
+  const { INTC: _, ...rest } = config.tickPrice8;
+  expect(() => assetsOf({ ...config, tickPrice8: rest })).toThrow(
+    "no strike step is configured for INTC on Base",
+  );
+});
+
+test("a stock that both chains configure has one volatility", () => {
+  const both = Object.keys(old.volBps).filter((t) => t in config.volBps);
+  expect(both.length).toBeGreaterThan(3);
+  for (const t of both)
+    expect((old.volBps as Record<string, number>)[t], t).toBe(
+      (config.volBps as Record<string, number>)[t],
+    );
 });
 
 test("a dataset without a chain is of Robinhood Chain, and an unknown chain is an error", () => {

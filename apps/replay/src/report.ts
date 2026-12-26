@@ -1,9 +1,10 @@
 // The replay report (M8 spec §6.6): every gate with its value, limit and result, for the launch profile and for the
 // production one. A number that has no data behind it is "not measured", and a gate without a number is not passed.
 import { calendar, settlement } from "@closari/core";
-import { chainOf, ROBINHOOD } from "./chains.ts";
+import { BASE, chainOf, ROBINHOOD } from "./chains.ts";
 import { RULES, replay } from "./reference.ts";
 import {
+  CLOSE_DISTANCE_ON_BASE,
   expectedTies,
   FIVE_YEAR_TIES,
   PROFILES,
@@ -110,6 +111,8 @@ export type Report = {
   };
   /** Token-days whose token state could not be read. */
   unknownTokenDays: string[];
+  /** For information, from the record in docs/measurements: only for the stocks that it was measured on. */
+  closeDistance: typeof CLOSE_DISTANCE_ON_BASE | null;
   notMeasured: string[];
 };
 
@@ -452,6 +455,14 @@ export function buildReport(
     const m = mismatches[p];
     return m ? [section(d, p, m)] : [];
   });
+  const names = d.manifest.tickers
+    .map((t) => t.ticker)
+    .sort()
+    .join();
+  const distance =
+    id === BASE.id && names === [...CLOSE_DISTANCE_ON_BASE.stocks].sort().join()
+      ? CLOSE_DISTANCE_ON_BASE
+      : null;
   const passed = Object.fromEntries(
     sections.map((s) => [s.profile, s.gates.every((g) => g.status === "pass")]),
   ) as Report["passed"];
@@ -469,11 +480,14 @@ export function buildReport(
         .filter((t) => t.listing === "unknown" || t.settlement === "unknown")
         .map((t) => `${ticker} ${t.iso}`),
     ),
+    closeDistance: distance,
     notMeasured: [
       "The bounties and the gas of a day.",
       "The prices that a void market pays: nobody trades in the logic replay.",
       "Whether the pool has room for every market of a day: the replay's pool is made large enough.",
-      "The token's price against the share's: no file with share closes was supplied.",
+      ...(distance
+        ? []
+        : ["The token's price against the share's: no file with share closes was supplied."]),
     ],
   };
 }
@@ -481,6 +495,7 @@ export function buildReport(
 // ------------------------------------------------------------------ the text
 
 const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+const percent2 = (x: number) => `${(x * 100).toFixed(2)}%`;
 const show = (g: Gate, x: number | null) =>
   x === null ? "not measured" : g.unit === "share" ? percent(x) : String(x);
 const table = (head: string[], rows: string[][]) =>
@@ -618,16 +633,22 @@ const longerPool = (l: Longer | null): string[] =>
     : [];
 
 /** What the gate for ties would say on the longer window, and why the model expects so few of them. */
-function longerTies(l: Longer | null, stocks: readonly string[]): string[] {
+function longerTies(
+  l: Longer | null,
+  stocks: readonly string[],
+  byStock: readonly TieRow[],
+): string[] {
   if (!l || l.aboveTies.value === null) return [];
   const { value, limit, basis, status } = l.aboveTies;
   const known = stocks.flatMap((t) => {
     const share = FIVE_YEAR_TIES[t];
-    return share === undefined ? [] : [`${t} on ${percent(share)}`];
+    const model = byStock.find((s) => s.ticker === t)?.expected;
+    if (share === undefined || model === undefined) return [];
+    return [`${t} ${percent(share)} and ${percent(model)}`];
   });
   return [
     `- **On all ${l.window.days} trading days** (${l.window.from} to ${l.window.end}) the same gate has ${percent(value)} (${basis.split(";")[0]}) against at most ${percent(limit)}, and ${status === "pass" ? "passes" : "**would fail**"}. The launch check asks for the last 30 days, so the gate counts those. The limit for fewer markets is wider, because chance moves their share more.`,
-    `- Why the model expects too few: with the volatility set for the opening prices it takes a day's move for normally distributed, and real prices stay near the last close more often. On the 1,157 trading days to 2026-08-07, before all of this data, these stocks closed within the tie zone of the day before as follows: ${known.join(", ")} (\`docs/measurements/2026-12-25-base-feeds.md\`). The limit was not changed for that.`,
+    `- What the model leaves out: it takes a day's move for normally distributed, with the volatility set for the opening prices, and some stocks stay near their last close more often. How often each closed within the tie zone of the day before on the 1,157 trading days to 2026-08-07, before all of this data, and what the model expects: ${known.join(", ")} (\`docs/measurements/2026-12-25-base-feeds.md\`). The limit was not changed for that.`,
   ];
 }
 
@@ -655,7 +676,23 @@ function tieText({ ties, stocks }: Section, { chain, longer }: Report): string[]
         (s) =>
           `- **To be watched: ${s.ticker}.** ${s.ties} of its ${s.markets} markets ended in the tie zone, clearly above the expected ${percent(s.expected)}.`,
       ),
-      ...longerTies(longer, stocks),
+      ...longerTies(longer, stocks, byStock),
+    ].join("\n"),
+  ];
+}
+
+/** How exact the settlement prices were, and what that does not show. */
+function distanceText({ closeDistance: c }: Report): string[] {
+  if (!c) return [];
+  const { stockDays: n, largest: l } = c;
+  const upper = 1 - 0.05 ** (1 / n);
+  return [
+    "## The settlement price against the exchange's closing price",
+    [
+      `- A market settles on the feed's last round at or before the bell, not on the exchange's closing price. On ${n} stock days on Base (${and(c.stocks)}, the 95 trading days to 2026-12-23) the two were within ${percent2(c.within95)} of each other on 95% of the days.`,
+      `- **The largest distance was ${percent2(l.share)}:** ${l.ticker} on ${l.iso}. The price rose fast into the bell, and the feed's next round came one second after it.`,
+      `- **On ${c.otherSide} of the ${n} stock days did the two lie on different sides of the strike.** That still allows a true rate of up to ${percent(upper)} (95%, if the days were independent), and more because the stocks move together on one day. A distance of more than about 1% can give the wrong winner.`,
+      "- The figures, the method and the source of the closing prices are in `docs/measurements/2026-12-25-base-feeds.md`. No gate counts them.",
     ].join("\n"),
   ];
 }
@@ -712,6 +749,7 @@ export function renderReport(r: Report): string {
       `- Moves between two rounds: median ${rounds.steps.median.toFixed(0)} bps, 95% within ${rounds.steps.p95.toFixed(0)} bps, largest ${rounds.steps.largest.toFixed(0)} bps, over ${rounds.steps.count} moves. The tie zone reaches 50 bps to each side.`,
       `- Changes of a feed's aggregator in the window: ${rounds.phaseChanges}.`,
     ].join("\n"),
+    ...distanceText(r),
     "## Not measured",
     [
       ...r.notMeasured,
