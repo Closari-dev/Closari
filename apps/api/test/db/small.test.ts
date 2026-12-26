@@ -1,4 +1,4 @@
-// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 3 USDC each, so b is about 4 shares.
+// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 2 USDC each, so b is about 3 shares.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
@@ -39,7 +39,7 @@ const err = async (r: Response | Promise<Response>) => {
   return { status: res.status, ...error };
 };
 
-describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
+describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
   let s: Stack;
   let m: Address;
   beforeAll(async () => {
@@ -88,9 +88,9 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     const r = await call(s.app, `/v1/markets?date=${calendar.isoOf(DAY)}`);
     const { data: list } = (await r.json()) as { data: Record<string, unknown>[] };
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ address: m, kind: "ABOVE", outcomes: 2, budget: "3000000" });
+    expect(list[0]).toMatchObject({ address: m, kind: "ABOVE", outcomes: 2, budget: "2000000" });
     const b = BigInt(list[0]?.bWad as string) / 10n ** 12n;
-    expect([b > 4_000_000n, b < 4_500_000n]).toEqual([true, true]);
+    expect([b > 2_600_000n, b < 3_000_000n]).toEqual([true, true]);
     const status = await data(call(s.app, "/v1/status"));
     expect(status.relay).toMatchObject({ minGross: "250000" });
   });
@@ -133,7 +133,7 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     }
     // The chain agrees on both sides of the figure.
     const most = BigInt((await err(quote(100_000_000n))).details?.maxShares as string);
-    expect([most > 25_000_000n, most < 35_000_000n]).toEqual([true, true]);
+    expect([most > 16_000_000n, most < 24_000_000n]).toEqual([true, true]);
     const simulate = (shares: bigint) =>
       s.chain.client
         .simulateContract({

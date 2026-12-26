@@ -37,8 +37,9 @@ export function assetsOf(chainId: number, path?: string): Map<string, string> {
   ]);
 }
 
+/** Coinbase's stock tokens have the stock's own symbol with a small c behind it (NVDAc). */
 const clean = (s: string | null): string | null => {
-  const t = s?.trim().toUpperCase() ?? "";
+  const t = (s?.trim() ?? "").replace(/(?<=[A-Z])c$/, "").toUpperCase();
   return /^[A-Z0-9.]{1,12}$/.test(t) ? t : null;
 };
 

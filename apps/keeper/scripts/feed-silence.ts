@@ -2,7 +2,7 @@
 // the day ends as STALE, and somebody who sees that early can trade on it. A feed that is merely quiet looks the same: it writes when
 // the price is 0.5% away from its last round, or 24 hours after it. So this says what to compare, and a person decides.
 //
-//   RPC_URL=<rpc> bun run apps/keeper/scripts/feed-silence.ts [NVDA TSLA PLTR]
+//   RPC_URL=<rpc> bun run apps/keeper/scripts/feed-silence.ts [<ticker> …]
 import { calendar, chain, steps } from "@closari/core";
 import { safeErrorText } from "@closari/service";
 import { createPublicClient, http, parseAbi } from "viem";

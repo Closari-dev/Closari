@@ -992,8 +992,9 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
   test("a multiplier that changed since the listing: no quote and no trade until it is what it was", async () => {
     const m = s.markets[0] as Address;
     const market = await data(call(s.app, `/v1/markets/${m}`));
-    // On a local chain the address is the stock token itself, and the answer says so.
-    expect(market).toMatchObject({ tokenIsView: false, stockToken: market.token as string });
+    // The address of the markets is Closari's view; the stock token behind it has its own, and the answer says both.
+    expect(market).toMatchObject({ ticker: "NVDA", tokenIsView: true });
+    expect(market.stockToken).not.toBe(market.token);
     const abi = parseAbi([
       "function setMultiplier(uint256 m)",
       "function uiMultiplier() view returns (uint256)",

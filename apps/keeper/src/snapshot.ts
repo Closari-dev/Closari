@@ -83,6 +83,8 @@ export type Snapshot = {
     maturedQueuePending: boolean;
     reserved: bigint;
     navInstant: bigint;
+    /** The most that all markets together may reserve. */
+    maxReservedBps?: number;
     freeCash: bigint;
     queueHead: bigint;
     /** Requests in the withdrawal queue, matured or not. */
@@ -206,6 +208,7 @@ export async function takeSnapshot(
     freeCash,
     queueHead,
     queueTail,
+    limits,
     bountyOwed,
     treasuryOwed,
     balance,
@@ -228,6 +231,7 @@ export async function takeSnapshot(
     read({ address: c.pool, abi: housePoolAbi, functionName: "freeCash" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "queueHead" }),
     read({ address: c.pool, abi: housePoolAbi, functionName: "queueTail" }),
+    read({ address: c.pool, abi: housePoolAbi, functionName: "limits" }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "bountyOwed", args: [ctx.keeper] }),
     read({ address: c.router, abi: feeRouterAbi, functionName: "treasuryOwed" }),
     gate(() => client.getBalance({ address: ctx.keeper, ...at })),
@@ -336,6 +340,7 @@ export async function takeSnapshot(
       maturedQueuePending: matured as boolean,
       reserved: reserved as bigint,
       navInstant: navInstant as bigint,
+      maxReservedBps: Number((limits as readonly unknown[])[1]),
       freeCash: freeCash as bigint,
       queueHead: queueHead as bigint,
       queued: Number((queueTail as bigint) - (queueHead as bigint)),

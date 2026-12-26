@@ -1,5 +1,6 @@
 import { calendar, settlement } from "@closari/core";
 import type { AlertSink, RpcName } from "@closari/service";
+import { reserveAlertBps } from "@closari/service";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
@@ -52,8 +53,8 @@ export type MonitorInput = {
 const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
 /** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDC's own checks on top. */
 const QUEUED_GAS = 60_000n;
-/** And the rest of an evening with three markets: settling, sweeping and listing. */
-const EVENING_GAS = 5_000_000n;
+/** And the rest of an evening, for each listed stock with its market: settling, paying out, sweeping and listing. */
+const EVENING_GAS = 1_700_000n;
 /** An old day is found and swept within a few ticks. */
 const OLD_SWEPT_BY = 600;
 
@@ -255,7 +256,8 @@ export async function runMonitor(
 
   // Requests that were made today are worked off after the bell, before the next day can be listed. Told now, somebody has the time to
   // send gas money; told when the wallet is empty, it is the evening already.
-  const evening = (BigInt(s.pool.queued) * QUEUED_GAS + EVENING_GAS) * inp.gasPrice;
+  const stocks = BigInt(s.tokens.filter((t) => t.listed).length);
+  const evening = (BigInt(s.pool.queued) * QUEUED_GAS + stocks * EVENING_GAS) * inp.gasPrice;
   if (s.pool.queued > 0 && s.balance < queueFloor(cfg.reserveWei) + evening)
     alerts.raise(
       "balance",
@@ -272,7 +274,8 @@ export async function runMonitor(
   else alerts.resolve("balance", null);
   if (
     s.pool.navInstant > 0n &&
-    s.pool.reserved * 10_000n > BigInt(cfg.reservedAlertBps) * s.pool.navInstant
+    s.pool.reserved * 10_000n >
+      BigInt(reserveAlertBps(cfg.reservedAlertBps, s.pool.maxReservedBps)) * s.pool.navInstant
   )
     alerts.raise("reserved", null, "pool reserved above the alert level", {
       reserved: s.pool.reserved,

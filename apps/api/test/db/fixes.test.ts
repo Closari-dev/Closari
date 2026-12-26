@@ -299,6 +299,8 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
       ]);
       expect(rows[2]).toEqual({
         token: S.token,
+        tokenIsView: false,
+        stockToken: S.token,
         ticker: "NVDA",
         date: "2026-11-24",
         final: false,

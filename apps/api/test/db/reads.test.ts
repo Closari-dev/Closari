@@ -193,6 +193,8 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     expect(status.settlement).toEqual([
       {
         token: S.token,
+        tokenIsView: false,
+        stockToken: S.token,
         ticker: "NVDA",
         date: "2026-11-25",
         final: true,

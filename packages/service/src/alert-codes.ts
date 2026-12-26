@@ -490,16 +490,18 @@ export const ALERT_CODES = {
   reserved: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "The keeper sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    meaning:
+      "The keeper sees the markets reserve so much of the pool that after one worst day it could no longer list all of the next day's: more than RESERVED_ALERT_BPS of its worth, or without that setting the share that follows from the pool's own limit (a sixth at 20%, so a pool below 72 USDC with six markets of 2).",
     action:
-      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+      "Check that finished markets are swept, and if they are, top up the pool with the amount that `bun run launch:pool` names.",
   },
   poolReserve: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "The monitor sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    meaning:
+      "The monitor sees the markets reserve so much of the pool that after one worst day it could no longer list all of the next day's: more than RESERVED_ALERT_BPS of its worth, or without that setting the share that follows from the pool's own limit (a sixth at 20%, so a pool below 72 USDC with six markets of 2).",
     action:
-      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+      "Check that finished markets are swept, and if they are, top up the pool with the amount that `bun run launch:pool` names.",
   },
 
   // RPC nodes.

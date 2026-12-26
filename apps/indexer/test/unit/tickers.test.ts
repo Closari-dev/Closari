@@ -68,7 +68,7 @@ describe("TickerBook", () => {
     const b = new TickerBook({
       chainId: 8453,
       config: assetsOf(8453),
-      symbol: async (t) => (t === A(0x88) ? "ZZZ" : "NVDAc"),
+      symbol: async (t) => (t === A(0x88) ? "ZZZc" : "NVDAc"),
       description: async () => null,
       stockToken: async (a) => views[a] ?? null,
     });
@@ -86,6 +86,8 @@ describe("TickerBook", () => {
         s.ticker,
       );
     expect(assetsOf(31337).size).toBe(0);
-    expect(new Set(assetsOf(8453).values())).toEqual(new Set(["NVDA", "TSLA", "PLTR"]));
+    expect(new Set(assetsOf(8453).values())).toEqual(
+      new Set(chain.LAUNCH_STOCKS.map((s) => s.ticker)),
+    );
   });
 });

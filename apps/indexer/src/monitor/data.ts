@@ -174,7 +174,7 @@ export function rpcMonitorChain(
     oraclePaused: (token, block) => r<boolean>(block, token, iStockTokenAbi, "oraclePaused"),
     heads,
     async pool(block) {
-      const [usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant] =
+      const [usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant, limits] =
         await Promise.all([
           r<bigint>(block, c.usdg, iUSDGAbi, "balanceOf", [c.pool]),
           r<bigint>(block, c.pool, housePoolAbi, "freeCash"),
@@ -183,8 +183,13 @@ export function rpcMonitorChain(
           r<bigint>(block, c.pool, housePoolAbi, "queuedShares"),
           r<bigint>(block, c.pool, housePoolAbi, "reserved"),
           r<bigint>(block, c.pool, housePoolAbi, "navInstant"),
+          r<readonly [number, number, number]>(block, c.pool, housePoolAbi, "limits"),
         ]);
-      return { usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant };
+      const maxReservedBps = Number(limits[1]);
+      return {
+        ...{ usdgBalance, freeCash, owedTotal, lpHeld, queuedShares, reserved, navInstant },
+        maxReservedBps,
+      };
     },
     markets: (addresses, block) =>
       mapLimit(addresses, 8, async (m) => {
