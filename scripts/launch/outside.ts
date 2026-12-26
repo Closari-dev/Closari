@@ -7,7 +7,7 @@
 // one byte of code or none, forge cannot run them, and only their answers say what they are. No answer says WHOSE a token is,
 // because anybody can make one with the same name, symbol and code. That is what Coinbase's public list is for.
 // launch:deploy runs all this before it sends anything, and launch:check --live runs it again.
-import { chain as base } from "@closari/core";
+import { chain as base, calendar } from "@closari/core";
 import {
   type Address,
   createPublicClient,
@@ -151,8 +151,24 @@ async function stock(
       };
 }
 
-/** A feed is silent from Friday evening to Sunday evening, and longer over a holiday: this is the most that was seen, 78 h. */
+/**
+ * A feed is silent from Friday evening to Sunday evening, and longer over a holiday. One with a calm price can have written its
+ * last round a day before that: AMZN's was 91 hours old when the feeds woke up after Christmas 2026. The limit stays under
+ * that. A deploy that waits some hours loses nothing, and a dead feed can never be exchanged.
+ */
 const FEED_SILENCE = 90n * 3_600n;
+/** What to do about an old price: wait for the next time the feeds write, or nothing if they should be writing now. */
+export function silentFeed(age: bigint, now: bigint): string {
+  const today = Math.floor(Number(now) / 86_400);
+  const session = calendar
+    .sessionsBetween(calendar.isoOf(today - 1), calendar.isoOf(today + 10))
+    .find((s) => s.openTs > now);
+  const wakes = session ? calendar.feedsReopenAt(Number(now), session.dayId) : null;
+  const old = `its newest price is ${age / 3_600n} hours old`;
+  return wakes === null
+    ? `${old}, and the feeds are writing now: this one may be dead`
+    : `${old}. The feeds rest until ${new Date(wakes * 1_000).toISOString().slice(0, 16)} UTC: try again an hour after that. If it is still silent then, it may be dead`;
+}
 async function feed(
   client: Client,
   ticker: string,
@@ -180,9 +196,7 @@ async function feed(
   if (decimals !== 8) return { problem: `it has ${decimals} decimals` };
   if (answer <= 0n) return { problem: "it has no price" };
   const age = timestamp - updatedAt;
-  return age > FEED_SILENCE
-    ? { problem: `its newest price is ${age / 3_600n} hours old` }
-    : { problem: null };
+  return age > FEED_SILENCE ? { problem: silentFeed(age, timestamp) } : { problem: null };
 }
 
 const sorted = (all: readonly string[]) =>

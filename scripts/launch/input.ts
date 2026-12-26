@@ -3,7 +3,6 @@
 // git-ignored, like the manifest it comes from.
 //
 // Usage: bun run launch:input [manifest]
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { calendar } from "@closari/core";
@@ -16,6 +15,7 @@ import {
   type LaunchManifest,
   loadManifest,
 } from "./manifest.ts";
+import { sha256Of } from "./sha256.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
 export const INPUT_PATH = join(import.meta.dir, "../../contracts/launch/input.json");
@@ -48,7 +48,7 @@ export function readManifest(path = process.env.LAUNCH_MANIFEST): {
 } {
   if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
   const manifest = completeManifest(loadManifest(path), "canary");
-  return { manifest, hash: `0x${createHash("sha256").update(readFileSync(path)).digest("hex")}` };
+  return { manifest, hash: `0x${sha256Of(readFileSync(path))}` };
 }
 
 /** The sessions that the setup sets: from the setup day to the end of the last quarter. */

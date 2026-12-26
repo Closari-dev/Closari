@@ -114,7 +114,12 @@ const world = (change: Partial<Offline> = {}): Offline => ({
   ]),
   repository: {
     ...{ changed: "", ci: async () => null },
-    predictions: [{ ...predict(m.deployer, m.clsr.stakingDeployer), views: VIEWS }],
+    predictions: [
+      {
+        ...predict(m.deployer, m.clsr.stakingDeployer),
+        views: VIEWS,
+      },
+    ],
   },
   ...change,
 });

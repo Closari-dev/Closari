@@ -25,15 +25,18 @@ import {
   callsHash,
   daysOf,
   type Kind,
+  type KnownDay,
   parseBatchArgs,
   SIGNING,
   TEST_DEPOSIT,
 } from "./batch.ts";
 import { CHAIN_ID, RPC } from "./chain.ts";
 import { confirm, type Role } from "./deploy.ts";
-import { type CapProposal, disclosureProblem, GET, type Get } from "./deposit-cap.ts";
+import { type CapProposal, disclosureProblem, GET, type Get, openingIsIn } from "./deposit-cap.ts";
+import { fullFeeProblem, withFullFee } from "./due.ts";
 import { FILES, notedPath, titleOf } from "./files.ts";
 import { forgeTest } from "./forge.ts";
+import { writeInput } from "./input.ts";
 import { leftOutAhead, leftOutLines } from "./left-out-days.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
@@ -46,8 +49,8 @@ import { hashLines, readSafe } from "./safe-tx.ts";
 import { madeByHub } from "./stock-views.ts";
 import { ask, complain, say } from "./terminal.ts";
 import { makeTry, parseTry } from "./try-safe.ts";
-import { type VoidMarket, voidProblem, voidSteps } from "./void.ts";
-import { amount, inWords, usdc } from "./words.ts";
+import { type VoidMarket, voidedMarkets, voidProblem, voidSteps } from "./void.ts";
+import { amount, inWords, stockName, usdc } from "./words.ts";
 
 /**
  * These have to work also when a value is wrong, a proposal is pending or the RPC refuses a search through old blocks: they
@@ -63,14 +66,29 @@ const NEEDS_VIEWS: ReadonlySet<Kind["name"]> = new Set([
   ...(["setup", "budgets", "correct", "deposit-cap", "resume"] as const),
 ]);
 const PROPOSES: ReadonlySet<Kind["name"]> = new Set([
-  ...(["final-delay", "budgets", "correct", "deposit-cap", "tiers", "registry"] as const),
+  ...(["final-delay", "full-fee", "budgets", "correct", "deposit-cap"] as const),
+  ...(["tiers", "registry"] as const),
 ]);
 
+/** What the steps before this one have to leave behind, besides the timelock's delay and the pool. */
+export type Before = {
+  /** Listing is paused on the chain. */
+  paused: boolean;
+  /** A day has been listed already. */
+  hasListed: boolean;
+  /** The known days that the guardian has not left out yet. */
+  notSkipped: readonly Pick<leftOut.LeftOutDay, "ticker" | "day">[];
+  /** The manifest's opening amount. */
+  opening: bigint;
+};
+const GUARDIAN_FIRST =
+  "the guardian's batch comes before the setup: bun run launch:batch --guardian-start";
 /** What speaks against this step now; null when nothing does. */
 export function outOfOrder(
   kind: Kind,
   chain: Pick<ChainState, "delay" | "pool">,
   pending: readonly Pick<Pending, "id">[],
+  before: Before,
 ): string | null {
   if (kind.name === "cancel")
     return pending.some(({ id }) => id === kind.id)
@@ -80,9 +98,12 @@ export function outOfOrder(
   const isSetUp = chain.delay > 0n;
   if (kind.name === "setup") {
     if (isSetUp) return "the setup has run already: --correct changes single settings";
-    return pending.length
-      ? "a proposal is pending, and without a delay anybody can execute it now: cancel it before the setup"
-      : null;
+    if (pending.length)
+      return "a proposal is pending, and without a delay anybody can execute it now: cancel it before the setup";
+    // From the setup on anybody can list a day, also one that will be void, before the money and the checks are through.
+    if (!before.paused) return `listing is OPEN on the chain, and ${GUARDIAN_FIRST}`;
+    const days = before.notSkipped.map(({ ticker, day }) => `${ticker} ${day}`);
+    return days.length ? `not left out yet: ${days.join(", ")}. ${GUARDIAN_FIRST}` : null;
   }
   if (!isSetUp) return "the setup comes before this: without a delay the timelock protects nothing";
   if (pending.length && PROPOSES.has(kind.name))
@@ -90,6 +111,10 @@ export function outOfOrder(
   if (pending.length && kind.name === "resume")
     return "a proposal is pending: execute it or cancel it before listing goes on";
   const { supply } = chain.pool;
+  // Once a day was listed the opening is long over, and the pool may be worth less: launch:pool says what it needs.
+  const isShort = !before.hasListed && !openingIsIn(chain.pool, before.opening);
+  if (kind.name === "resume" && isShort)
+    return `the opening amount of ${usdc(before.opening)} is not in the pool yet: --fund comes before listing`;
   if (kind.name === "test-deposit" && supply > 0n)
     return "the pool has shares already: the opening deposit is done";
   if ((kind.name === "fund" || kind.name === "top-up") && supply === 0n)
@@ -98,6 +123,8 @@ export function outOfOrder(
     return "take a part of the test deposit back before the rest goes in: that shows the way out works";
   if (kind.name === "deposit-cap" && (supply === 0n || supply === TEST_DEPOSIT))
     return "the treasury's test deposit and test withdrawal come before this: no stranger is the first in the pool, and the way out has to work";
+  if (kind.name === "deposit-cap" && isShort)
+    return `the opening amount of ${usdc(before.opening)} is not in the pool yet: --fund comes before others can deposit`;
   return null;
 }
 
@@ -107,7 +134,7 @@ async function readMarkets(
   addresses: readonly Address[],
 ): Promise<{ markets: VoidMarket[]; now: bigint }> {
   const { timestamp: now } = await client.getBlock({ blockNumber });
-  const tickers = Object.entries(manifest.assets);
+  const known = { stocks: manifest.assets, former: deployment.formerViews };
   const markets = await Promise.all(
     addresses.map(async (address) => {
       const isOurs = await client.readContract({
@@ -121,7 +148,7 @@ async function readMarkets(
         client.readContract({ ...market, functionName: "config" }),
         client.readContract({ ...market, functionName: "state" }),
       ]);
-      const ticker = tickers.find(([, asset]) => isAddressEqual(asset.token, token))?.[0] ?? token;
+      const ticker = stockName(token, known) ?? token;
       return { address, ticker, dayId, haltTs, isOpen: state === 0 };
     }),
   );
@@ -138,8 +165,13 @@ async function openMarketsOf(
   day: string,
 ): Promise<Address[]> {
   const factory = { address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber };
+  // A former view's markets go on until they are settled, also when it is off the list.
+  const tokens = [
+    ...Object.values(manifest.assets).map(({ token }) => token),
+    ...Object.values(deployment.formerViews ?? {}).flat(),
+  ];
   const all = await Promise.all(
-    Object.values(manifest.assets).map(({ token }) =>
+    tokens.map((token) =>
       client.readContract({
         ...{ ...factory, functionName: "marketsOf", args: [token, calendar.dayIdOf(day)] },
       }),
@@ -156,12 +188,74 @@ async function openMarketsOf(
   return open;
 }
 
+type Former = { ticker: string; view: Address };
+/** The former views that are on the list still: until the owner's batch takes one off, anybody can list a day with it. */
+async function listedFormer({ client, deployment, block: blockNumber }: Open): Promise<Former[]> {
+  const all = Object.entries(deployment.formerViews ?? {}).flatMap(([ticker, views]) =>
+    views.map((view): Former => ({ ticker, view })),
+  );
+  const list = { address: deployment.addresses.allowList, abi: stockTokenAllowListAbi } as const;
+  const assets = await Promise.all(
+    all.map(({ view }) =>
+      client.readContract({ ...list, functionName: "asset", args: [view], blockNumber }),
+    ),
+  );
+  return all.filter((_, i) => assets[i]?.listed);
+}
+/** The days of a skip for a stock's former views. One that has listed a day already is told: only a void ends that. */
+async function formerPairs(
+  open: Open,
+  ticker: string,
+  days: readonly number[],
+  print: (line: string) => void,
+): Promise<[Address, number][]> {
+  const { client, deployment, block: blockNumber } = open;
+  const former = (await listedFormer(open)).filter((x) => ticker === "all" || x.ticker === ticker);
+  const pairs = former.flatMap((x) => days.map((day) => ({ ...x, day })));
+  const infos = await Promise.all(
+    pairs.map(({ view, day }) =>
+      client.readContract({
+        ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber },
+        ...{ functionName: "dayInfo", args: [view, day] },
+      }),
+    ),
+  );
+  return pairs.flatMap(({ ticker: own, view, day }, i): [Address, number][] => {
+    if (infos[i]?.createdTs === 0n) return [[view, day]];
+    print(
+      `NOTICE: the former view of ${own} is listed for ${calendar.isoOf(day)} already, and a skip does not change that: --void ends its markets before 9:30 ET`,
+    );
+    return [];
+  });
+}
+
+/** The same known day for the stock's former views that are on the list, without those that have it already. */
+async function formerDays(open: Open, days: readonly leftOut.LeftOutDay[]): Promise<KnownDay[]> {
+  const { client, deployment, block: blockNumber } = open;
+  const factory = { address: deployment.addresses.factory, abi: marketFactoryAbi, blockNumber };
+  const all = (await listedFormer(open)).flatMap(({ ticker, view }) =>
+    days.filter((day) => day.ticker === ticker).map((day): KnownDay => ({ ...day, token: view })),
+  );
+  const isDone = await Promise.all(
+    all.map(async ({ token, day }) => {
+      const args = [token as Address, calendar.dayIdOf(day)] as const;
+      const [isSkipped, { createdTs }] = await Promise.all([
+        client.readContract({ ...factory, functionName: "isSkipped", args }),
+        client.readContract({ ...factory, functionName: "dayInfo", args }),
+      ]);
+      return isSkipped || createdTs !== 0n;
+    }),
+  );
+  return all.filter((_, i) => !isDone[i]);
+}
+
 /** The known days ahead of the manifest's stocks on which they must not be listed, without those that the chain has already. */
 async function daysToSkip(
-  { client, manifest, deployment, block: blockNumber }: Open,
+  open: Open,
   print: (line: string) => void,
   mustHaveOne: boolean,
-): Promise<leftOut.LeftOutDay[]> {
+): Promise<KnownDay[]> {
+  const { client, manifest, deployment, block: blockNumber } = open;
   const { timestamp } = await client.getBlock({ blockNumber });
   const today = Math.floor(Number(timestamp) / 86_400);
   for (const line of leftOutLines(Object.keys(manifest.assets), today)) print(line);
@@ -175,12 +269,15 @@ async function daysToSkip(
       }),
     ),
   );
-  const open = ahead.filter((_, i) => !isSet[i]).sort((a, b) => a.day.localeCompare(b.day));
-  if (open.length === 0 && mustHaveOne)
+  const own: KnownDay[] = ahead.filter((_, i) => !isSet[i]);
+  const days = [...own, ...(await formerDays(open, ahead))].sort((a, b) =>
+    a.day.localeCompare(b.day),
+  );
+  if (days.length === 0 && mustHaveOne)
     throw new Error(
       `there is nothing to sign: ${ahead.length ? "every known day ahead is left out on the chain already" : "no such day ahead is known"}`,
     );
-  return open;
+  return days;
 }
 
 /**
@@ -191,6 +288,7 @@ async function daysToSkip(
 async function doubleDays(open: Open, delay: bigint): Promise<string[]> {
   const { client, manifest, deployment, block: blockNumber } = open;
   const { timestamp: now } = await client.getBlock({ blockNumber });
+  const stillListed = await listedFormer(open);
   // The old view goes off the list in the same batch, and until it is executed anybody can list with it.
   const until = Number(now + delay + SIGNING);
   const today = Math.floor(Number(now) / 86_400);
@@ -202,14 +300,8 @@ async function doubleDays(open: Open, delay: bigint): Promise<string[]> {
       const view = manifest.assets[ticker]?.token;
       const old = former.at(-1);
       if (!view || !old || ahead.length === 0) return [];
-      const list = {
-        address: deployment.addresses.allowList,
-        abi: stockTokenAllowListAbi,
-      } as const;
-      const { listed } = await client.readContract({
-        ...{ ...list, functionName: "asset", args: [old], blockNumber },
-      });
-      if (!listed) return []; // it was replaced on the list before
+      // It was replaced on the list before.
+      if (!stillListed.some(({ view: at }) => isAddressEqual(at, old))) return [];
       const isSkipped = await Promise.all(
         ahead.map(({ dayId }) =>
           client.readContract({
@@ -222,7 +314,9 @@ async function doubleDays(open: Open, delay: bigint): Promise<string[]> {
       const [first, last] = [ahead[0]?.iso, ahead.at(-1)?.iso];
       return isSkipped.every(Boolean)
         ? []
-        : [`bun run launch:batch --skip ${ticker} ${first}${first === last ? "" : `..${last}`}`];
+        : [
+            `bun run launch:batch --skip ${ticker} ${first}${first === last ? "" : `..${last}`} --new-views`,
+          ];
     }),
   );
   return found.flat();
@@ -381,7 +475,9 @@ export async function makeBatch(
         ? { ...asked, days: await daysToSkip(open, print, asked.name === "skip-next") }
         : asked.name === "void" && asked.day
           ? { ...asked, markets: await openMarketsOf(open, asked.day) }
-          : asked;
+          : (asked.name === "skip" || asked.name === "unskip") && !asked.newViews
+            ? { ...asked, former: await formerPairs(open, asked.ticker, daysOf(asked), print) }
+            : asked;
   // An emergency waits for no search through the timelock's history, and does not fail with it.
   const pending =
     kind.name === "cancel"
@@ -390,14 +486,21 @@ export async function makeBatch(
         ? []
         : await pendingNow(open, print);
   for (const p of pending) print(pendingLine(p));
-  const problem = outOfOrder(kind, chain, pending);
+  const notSkipped = kind.name === "setup" ? await daysToSkip(open, () => {}, false) : [];
+  const problem = outOfOrder(kind, chain, pending, {
+    ...{ notSkipped, opening: BigInt(manifest.pool.openingAmount) },
+    paused: chain.config?.paused ?? false,
+    hasListed: chain.config?.hasListed ?? false,
+  });
   if (problem) throw new Error(problem);
+  const early = kind.name === "full-fee" && fullFeeProblem(manifest, chain.delay, timestamp);
+  if (early) throw new Error(early);
   if (kind.name === "resume") print(delayLine(chain.delay, manifest));
   if (kind.name === "deposit-cap") await beforeOpening(open, outside);
   if (kind.name === "skip") await checkNotListed(open, kind.ticker, daysOf(kind));
   if (kind.name === "skip-next" || kind.name === "guardian-start")
-    for (const { ticker, day } of kind.days)
-      await checkNotListed(open, ticker, [calendar.dayIdOf(day)]);
+    for (const { ticker, day, token } of kind.days)
+      if (!token) await checkNotListed(open, ticker, [calendar.dayIdOf(day)]);
   if (NEEDS_VIEWS.has(kind.name) && !(await viewsAreThere(open, print)))
     throw new Error(`the ${kind.name} batch waits for the views: bun run launch:views`);
   if (kind.name === "setup" || kind.name === "resume")
@@ -419,6 +522,8 @@ export async function makeBatch(
   const hub = await madeByHub(client, deployment, tokens, batch.transactions);
   if (hub.faults.length)
     throw new Error(`not our views, so no file was written:\n${hub.lines.join("\n")}`);
+  const known = { addresses, stocks: manifest.assets, former: deployment.formerViews };
+  const origin = await voidedMarkets(client, addresses, known, batch.transactions);
   const recorded = deployment.multisigs[from.role];
   if (!isAddressEqual(recorded, from.address))
     throw new Error(
@@ -435,6 +540,8 @@ export async function makeBatch(
     ...{ sender: batch.from.address, to, data, wait: String(batch.wait), laterTo, laterData },
   });
   const env = { ...phaseAfter(kind, open, chain), LAUNCH_REHEARSAL: rehearsal };
+  // The check that follows the calls has to expect what they set.
+  if (kind.name === "full-fee") writeInput(withFullFee(open.raw), hash);
   // After a change of the registry the stocks' new views are still to be made, so the settings cannot be compared yet.
   const only = alone
     ? "test_showsThePool"
@@ -457,7 +564,6 @@ export async function makeBatch(
   // A proposal that fails must not keep another one from being executed: each has a file of its own.
   const second = (i: number) => `-execute${i === 0 ? "" : `-${i + 1}`}`;
   for (const [i, execute] of batch.later.entries()) {
-    const known = { addresses, stocks: manifest.assets };
     write(second(i), inWords([execute], from.address, known), [execute]);
     writeFileSync(join(CONTRACTS_DIR, folder, `${kind.name}${second(i)}.hex`), execute.data);
   }
@@ -469,7 +575,7 @@ export async function makeBatch(
   print("");
   print(`${titleOf(kind.name, { isRehearsal })}, tried on a copy of the chain at block ${block}:`);
   for (const line of batch.words) print(line);
-  for (const line of hub.lines) print(line);
+  for (const line of [...hub.lines, ...origin.lines]) print(line);
   for (const line of [...batch.notes, ...(stops?.notes ?? [])]) print(line);
   print(`signed by       the ${from.role} multisig, ${from.address}`);
   print(`calls hash      ${callsHash(from.address, batch.transactions)}`);

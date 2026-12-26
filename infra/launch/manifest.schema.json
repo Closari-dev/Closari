@@ -739,7 +739,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "USDG the team puts in the pool before listing starts, base units"
+          "description": "USDC the team puts in the pool before listing starts, base units"
         },
         "depositCap": {
           "anyOf": [
@@ -765,7 +765,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "USDG the treasury puts behind the bounties, base units"
+          "description": "USDC the treasury puts behind the bounties, base units"
         }
       },
       "required": [

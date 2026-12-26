@@ -5,7 +5,6 @@
 //
 // It prints every item with what is missing and who supplies it, and ends with 0 only when nothing is. What it cannot read is
 // a failure, never a pass. A few things show on the host or on a phone only: it asks a person for each, and takes only "yes".
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
@@ -22,6 +21,7 @@ import {
   type Get,
   openingCommand,
 } from "./deposit-cap.ts";
+import { type Due, dueSoon } from "./due.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
 import { type CompleteManifest, readManifest } from "./input.ts";
 import { leftOutAhead } from "./left-out-days.ts";
@@ -43,6 +43,7 @@ import { LEAST_STEPS } from "./pool.ts";
 import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
+import { sha256Of } from "./sha256.ts";
 import { viewFaults } from "./stock-views.ts";
 import { ask, complain, errorText, oneLine, say } from "./terminal.ts";
 import { usdc } from "./words.ts";
@@ -303,7 +304,6 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
   ];
 }
 
-const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 export function readOffline(manifest: LaunchManifest): Offline {
   const reports = join(ROOT, "replay/reports");
   const git = Bun.spawnSync(["git", "rev-parse", "HEAD:contracts/src"], { cwd: ROOT });
@@ -319,7 +319,7 @@ export function readOffline(manifest: LaunchManifest): Offline {
       .map((name) => {
         // Git may have changed the line ends of a text file on this computer: the hash is the one of the committed file.
         const text = readFileSync(join(reports, name), "utf8").replaceAll("\r\n", "\n");
-        return { name, sha256: sha256(text), json: JSON.parse(text) as ReplayReport };
+        return { name, sha256: sha256Of(text), json: JSON.parse(text) as ReplayReport };
       }),
     contractsTrees: same ? [tree, frozen.reviewedTree] : [tree],
     headers: licenceHeaders(),
@@ -365,7 +365,8 @@ export async function chainFindings(
   let cap: bigint | null = null;
   // Set by "money", whose finding is made first.
   let fundNotice: string | null = null;
-  return [
+  let due: Due[] = [];
+  const findings = [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
       const out = buildFolder(mode, "plain");
@@ -384,10 +385,11 @@ export async function chainFindings(
     ),
     withNotice(
       await measure("money", "team", async () => {
-        const { pool, bountyFund, config } = await readState(open, true);
+        const { pool, bountyFund, config, delay } = await readState(open, true);
         if (!config) throw new Error("the settings were not read");
         const { timestamp } = await open.client.getBlock({ blockNumber: open.block });
         fundNotice = bountyLevel(bountyFund, config, Number(timestamp)).warning;
+        due = dueSoon(m, config.fees[0], delay, timestamp);
         const holds = pool.freeCash + pool.reserved - pool.queued;
         const { needed } = dayNeeds(config);
         if (holds < needed)
@@ -407,6 +409,10 @@ export async function chainFindings(
       ...closedFinding(cap, BigInt(m.pool.depositCap)),
     },
     await measure("markets", "tooling", () => marketsProblem(client, m)),
+  ];
+  return [
+    ...findings,
+    ...due.map(({ item: name, text }) => ({ ...item(name, "team", null), notice: text })),
   ];
 }
 
@@ -624,6 +630,7 @@ if (import.meta.main) {
       const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
       const findings = await offlineFindings(readOffline(loadManifest(path)));
+      say(`manifest       sha256 ${sha256Of(readFileSync(path))}`);
       if (!parsed.live)
         findings.push(
           await measure("Coinbase's list", "team", () => coinbaseProblem(loadManifest(path))),

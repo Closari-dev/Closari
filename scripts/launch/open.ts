@@ -1,12 +1,13 @@
 // The deployment that a manifest describes, opened for the tools that come after the deploy, and what they read from it.
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
-import { feeRouterAbi, housePoolAbi, iUSDGAbi, timelock } from "@closari/core";
+import { feeRouterAbi, housePoolAbi, iUSDGAbi, marketFactoryAbi, timelock } from "@closari/core";
 import { createPublicClient, type Hex, type PublicClient } from "viem";
 import type { ChainState } from "./batch.ts";
 import { checkChain } from "./chain.ts";
 import { readConfig } from "./chain-config.ts";
 import { type Deployment, isAnvil, readDeployment } from "./deploy.ts";
+import { asOfNow } from "./due.ts";
 import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH } from "./files.ts";
 import type { Mode } from "./forge.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
@@ -21,6 +22,8 @@ export type Open = {
    * is in no record yet is left out, and `tokens` has it still.
    */
   manifest: CompleteManifest;
+  /** The same with Coinbase's tokens, as the checks in Solidity read it. */
+  raw: CompleteManifest;
   /** Coinbase's token of every stock in the manifest, by ticker. */
   tokens: Views;
   hash: Hex;
@@ -51,9 +54,9 @@ export async function openDeployment(
   path: string | undefined,
   print: (line: string) => void = () => {},
 ): Promise<Open> {
-  const { manifest: raw, hash } = readManifest(path);
-  const asked = process.env[raw.chain.rpcEnv];
-  if (!asked) throw new Error(`${raw.chain.rpcEnv} is not set`);
+  const { manifest: written, hash } = readManifest(path);
+  const asked = process.env[written.chain.rpcEnv];
+  if (!asked) throw new Error(`${written.chain.rpcEnv} is not set`);
   const url = paced(asked);
   const client = createPublicClient({
     transport: patient(url, { batch: { batchSize: 50 } }),
@@ -64,12 +67,21 @@ export async function openDeployment(
   if (!existsSync(recordPath)) throw new Error(`${recordPath} is missing: nothing is deployed yet`);
   const deployment = readDeployment(recordPath);
   // The views are compared with the hub on the chain, by the steps that depend on them (stock-views.ts).
-  if (!sameAddresses(deployment, predict(raw.deployer, raw.clsr.stakingDeployer)))
+  if (!sameAddresses(deployment, predict(written.deployer, written.clsr.stakingDeployer)))
     throw new Error(`${recordPath} is the record of another deploy than this manifest's`);
   if (deployment.manifestHash !== hash)
     print(
       "NOTICE: the manifest was changed after the deploy. What follows compares the chain with the changed one.",
     );
+  const block = await client.getBlockNumber({ cacheTime: 0 });
+  const [{ timestamp }, [base]] = await Promise.all([
+    client.getBlock({ blockNumber: block }),
+    client.readContract({
+      ...{ address: deployment.addresses.factory, abi: marketFactoryAbi, functionName: "fees" },
+      blockNumber: block,
+    }),
+  ]);
+  const raw = asOfNow(written, base, timestamp);
   writeInput(raw, hash);
   const manifest = byViews(raw, deployment.views);
   const tokens = Object.fromEntries(Object.entries(raw.assets).map(([t, { token }]) => [t, token]));
@@ -77,9 +89,22 @@ export async function openDeployment(
     print(
       `NOTICE: ${ticker} is new in the manifest and has no view yet, so it is left out here: bun run launch:views`,
     );
-  const block = await client.getBlockNumber({ cacheTime: 0 });
   const recordFile = relative(CONTRACTS_DIR, recordPath).replaceAll("\\", "/");
-  return { manifest, tokens, hash, client, url, mode, deployment, recordPath, recordFile, block };
+  return {
+    ...{
+      manifest,
+      raw,
+      tokens,
+      hash,
+      client,
+      url,
+      mode,
+      deployment,
+      recordPath,
+      recordFile,
+      block,
+    },
+  };
 }
 
 /** The timelock, the money and, unless a step has to work whatever they are, the settings. */
@@ -132,6 +157,7 @@ export async function readState(
   const unbooked = balance - freeCash - owed;
   return {
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
+    formerViews: deployment.formerViews,
     pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued, cap },
     config: withConfig
       ? await readConfig(client, manifest, a, deployment, blockNumber, stakingIsLive)

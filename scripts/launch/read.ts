@@ -17,6 +17,7 @@ import {
   decodeFunctionData,
   isAddress,
   isAddressEqual,
+  type PublicClient,
 } from "viem";
 import {
   type BuilderFile,
@@ -30,7 +31,7 @@ import {
 } from "./batch.ts";
 import { CHAIN_ID, checkChain, RPC } from "./chain.ts";
 import { type Deployment, type Role, readDeployment } from "./deploy.ts";
-import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE } from "./files.ts";
+import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE, titleOf } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
 import { patient } from "./pace.ts";
@@ -39,7 +40,8 @@ import { askSafe, hashLines, type SafeVersion } from "./safe-tx.ts";
 import { madeByHub } from "./stock-views.ts";
 import { complain, errorText, oneLine, say } from "./terminal.ts";
 import { tryCalls } from "./try-safe.ts";
-import { abiOf, inWords, type Known, type Transaction } from "./words.ts";
+import { type Origin, voidedMarkets } from "./void.ts";
+import { abiOf, calendarFaults, inWords, type Known, type Transaction } from "./words.ts";
 
 /** The stocks as they are pinned in contracts/config/assets.8453.json, by the views in the record of the deploy. */
 export const pinnedStocks = (views: Views = {}): Known["stocks"] => {
@@ -83,6 +85,7 @@ export function fileOf(
   addresses: Known["addresses"],
   createdAt = 0,
   views?: Views,
+  former?: Known["former"],
 ): BuilderFile {
   const written = calls.map(({ to, data }): Call => {
     const abi = abiOf(to, addresses);
@@ -94,7 +97,7 @@ export function fileOf(
       return { to, data };
     }
   });
-  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(views) });
+  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(views), former });
   return builderFile(title, words, safe, written, createdAt);
 }
 
@@ -108,7 +111,7 @@ export type Read = {
   hash: string;
   isRehearsal: boolean;
 };
-type Recorded = Pick<Deployment, "addresses" | "multisigs"> & { views?: Views };
+type Recorded = Pick<Deployment, "addresses" | "multisigs" | "formerViews"> & { views?: Views };
 export function readBatchFile(text: string, record: Recorded | null): Read {
   const { file, title, isRehearsal } = parseBatchFile(text);
   if (file.chainId !== String(CHAIN_ID))
@@ -139,14 +142,28 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
     sendsEth = file.transactions.some(({ value }) => value !== "0");
     calls = file.transactions.map(callOf);
     if (!Number.isSafeInteger(file.createdAt)) throw new Error();
-    written = fileText(fileOf(title, safe, calls, addresses, file.createdAt, record?.views));
+    written = fileText(
+      fileOf(title, safe, calls, addresses, file.createdAt, record?.views, record?.formerViews),
+    );
   } catch {}
   if (sendsEth) throw new Error(`the file sends ETH, which no file of launch:batch does: ${DONT}`);
   // The app may read a value in another way than this tool, so only the one way of writing it counts. A mail program may
   // have changed the ends of the lines.
   if (!written || text.replaceAll("\r\n", "\n").trim() !== written.trim())
     throw new Error(`the file holds something that launch:batch does not write: ${DONT}`);
-  const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(record?.views) });
+  // The calls hash comes from the computer that made the file. Only this checkout can say whether the hours are right.
+  const isCorrection = [false, true].some(
+    (executes) => title === titleOf("correct", { isRehearsal, executes }),
+  );
+  const hours = addresses ? calendarFaults(calls, addresses, isCorrection) : [];
+  if (hours.length)
+    throw new Error(
+      `the trading hours in this file are not those of this checkout's calendar: ${DONT}. If this checkout is not the newest commit, pull and read the file again\n${hours.join("\n")}`,
+    );
+  const known = {
+    ...{ addresses, stocks: pinnedStocks(record?.views), former: record?.formerViews },
+  };
+  const words = inWords(calls, safe, known);
 
   const hash = callsHash(safe, calls);
   if (title === TRY_TITLE && hash !== callsHash(safe, tryCalls(safe)))
@@ -198,23 +215,34 @@ export function linesOf(read: Read, { nonce, version, chain, knowsMultisigs }: S
   return lines;
 }
 
-/** The stocks of a file as our hub on the chain has them. */
-async function readHub(
+/** The stocks of a file as our hub on the chain has them, and the markets of a void as our factory has them. */
+async function readChain(
   rpc: string | undefined,
   record: Deployment | null,
   calls: readonly Transaction[],
-): ReturnType<typeof madeByHub> {
+): Promise<Origin> {
   if (!record) return { lines: [], faults: [], isChecked: true };
   const tokens = Object.fromEntries(
     Object.entries(pinnedStocks()).map(([ticker, { token }]) => [ticker, token]),
   );
   const ask = async (url: string) => {
-    const client = createPublicClient({ transport: patient(url) });
+    const client = createPublicClient({ transport: patient(url) }) as PublicClient;
     await checkChain(client);
-    return madeByHub(client, record, tokens, calls);
+    return both(client);
   };
-  const without = () => madeByHub(null, record, tokens, calls);
-  return rpc ? ask(rpc).catch(without) : without();
+  const known = { stocks: pinnedStocks(record.views), former: record.formerViews };
+  const both = async (client: PublicClient | null): Promise<Origin> => {
+    const [hub, factory] = await Promise.all([
+      madeByHub(client, record, tokens, calls),
+      voidedMarkets(client, record.addresses, known, calls),
+    ]);
+    return {
+      lines: [...hub.lines, ...factory.lines],
+      faults: [...hub.faults, ...factory.faults],
+      isChecked: hub.isChecked && factory.isChecked,
+    };
+  };
+  return rpc ? ask(rpc).catch(() => both(null)) : both(null);
 }
 const EXAMPLE_RPC = `${RPC}=${core.BASE.publicRpcUrl}`;
 
@@ -276,10 +304,10 @@ if (import.meta.main) {
       const version =
         chain?.version ?? (read.role && record ? record.safeVersions[read.role] : null);
       const knowsMultisigs = record !== null || manifest !== undefined;
-      const hub = await readHub(rpc, record, read.calls);
+      const hub = await readChain(rpc, record, read.calls);
       if (hub.faults.length)
         throw new Error(
-          `a stock in this file is none of ours: ${DONT}\n${hub.lines.map(oneLine).join("\n")}`,
+          `a stock or a market in this file is none of ours: ${DONT}\n${hub.lines.map(oneLine).join("\n")}`,
         );
       for (const line of [
         ...hub.lines,
@@ -288,7 +316,7 @@ if (import.meta.main) {
         say(line);
       if (!hub.isChecked)
         say(
-          `NOT CHECKED: whether our hub has made the views in this file. Set ${RPC}, ${EXAMPLE_RPC} is enough, and read it again before you sign`,
+          `NOT CHECKED: whether the views and markets in this file are ours. Set ${RPC}, ${EXAMPLE_RPC} is enough, and read it again before you sign`,
         );
       return hub.isChecked && !isRehearsal && nonce !== null && (knowsMultisigs || noManifest);
     });

@@ -284,6 +284,11 @@ describe("the setup", () => {
 
       const file = join(CONTRACTS_DIR, FILES.local, "setup.json");
       rmSync(file, { force: true });
+      // Nobody may list a day before the money and the checks are through, so the guardian comes first.
+      await expect(make({ name: "setup" })).rejects.toThrow("listing is OPEN on the chain");
+      expect(await check()).toBe(false);
+      expect(said()).toContain("LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)");
+      await sign({ name: "guardian-start", days: [] });
       // No stock has its view yet, and then one has the wrong one.
       await expect(make({ name: "setup" })).rejects.toThrow("the view of NVDA is not made yet");
       expect(await madeViews()).toBe(true);
@@ -428,6 +433,7 @@ describe("the money", () => {
       await expect(make({ name: "fund" })).rejects.toThrow("take a part of the test deposit back");
       const before = await node.usdgOf(treasury);
       await sign({ name: "test-withdrawal" });
+      await expect(make({ name: "resume" })).rejects.toThrow("--fund comes before listing");
       // Half of the 10 USDC, less the exit fee of 0.25%.
       expect((await node.usdgOf(treasury)) - before).toBe(4_987_500n);
       await expect(make({ name: "test-withdrawal" })).rejects.toThrow("use --withdraw all");
@@ -446,6 +452,11 @@ describe("the money", () => {
       await expect(make({ name: "bounties" })).rejects.toThrow("all that the manifest says");
       expect(await check()).toBe(true);
       expect(said()).toContain("nothing to do: the pool holds 5,250 USDC");
+      expect(said()).toContain("listing         is PAUSED");
+      // Opened by the guardian it is right.
+      await sign({ name: "resume" });
+      expect(await check()).toBe(true);
+      expect(said()).toContain("listing         is open");
     },
     5 * MINUTES,
   );
@@ -720,6 +731,9 @@ describe("the launch day", () => {
       await expect(other).rejects.toThrow("no market of 2027-03-10 is open");
       const { receipt } = await sign(kind([market]));
       expect(said()).toContain(
+        `market          ${market}: NVDA, trading day ${DAY}, made by our factory: yes`,
+      );
+      expect(said()).toContain(
         `NVDA, trading day ${DAY}, market \`${market}\`. Reason: "${reason}"`,
       );
       const [event] = await node.client.getContractEvents({
@@ -857,7 +871,14 @@ describe("after the launch day", () => {
       const [, ticker, day, to] = /--skip (NVDA) (\S{10})\.\.(\S{10})/.exec(String(refused)) ?? [];
       expect(refused).toContain("the guardian comes first, or a day would be listed twice");
       expect([ticker, String(refused).split("--skip").length - 1]).toEqual(["NVDA", 3]);
-      await sign({ name: "skip", ticker: "all", day: day as string, to: to as string });
+      const range = { ticker: "all", day: day as string, to: to as string };
+      expect(refused).toContain("--new-views");
+      // Without that word a skip is for the former views as well: they would list nothing until the batch is executed.
+      const both = await make({ name: "skip", ...range });
+      const alone = await make({ name: "skip", ...range, newViews: true });
+      expect(both.batch.words.join()).toContain("NVDA (former view) is not listed for");
+      expect(alone.batch.words.join()).not.toContain("former view");
+      await sign({ name: "skip", ...range, newViews: true });
 
       const corrects = await propose(correct, 172_800);
       expect(corrects).toMatch(/stock {11}NVDA, its FORMER view 0x\w{40}, made by our hub: yes/);
@@ -870,6 +891,33 @@ describe("after the launch day", () => {
         expect((await assetOf(token)).listed).toBe(false);
         expect((await assetOf(views[name] as Address)).listed).toBe(true);
       }
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "the full fee comes on its day, by a proposal signed two days before, and every check then expects it",
+    async () => {
+      const { endDate } = m.fees.launchPeriod;
+      const day = calendar.etToUtcSeconds(endDate, 0, 0);
+      const time = async () => Number((await node.client.getBlock()).timestamp);
+      const from = day - 48 * HOUR;
+      if ((await time()) < from) {
+        await expect(make({ name: "full-fee" })).rejects.toThrow(`announced for ${endDate}`);
+        await wait(from - (await time()));
+      }
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).toContain("NOTICE: ");
+      expect(said()).toContain("bun run launch:batch --full-fee");
+      await propose({ name: "full-fee" }, 172_800);
+      const fees = await node.client.readContract({
+        ...{ address: a.factory, abi: marketFactoryAbi, functionName: "fees" },
+      });
+      expect(fees).toEqual([m.fees.baseFeeBps, m.fees.rampMaxBps]);
+      expect(await check("launch", "final")).toBe(true);
+      expect(said()).not.toContain("launch:batch --full-fee");
+      // A correction does not take it back.
+      await expect(make({ name: "correct", budgets: "launch" })).rejects.toThrow("nothing changes");
     },
     5 * MINUTES,
   );

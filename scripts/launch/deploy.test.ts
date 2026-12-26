@@ -44,6 +44,7 @@ import { type CompleteManifest, launchInput, PINNED, readManifest } from "./inpu
 import {
   isMadeUp,
   PREDICTED_PATH,
+  type Prediction,
   predict,
   predictedPath,
   predictions,

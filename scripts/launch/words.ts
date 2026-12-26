@@ -3,6 +3,7 @@
 import {
   calendar,
   clsrStakingAbi,
+  exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
   iUSDGAbi,
@@ -30,7 +31,21 @@ export type Transaction = { to: Address; data: Hex };
 export type Known = {
   addresses: Addresses | null;
   stocks: Readonly<Record<string, { token: Address; clFeed: Address }>>;
+  /** Views that were replaced when Coinbase moved to another registry, by the ticker. Their markets go on. */
+  former?: Readonly<Record<string, readonly Address[]>> | undefined;
 };
+/** The name of a view, or of a former one; null for one that is neither. */
+export function stockName(
+  token: Address,
+  { stocks, former = {} }: Pick<Known, "stocks" | "former">,
+) {
+  const own = Object.entries(stocks).find(([, s]) => isAddressEqual(s.token, token))?.[0];
+  if (own) return own;
+  const old = Object.entries(former).find(([, views]) =>
+    views.some((view) => isAddressEqual(view, token)),
+  );
+  return old ? `${old[0]} (former view)` : null;
+}
 
 export { amount, usdc };
 
@@ -71,12 +86,15 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
     const name = a && NAMES.find(([key]) => isAddressEqual(account, a[key]))?.[1];
     return `${name ?? "ANOTHER ACCOUNT"} (${getAddress(account)})`;
   };
-  const tickerOf = (token: Address) =>
-    Object.entries(stocks).find(([, s]) => isAddressEqual(s.token, token))?.[0] ??
-    `THE UNKNOWN TOKEN ${token}`;
+  const tickerOf = (token: Address) => stockName(token, known) ?? `THE UNKNOWN TOKEN ${token}`;
   const assets = new Map(
     Object.entries(stocks).map(([ticker, s]) => [s.token, { ticker, feed: s.clFeed }]),
   );
+  for (const [ticker, views] of Object.entries(known.former ?? {}))
+    for (const view of views) {
+      const feed = stocks[ticker]?.clFeed;
+      if (feed) assets.set(view, { ticker: `${ticker} (former view)`, feed });
+    }
   const inWords = (call: timelock.TimelockCall): string =>
     a
       ? (registryIn(call, a) ?? timelock.inWords(call, { ...a, assets }))
@@ -110,7 +128,7 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       ];
     case "bookTransfer":
       return [
-        "USDG that reached the pool by a plain transfer counts as its cash. No shares are made for it.",
+        "USDC that reached the pool by a plain transfer counts as its cash. No shares are made for it.",
       ];
     case "closeDeposits":
       return [
@@ -176,6 +194,45 @@ function registryIn({ to, data }: timelock.TimelockCall, a: Addresses): string |
   } catch {
     return null;
   }
+}
+/** Every call that a multisig's transactions make, those inside a proposal included. */
+export function allCalls(transactions: readonly Transaction[]): timelock.TimelockCall[] {
+  return transactions.flatMap(({ to, data }) => {
+    try {
+      const { functionName, args = [] } = decodeFunctionData({ abi: timelock.timelockAbi, data });
+      if (functionName === "propose" || functionName === "execute")
+        return timelock.callsOf(args[1] as Hex) ?? [];
+    } catch {}
+    return [{ to, value: 0n, data }];
+  });
+}
+/**
+ * The days on which a file sets other trading hours than the calendar of this checkout has. `mayClose`: a correction takes days
+ * off that are beyond the manifest's quarters. On a closed day nobody trades, and the file's words name each one.
+ */
+export function calendarFaults(
+  transactions: readonly Transaction[],
+  { calendar: at }: Pick<Addresses, "calendar">,
+  mayClose = false,
+): string[] {
+  const found = allCalls(transactions).flatMap(({ to, data }) => {
+    if (!isAddressEqual(to, at)) return [];
+    try {
+      const { functionName, args } = decodeFunctionData({ abi: exchangeCalendarAbi, data });
+      if (functionName !== "setSessions") return [];
+      const [days, sessions] = args;
+      if (!mayClose || days.length !== sessions.length)
+        return timelock.sessionFaults(days, sessions);
+      const isOpen = (i: number) => sessions[i]?.openTs !== 0n || sessions[i]?.closeTs !== 0n;
+      return timelock.sessionFaults(
+        days.filter((_, i) => isOpen(i)),
+        sessions.filter((_, i) => isOpen(i)),
+      );
+    } catch {
+      return ["a call to the calendar that cannot be read"];
+    }
+  });
+  return [...new Set(found)];
 }
 function callsIn(
   executionData: Hex,

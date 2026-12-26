@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   calendar,
+  exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
   iUSDGAbi,
@@ -36,6 +37,7 @@ import {
   fileText,
   HALT_REASON,
   type Kind,
+  type KnownDay,
   MODE,
   parseBatchArgs,
   proposal,
@@ -45,7 +47,7 @@ import type { ChainConfig } from "./chain-config.ts";
 import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
 import { misplacedFiles, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
-import { besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
+import { type Before, besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
 import type { LaunchManifest } from "./manifest.ts";
 import { byViews } from "./open.ts";
 import { bountyLevel, dayNeeds, poolAdvice, tradedMarkets } from "./pool-level.ts";
@@ -58,7 +60,7 @@ import {
   verdict,
 } from "./post-config.ts";
 import { predict, type Views } from "./predict.ts";
-import { LOG_SPAN, type Operation, operations, stillPending } from "./proposals.ts";
+import { LOG_SPAN, type Operation, operations, stillPending, wasResumed } from "./proposals.ts";
 import { fileOf, pinnedStocks, readBatchFile } from "./read.ts";
 import { madeByHub, stocksIn } from "./stock-views.ts";
 import {
@@ -75,6 +77,7 @@ import {
   reasonProblem,
   type VoidMarket,
   voidEntry,
+  voidedMarkets,
   voidProblem,
   voidSteps,
 } from "./void.ts";
@@ -133,7 +136,8 @@ function configured(of = m, change: Partial<ChainConfig> = {}): ChainConfig {
   const budget = BigInt(of.canary.budgetAbove);
   return {
     // Long before the calendar's earliest day: no day can be listed yet.
-    ...{ sessions, time: 1_798_000_000n, paused: false, locked: new Set(), leftOut: new Set() },
+    ...{ sessions, time: 1_798_000_000n, paused: false, hasListed: false },
+    ...{ locked: new Set(), leftOut: new Set() },
     assets: Object.entries(of.assets).map(([ticker, x]) => ({
       ...{ ticker, token: x.token },
       asset: {
@@ -195,10 +199,69 @@ describe("the setup batch", () => {
     expect(execute).toEqual(propose?.slice(0, 2) as never);
   });
 
+  test("with every session an hour late no signer can read it as good (review of 2026-12-26)", () => {
+    const [propose, execute] = setup.transactions as [Transaction, Transaction];
+    const calls = timelock.callsOf(
+      decodeFunctionData({ abi: timelock.timelockAbi, data: propose.data }).args?.[1] as Hex,
+    ) as timelock.TimelockCall[];
+    const [first, ...others] = calls as [timelock.TimelockCall, ...timelock.TimelockCall[]];
+    const { args } = decodeFunctionData({ abi: exchangeCalendarAbi, data: first.data });
+    const [days, sessions] = args as unknown as [number[], { openTs: bigint; closeTs: bigint }[]];
+    const file = (shift: bigint, step: "setup" | "correct" = "setup", closed = false) => {
+      const moved = sessions.map((s) =>
+        closed
+          ? { openTs: 0n, closeTs: 0n }
+          : { openTs: s.openTs + shift, closeTs: s.closeTs + shift },
+      );
+      const data = encodeFunctionData({
+        ...{ abi: exchangeCalendarAbi, functionName: "setSessions", args: [days, moved] },
+      });
+      const { executionData } = proposal([{ to: first.to, data }, ...others], "setup", HASH);
+      const again = [
+        { to: propose.to, name: "propose", args: [MODE, executionData, 0n] },
+        { to: execute.to, name: "execute", args: [MODE, executionData] },
+      ].map(({ to, name, args: own }) => ({
+        ...{
+          to,
+          data: encodeFunctionData({
+            abi: timelock.timelockAbi as Abi,
+            functionName: name,
+            args: own,
+          }),
+        },
+      }));
+      return fileText(fileOf(titleOf(step), owner.address, again, a, 0, VIEWS));
+    };
+    expect(readBatchFile(file(0n), RECORD).words.join()).toContain(
+      "all as this checkout's calendar has them",
+    );
+    const refused = () => readBatchFile(file(3_600n), RECORD);
+    expect(refused).toThrow(
+      "the trading hours in this file are not those of this checkout's calendar: do not sign it",
+    );
+    // A correction may close days beyond the manifest's quarters, and says which. It never moves an hour, and a setup closes none.
+    expect(readBatchFile(file(0n, "correct", true), RECORD).words.join()).toContain(
+      "NOT AS THIS CHECKOUT'S CALENDAR HAS THEM: 2027-02-10: closed;",
+    );
+    expect(() => readBatchFile(file(3_600n, "correct"), RECORD)).toThrow("the trading hours");
+    expect(() => readBatchFile(file(0n, "setup", true), RECORD)).toThrow("the trading hours");
+    // Every day is named, once.
+    let said = "";
+    try {
+      refused();
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said.split("\n")).toHaveLength(1 + days.length);
+    expect(said).toContain(
+      "2027-02-10: trading ends and the session opens at 10:30 ET, close at 17:00 ET",
+    );
+  });
+
   test("holds every setting in the order of the design, and the delay comes last", () => {
     const words = [
       new RegExp(`^1\\. Proposal ${setup.ids[0]}, which anybody can execute at once:$`),
-      /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed\.$/,
+      /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed, all as this checkout's calendar has them\.$/,
       /NVDA: price feed .* \(unchanged\), tie band 0\.5%, volatility 3%, .* 140 USDC \(above\) and 140 USDC \(range\), listed\.$/,
       /TSLA: .*volatility 3\.8%/,
       /PLTR: .*volatility 4\.1%/,
@@ -370,12 +433,12 @@ describe("a correction", () => {
     const early = { ...(sessions.get(day) as { openTs: bigint; closeTs: bigint }) };
     early.closeTs -= 10_800n;
     expect(correct(configured(m, { sessions: new Map([...sessions, [day, early]]) }))).toEqual([
-      "Trading calendar: 1 days from 2027-03-10 to 2027-03-10, 0 of them closed.",
+      "Trading calendar: 1 days from 2027-03-10 to 2027-03-10, 0 of them closed, all as this checkout's calendar has them.",
     ]);
     const saturday = calendar.dayIdOf("2027-03-13");
     const extra = new Map([...sessions, [saturday, early]]);
     expect(correct(configured(m, { sessions: extra }))).toEqual([
-      "Trading calendar: 1 days from 2027-03-13 to 2027-03-13, 1 of them closed.",
+      "Trading calendar: 1 days from 2027-03-13 to 2027-03-13, 1 of them closed, all as this checkout's calendar has them.",
     ]);
     // A day outside the manifest that is closed is as it should be.
     const closed = new Map([...sessions, [saturday, { openTs: 0n, closeTs: 0n }]]);
@@ -410,7 +473,7 @@ describe("a correction", () => {
       expect(new Set(batch.ids).size).toBe(2);
       expect(batch.words).toEqual([
         `1. Proposal ${batch.ids[0]}, which anybody can execute 1 h later:`,
-        "   - Trading calendar: 1 days from 2027-03-11 to 2027-03-11, 0 of them closed.",
+        "   - Trading calendar: 1 days from 2027-03-11 to 2027-03-11, 0 of them closed, all as this checkout's calendar has them.",
         `2. Proposal ${batch.ids[1]}, which anybody can execute 1 h later:`,
         expect.stringMatching(/^ {3}- Trading fee: 0\.25%/),
       ]);
@@ -794,6 +857,163 @@ test("the bounty fund says how long it lasts, with the date, and asks for more i
   expect(says(5_000_000n, none)).toEqual({ line: "5 USDC", warning: null });
 });
 
+/** What the steps before leave behind when everything went in its order. */
+const BEFORE: Before = { paused: true, hasListed: false, notSkipped: [], opening: 100_000_000n };
+
+describe("a stock with a former view, after Coinbase has moved to another registry", () => {
+  const old = getAddress(address(0xd7));
+  const former = { NVDA: [old] };
+  const DAY = calendar.dayIdOf("2027-03-10");
+  const skip = { name: "skip", ticker: "NVDA", day: "2027-03-10" } as const;
+  const record = { ...RECORD, formerViews: former };
+
+  test("is left out with both views, and the signers read which is which", () => {
+    const state = chain({ formerViews: former });
+    const batch = make({ ...skip, former: [[old, DAY]] }, state);
+    expect(batch.words).toEqual([
+      "1. NVDA is not listed for 2027-03-10.",
+      "   NVDA (former view) is not listed for 2027-03-10.",
+    ]);
+    const { from, transactions, words } = batch;
+    const file = builderFile("Closari skip", words, from.address, transactions, 0);
+    expect(readBatchFile(fileText(file), record).words).toEqual(words);
+    // A checkout without the newest record does not know it, and refuses the file.
+    expect(() => readBatchFile(fileText(file), RECORD)).toThrow("does not write");
+    const known = { ticker: "NVDA", day: "2027-03-10", reason: "dividend payment", source: "x" };
+    const day = { ...known, lookedUp: "2026-12-26" } as never as KnownDay;
+    const next = make({ name: "skip-next", days: [day, { ...day, token: old }] }, state);
+    expect(next.words).toEqual(words);
+    // The reason stands there once.
+    expect(next.notes.filter((note) => note.startsWith("NVDA 2027-03-10"))).toHaveLength(1);
+  });
+
+  test("--new-views goes with a skip only", () => {
+    const parsed = parseBatchArgs(["--skip", "NVDA", "2027-03-10", "--new-views"]);
+    expect(parsed).toMatchObject({ kind: { name: "skip", newViews: true } });
+    expect(parseBatchArgs(["--pause", "--new-views"])).toBe(
+      "--new-views goes with --skip or --unskip",
+    );
+  });
+
+  test("a void names the stock and the day of each market, and one that is not ours is a fault", async () => {
+    const [one, two, other] = [0x91, 0x92, 0x93].map((x) => getAddress(address(x))) as [
+      Address,
+      Address,
+      Address,
+    ];
+    const tokens = new Map([
+      [one, VIEWS.NVDA],
+      [two, old],
+    ]);
+    const client = {
+      readContract: async (call: { address: Address; functionName: string; args?: Address[] }) =>
+        call.functionName === "isMarket"
+          ? tokens.has(call.args?.[0] as Address)
+          : { token: tokens.get(call.address), dayId: DAY },
+    } as never;
+    const calls = (markets: Address[]) =>
+      make({ name: "void", markets, reason: "A test." }).transactions;
+    const asks = (markets: Address[], by = client) =>
+      voidedMarkets(by, a, { stocks: m.assets, former }, calls(markets));
+    expect(await asks([one, two])).toEqual({
+      lines: [
+        `market          ${one}: NVDA, trading day 2027-03-10, made by our factory: yes`,
+        `market          ${two}: NVDA (former view), trading day 2027-03-10, made by our factory: yes`,
+      ],
+      ...{ faults: [], isChecked: true },
+    });
+    expect((await asks([one, other])).faults).toEqual([other]);
+    const unread = await asks([one], null as never);
+    expect(unread).toMatchObject({ faults: [], isChecked: false });
+    expect(unread.lines[0]).toEndWith("made by our factory: NOT CHECKED");
+    // A file that voids nothing needs no answer.
+    const pause = make({ name: "pause" }).transactions;
+    expect(await voidedMarkets(null, a, { stocks: m.assets }, pause)).toEqual({
+      ...{ lines: [], faults: [], isChecked: true },
+    });
+  });
+});
+
+test("the full fee is a proposal of its own, and nothing is left to do once it is there", () => {
+  const { from, words, transactions, later, notes, wait } = make({ name: "full-fee" });
+  expect(from.role).toBe("owner");
+  expect([names(transactions), names(later)]).toEqual([["propose"], ["execute"]]);
+  expect(wait).toBe(3_600n);
+  expect(words.slice(1)).toEqual(["   - Trading fee: 0.5%, and up to 2.5% more before the halt."]);
+  expect(notes[0]).toContain("Open ones keep theirs");
+  const full = chain({ config: configured(m, { fees: [50, 250] }) });
+  expect(() => make({ name: "full-fee" }, full)).toThrow("nothing changes");
+  expect(parseBatchArgs(["--full-fee"])).toMatchObject({ kind: { name: "full-fee" } });
+  const file = builderFile("Closari full-fee", words, from.address, transactions, 0);
+  expect(readBatchFile(fileText(file), RECORD).words).toEqual(words);
+});
+
+describe("what the steps before leave behind", () => {
+  const fresh = { delay: 0n, pool: EMPTY };
+  const setup = (change: Partial<Before>) =>
+    outOfOrder({ name: "setup" }, fresh, [], { ...BEFORE, ...change });
+
+  test("the setup waits until listing is paused and every known day is left out (review of 2026-12-26)", () => {
+    expect(setup({})).toBeNull();
+    expect(setup({ paused: false })).toStartWith(
+      "listing is OPEN on the chain, and the guardian's batch",
+    );
+    const notSkipped = [
+      { ticker: "NVDA", day: "2027-03-31" },
+      { ticker: "GOOGL", day: "2027-03-15" },
+    ];
+    expect(setup({ notSkipped })).toStartWith(
+      "not left out yet: NVDA 2027-03-31, GOOGL 2027-03-15. ",
+    );
+    for (const change of [{ paused: false }, { notSkipped }])
+      expect(setup(change)).toEndWith("bun run launch:batch --guardian-start");
+  });
+
+  test("neither listing nor deposits open before the opening amount is in", () => {
+    const worth = (team: bigint) => ({
+      delay: 3_600n,
+      pool: { ...EMPTY, supply: team, shares: team - 1_000n, navInstant: team, navDeposit: team },
+    });
+    const kinds: Kind[] = [{ name: "resume" }, { name: "deposit-cap", cap: 10_000_000_000n }];
+    for (const kind of kinds) {
+      const says = (team: bigint, change: Partial<Before> = {}) =>
+        outOfOrder(kind, worth(team), [], { ...BEFORE, ...change });
+      // After the test withdrawal the pool has 5 USDC.
+      expect(says(5_012_500n)).toContain(
+        "the opening amount of 100 USDC is not in the pool yet: --fund comes before",
+      );
+      expect(says(99_899_999n)).toContain("--fund");
+      expect(says(99_900_000n)).toBeNull();
+      // Weeks later a pool that has lost may open its deposits all the same.
+      expect(says(80_000_000n, { hasListed: true })).toBeNull();
+    }
+    // Other people's money is not the team's.
+    const others = { ...worth(5_000_000n).pool, supply: 200_000_000n, navInstant: 200_000_000n };
+    expect(outOfOrder({ name: "resume" }, { delay: 3_600n, pool: others }, [], BEFORE)).toContain(
+      "--fund",
+    );
+  });
+
+  test("listing that is open before its step is never called right", () => {
+    const listing = "LISTING IS OPEN, AND THAT IS RIGHT ONLY AFTER STEP 7 (--resume)";
+    const lines = verdict(true, 1, 0, [], listing);
+    expect(lines.at(-1)).toBe(listing);
+    expect(lines.join()).not.toContain("everything is as the manifest says");
+  });
+
+  test("the guardian's --resume is found in the events, and a pause alone is none", async () => {
+    const client = (paused: boolean[]) =>
+      ({
+        getLogs: async ({ fromBlock }: { fromBlock: bigint }) =>
+          fromBlock === 1n ? paused.map((value) => ({ args: { paused: value } })) : [],
+      }) as never;
+    const asks = (paused: boolean[]) => wasResumed(client(paused), a.factory, 1n, 120_000n);
+    expect(await asks([])).toBe(false);
+    expect(await asks([true])).toBe(false);
+    expect(await asks([true, false])).toBe(true);
+  });
+});
+
 describe("deposits of everybody", () => {
   const small = listed(launchManifest());
   const CAP = 10_000_000_000n;
@@ -894,6 +1114,7 @@ describe("deposits of everybody", () => {
         open,
         { delay, pool: { ...SHARED, supply } },
         pending.map((id) => ({ id })),
+        BEFORE,
       );
     expect(says(0n)).toContain("no stranger is the first in the pool");
     expect(says(10_000_000n)).toContain("test withdrawal come before this");
@@ -906,6 +1127,7 @@ describe("deposits of everybody", () => {
         { name: "resume" },
         { delay: 3_600n, pool: SHARED },
         pending.map((id) => ({ id })),
+        BEFORE,
       );
     expect(resume([ID])).toContain("before listing goes on");
     expect(resume([])).toBeNull();
@@ -923,7 +1145,12 @@ describe("deposits of everybody", () => {
     const file = builderFile("Closari close-deposits", words, signer.address, transactions, 0);
     expect(readBatchFile(fileText(file), RECORD).words).toEqual(words);
     expect(
-      outOfOrder({ name: "close-deposits", cancel: [] }, { delay: 0n, pool: EMPTY }, [{ id: ID }]),
+      outOfOrder(
+        { name: "close-deposits", cancel: [] },
+        { delay: 0n, pool: EMPTY },
+        [{ id: ID }],
+        BEFORE,
+      ),
     ).toBeNull();
   });
 
@@ -1237,6 +1464,7 @@ describe("the order of the steps", () => {
       kind,
       chain(state),
       pending.map((id) => ({ id })),
+      { ...BEFORE, hasListed: true },
     );
   const ID = keccak256("0x05");
 

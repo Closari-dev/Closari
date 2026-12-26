@@ -26,6 +26,7 @@ import {
   usdc,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
+import { sha256Of } from "./sha256.ts";
 import { say } from "./terminal.ts";
 
 const {
@@ -244,12 +245,12 @@ export const manifestSchema = section({
         "the account that can always deposit in the pool, one of the multisigs; the treasury if left out",
       ),
     openingAmount: funds.describe(
-      "USDG the team puts in the pool before listing starts, base units",
+      "USDC the team puts in the pool before listing starts, base units",
     ),
     depositCap: amount.describe(
       "everybody can deposit while the pool is worth this much at most, the team's part included, USDC base units; 0 when only the team can",
     ),
-    bountyFund: funds.describe("USDG the treasury puts behind the bounties, base units"),
+    bountyFund: funds.describe("USDC the treasury puts behind the bounties, base units"),
   }),
   template: section({
     strikeBps: bpsList.describe("ABOVE strikes, bps from the reference price, rising"),
@@ -1270,6 +1271,7 @@ function check(path: string, print: (line: string) => void): number {
     print((e as Error).message);
     return 1;
   }
+  print(`manifest       sha256 ${sha256Of(readFileSync(path))}`);
   print("amounts in whole units:");
   for (const line of [...amountLines(manifest), ...poolLines(manifest)]) print(line);
   const all = manifestProblems(manifest);

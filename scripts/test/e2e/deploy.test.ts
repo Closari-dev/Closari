@@ -244,6 +244,16 @@ describe("before anything is sent", () => {
     async () => {
       expect(await rehearse({})).toBeNull();
       expect(said()).toContain("simulated only: nothing was sent");
+      // What can never be changed is there to compare before anything is sent (review of 2026-12-26).
+      const { owner, guardian, treasury } = manifest.multisigs;
+      for (const line of [
+        `owner          ${owner.address}`,
+        `guardian       ${guardian.address}`,
+        `treasury       ${treasury.address}`,
+        `depositor      ${treasury.address} (the treasury)`,
+      ])
+        expect(lines).toContain(line);
+      expect(said()).toMatch(/manifest {7}sha256 [0-9a-f]{64}/);
       expect(await nonce()).toBe(0);
     },
     5 * MINUTES,

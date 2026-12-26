@@ -1,7 +1,18 @@
 // A guardian void in public: the reason's exact text, its hash, and the entry for docs/guardian-voids.md. The site promises
 // that everybody can check an entry with `cast keccak "<the exact text>"`.
-import { calendar } from "@closari/core";
-import { type Address, getAddress, type Hex, keccak256, stringToHex } from "viem";
+import { calendar, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+import {
+  type Address,
+  decodeFunctionData,
+  getAddress,
+  type Hex,
+  isAddressEqual,
+  keccak256,
+  type PublicClient,
+  stringToHex,
+} from "viem";
+import type { Addresses } from "./predict.ts";
+import { type Known, stockName, type Transaction } from "./words.ts";
 
 /** A market as the chain has it. */
 export type VoidMarket = {
@@ -44,6 +55,52 @@ export function voidProblem(
 }
 
 const iso = (ts: bigint) => new Date(Number(ts) * 1_000).toISOString().replace(".000Z", "Z");
+
+/** What a signer reads about what a file names: is it ours? */
+export type Origin = { lines: string[]; faults: string[]; isChecked: boolean };
+/**
+ * One line for each market that a file voids: the stock and the day as the chain has them. An address alone tells a signer
+ * nothing, and a wrong one would end another day's market. `client` is null without an RPC.
+ */
+export async function voidedMarkets(
+  client: Pick<PublicClient, "readContract"> | null,
+  { factory }: Pick<Addresses, "factory">,
+  known: Pick<Known, "stocks" | "former">,
+  calls: readonly Transaction[],
+): Promise<Origin> {
+  const markets = calls.flatMap(({ to, data }) => {
+    if (!isAddressEqual(to, factory)) return [];
+    try {
+      const { functionName, args } = decodeFunctionData({ abi: marketFactoryAbi, data });
+      return functionName === "guardianVoid" ? [getAddress(args[0])] : [];
+    } catch {
+      return [];
+    }
+  });
+  const found = await Promise.all(
+    markets.map(async (address) => {
+      const head = `market          ${address}`;
+      if (!client) return { line: `${head}, made by our factory: NOT CHECKED`, fault: null };
+      const isOurs = await client.readContract({
+        ...{ address: factory, abi: marketFactoryAbi, functionName: "isMarket", args: [address] },
+      });
+      if (!isOurs) return { line: `${head}, made by our factory: NO`, fault: address };
+      const { token, dayId } = await client.readContract({
+        ...{ address, abi: lMSRMarketAbi, functionName: "config" },
+      });
+      const stock = stockName(token, known) ?? `UNKNOWN STOCK ${token}`;
+      return {
+        line: `${head}: ${stock}, trading day ${calendar.isoOf(dayId)}, made by our factory: yes`,
+        fault: null,
+      };
+    }),
+  );
+  return {
+    lines: found.map(({ line }) => line),
+    faults: found.flatMap(({ fault }) => fault ?? []),
+    isChecked: client !== null || markets.length === 0,
+  };
+}
 
 /** One line of docs/guardian-voids.md for each market. */
 export const voidEntry = (market: VoidMarket, reason: string, now: bigint): string =>

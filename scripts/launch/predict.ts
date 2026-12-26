@@ -123,13 +123,14 @@ if (import.meta.main) {
     const argv = process.argv.slice(2);
     const at = argv.indexOf("--spare");
     const [, spare = ""] = at < 0 ? [] : argv.splice(at, 2);
-    const { manifest } = readManifest(argv[0]);
+    const { manifest, hash } = readManifest(argv[0]);
     // Only this command needs a build, and stock-views.ts needs this module first.
     const { withViews } = await import("./stock-views.ts");
     const all = await withViews(predictions(manifest, at < 0 ? undefined : spare), manifest);
     const path = predictedPath(process.env);
     writeJson(path, all);
     say(JSON.stringify(all, null, 2));
+    say(`manifest       sha256 ${hash.slice(2)}: compare it with the one that the deploy shows`);
     say(`wrote contracts/${relative(CONTRACTS_DIR, path).replaceAll("\\", "/")}`);
   } catch (e) {
     complain(errorText(e));

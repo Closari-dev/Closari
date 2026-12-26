@@ -442,7 +442,8 @@ export async function dryRun(options: DryRun): Promise<void> {
       const nonce = /^every signer .* --nonce (\d+)$/m.exec(written)?.[1] ?? "";
       const command = ["bun", "run", "--silent", "launch:read", file, "--nonce", nonce];
       const read = await type(command, { code: 1 });
-      const compared = /^( {3}- |\d+\. |stock |calls hash |safeTxHash |domain hash |message hash )/;
+      const compared =
+        /^( {3}- |\d+\. |stock |market |calls hash |safeTxHash |domain hash |message hash )/;
       const lines = read.split("\n").filter((l) => compared.test(l));
       if (lines.length < 5) throw new Error("launch:read says nothing");
       expects(written, ...lines);
@@ -493,7 +494,10 @@ export async function dryRun(options: DryRun): Promise<void> {
         }
         writeFileSync(manifestPath, JSON.stringify(raw, null, 2));
       });
-    const { manifest } = readManifest(manifestPath);
+    const { manifest, hash: manifestHash } = readManifest(manifestPath);
+    print(
+      `manifest       sha256 ${manifestHash.slice(2)}${makes ? ", made for this rehearsal" : ""}`,
+    );
     let m: CompleteManifest = manifest;
     const session = calendar.sessionFor(m.launchDate) as calendar.Session;
     const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);
@@ -572,9 +576,9 @@ export async function dryRun(options: DryRun): Promise<void> {
       await type(["bun", "run", "--silent", "launch:verify", "--send"], { code: 1 });
     });
 
-    await stage("Step 3: the setup waits for the views of the stocks", async () => {
+    await stage("Step 3: the setup waits for the guardian and for the views", async () => {
       const text = await type(["bun", "run", "--silent", "launch:batch", "--setup"], { code: 1 });
-      expects(text, "is not made yet: bun run launch:views");
+      expects(text, "listing is OPEN on the chain", "--guardian-start");
     });
     const viewsSent = await count(m.deployer);
     await stage("Step 3: the views, with MOCKS of the stock tokens and their factory", async () => {

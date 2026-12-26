@@ -65,6 +65,15 @@ export function stakesOf({
   return { team, others: navInstant - team };
 }
 
+/**
+ * Whether the team's opening amount is in the pool: its test deposit alone is not. A thousandth may be missing, for what the
+ * test withdrawal and the rounding of shares take.
+ */
+export const openingIsIn = (
+  pool: Pick<Stakes, "supply" | "shares" | "navInstant">,
+  opening: bigint,
+): boolean => stakesOf(pool).team * 1_000n >= opening * 999n;
+
 /** A proposal that sets the cap and that somebody can still execute. */
 export type CapProposal = { id: Hex; cap: bigint; ready: bigint };
 /** The cap that a proposal sets; null when it sets none. */

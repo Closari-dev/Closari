@@ -472,7 +472,10 @@ export async function deploy(
     const names = [...DEPLOYED_BY[run.script], run.script];
     const changed = linkedProblems(names, run.libraries, plain, buildFolder(mode, "linked"));
     if (changed.length) throw new Error(`forge would send other code for ${changed.join(", ")}`);
+    const shown = summary(manifest, run, prediction, repository.commit);
     if (!broadcast) {
+      // The last quiet moment to compare what can never be changed again.
+      for (const line of shown) io.print(line);
       io.print("simulated only: nothing was sent");
       return null;
     }
@@ -495,7 +498,7 @@ export async function deploy(
         `a transaction needs ${cost.most} gas, and Base takes ${TRANSACTION_GAS} at most`,
       );
     await checkFunds(client, run.sender, cost);
-    for (const line of summary(manifest, run, prediction, repository.commit)) io.print(line);
+    for (const line of shown) io.print(line);
     const { sender } = run;
     const phrase = { local: mode === "local", sender, token: staking ? token : null, sent };
     confirm(confirmation(phrase), io.ask);
