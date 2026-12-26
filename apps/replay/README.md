@@ -176,12 +176,12 @@ tie, and compares that with the datasets. The record is in the same file.
 So nobody else can repeat a report until its datasets are attached to a GitHub release. The launch's report,
 `replay/reports/2026-12-23-base-launch-30.md`, has two:
 
-| | `2026-12-23-base-launch-30` | `2026-12-23-base-launch` |
-| --- | --- | --- |
-| What it is | the report's 30 trading days | the 95 trading days that the report names beside them |
-| File on the release | `closari-replay-2026-12-23-base-launch-30.tar.gz` | `closari-replay-2026-12-23-base-launch.tar.gz` |
-| Size | 156,505 bytes, unpacked 1.1 MB | 323,813 bytes, unpacked 2.3 MB |
-| sha256 of the file | `7968ac76aa013961a025e9a579c0a8d533a066b814eb6a867d115cb732b22b62` | `729797a9090a8494fd72e7635d19324df17d531361066358f4f9ab805cd6f62c` |
+|                               | `2026-12-23-base-launch-30`                                        | `2026-12-23-base-launch`                                           |
+| ----------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| What it is                    | the report's 30 trading days                                       | the 95 trading days that the report names beside them              |
+| File on the release           | `closari-replay-2026-12-23-base-launch-30.tar.gz`                  | `closari-replay-2026-12-23-base-launch.tar.gz`                     |
+| Size                          | 156,505 bytes, unpacked 1.1 MB                                     | 323,813 bytes, unpacked 2.3 MB                                     |
+| sha256 of the file            | `7968ac76aa013961a025e9a579c0a8d533a066b814eb6a867d115cb732b22b62` | `729797a9090a8494fd72e7635d19324df17d531361066358f4f9ab805cd6f62c` |
 | sha256 of its `manifest.json` | `7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014` | `125484df9589f83a69112b2eac6b2bc8ee48916b9c9b926dfc019cfbc1667ac1` |
 
 The hash of the manifest counts: the report names it, and the manifest holds the hash of every other file. The hash of the packed file
