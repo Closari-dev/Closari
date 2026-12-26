@@ -244,11 +244,10 @@ Open design decisions are tracked in the
 
 ## Honest boundaries
 
-- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that print, in
-  token terms. Measured over eleven stock tokens of another chain (the paper terminal's list without SPY), not yet on Base, it differed from the
-  exchange's print by more than 0.5% on about 2.5% of token-days, by 0.74% at most
-  ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such
-  a day a market can resolve on the other side of a strike from the print.
+- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that
+  print, in token terms. On 570 stock days on Base, from August to December 2026, it was more than 0.5% off on 7 of them
+  and 1.37% at most ([the measurement](docs/measurements/2026-12-25-base-feeds.md)). On the 474 of these days that had a
+  winner, the print never lay on the other side of the strike; that does not rule out a day on which it does.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
 - **The owner multisig chooses what future markets settle on.** After the timelock's delay it can give a stock another
