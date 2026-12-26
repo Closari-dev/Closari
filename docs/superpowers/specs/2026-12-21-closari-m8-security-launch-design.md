@@ -1089,10 +1089,11 @@ user broadcast.
   plan before 2026-12-24).
 - **WalletConnect** widens the CSP when enabled; D47 limits it to that build.
 - **Legal risk** stays real and is not removed by the access list (Overview §10).
-- **Settlement precision** (Chainlink settlement design §16). The price is accurate to about ±0.5% of the market at
-  the bell, not the official close. On 2.5% of token-days (SPY excluded) the gap to the official close exceeded
-  0.5%, at most 0.76%; a market can then resolve differently from the official close when its strike lies between
-  the two. Disclosed in the copy; precise settlement needs a new contract.
+- **Settlement precision** (Chainlink settlement design §16). The price is usually within 0.5% of the official
+  close, and it is not that close. The gap exceeded 0.5% on 2.5% of token-days on the old chain (SPY excluded), at
+  most 0.76%, and on Base for the six launch stocks on 7 of 570, at most 1.37%. A market can then resolve differently
+  from the official close when its strike lies between the two; none of the 570 did. Disclosed in the copy; precise
+  settlement needs a new contract.
 - **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the template of six strikes, and more with a strike at
   the price. Voids pay void prices, not cost. Since 2026-12-24 a tie pays the opening prices, which no trade moves
   (settlement design C43), so a likely tie no longer makes a push of the last hour's price worth anything.

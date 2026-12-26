@@ -29,10 +29,10 @@ import {Timelock} from "solady/accounts/Timelock.sol";
 ///         An anvil fork and the live chain share the chain id, so the chain id cannot tell them apart. The
 ///         guards are the CLOSARI_LOCAL_DEPLOY=true flag plus an `anvil_nodeInfo` RPC probe that only anvil answers.
 ///         The hardcoded keys are anvil's PUBLIC test keys: never fund them on a live chain.
-///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): one
-///         market a stock on the price at listing, 3 USDG a market, fees 25 / 250 bps, limits 500 / 2,000 / 25,
-///         bounties of 0.02 and 0.01 USDG, each launch stock's own volatility, a pool of 100 USDG that
-///         takes deposits from everybody up to 10,000, and a timelock that ends with one hour.
+///         CLOSARI_LOCAL_PROFILE=launch deploys with the launch settings (infra/launch/manifest.example.json): the
+///         stocks of config/assets.8453.json with its budget, volatilities and strike steps, one market a stock on the
+///         price at listing, fees 25 / 250 bps, limits 500 / 2,000 / 25, bounties of 0.02 and 0.01 USDG, a pool of 100
+///         USDG that takes deposits from everybody up to 10,000, and a timelock that ends with one hour.
 contract DeployLocal is Script {
     bytes32 constant MODE = 0x0100000000007821000100000000000000000000000000000000000000000000;
     // anvil default accounts 0, 1, 2 (public test keys)
@@ -46,7 +46,6 @@ contract DeployLocal is Script {
     uint256 constant CLSR_SUPPLY = 1_000_000_000e18; // a local figure: the real supply is a deploy-time decision
     uint96 constant BUDGET = 2_000e6;
     uint256 constant LAUNCH_POOL_SEED = 100e6;
-    uint96 constant LAUNCH_BUDGET = 3e6;
     uint256 constant LAUNCH_DEPOSIT_CAP = 10_000e6;
     uint256 constant LAUNCH_DELAY = 3_600;
     uint96 constant LAUNCH_CLOSE_BOUNTY = 20_000; // 0.02 USDG
@@ -124,7 +123,7 @@ contract DeployLocal is Script {
         string memory name = vm.envOr("CLOSARI_LOCAL_PROFILE", string(""));
         if (bytes(name).length == 0) return;
         require(keccak256(bytes(name)) == keccak256("launch"), "DeployLocal: unknown CLOSARI_LOCAL_PROFILE");
-        (launch, budget, poolSeed) = (true, LAUNCH_BUDGET, LAUNCH_POOL_SEED);
+        (launch, budget, poolSeed) = (true, uint96(vm.parseJsonUint(_cfg(), ".budget")), LAUNCH_POOL_SEED);
     }
 
     /// @dev Local chain only: buy 10 shares (1 in the launch profile's small market) and sell half on market 0; the
@@ -343,9 +342,9 @@ contract DeployLocal is Script {
     function _setAsset(Deployed memory dep, address token, address clFeed, string memory ticker) internal {
         IStockTokenAllowList.Asset memory a = IStockTokenAllowList.Asset({
             clFeed: clFeed,
-            tickPrice8: 50_000_000,
+            tickPrice8: uint32(_ofStock("tickPrice8", ticker, 50_000_000)),
             tieBandBps: 50,
-            volBps: _volBps(ticker),
+            volBps: uint16(_ofStock("volBps", ticker, 300)),
             budgetAbove: budget,
             budgetRange: budget,
             listed: true
@@ -355,18 +354,25 @@ contract DeployLocal is Script {
         );
     }
 
-    /// @dev 300 for every stock, or in the launch profile the stock's own from the configuration.
-    function _volBps(string memory ticker) internal view returns (uint16) {
-        string memory key = string.concat(".volBps.", ticker);
-        if (!launch || !vm.keyExistsJson(_cfg(), key)) return 300;
-        return uint16(vm.parseJsonUint(_cfg(), key));
+    /// @dev `usual` for every stock, or in the launch profile the stock's own from the configuration.
+    function _ofStock(string memory what, string memory ticker, uint256 usual) internal view returns (uint256) {
+        string memory key = string.concat(".", what, ".", ticker);
+        if (!launch || !vm.keyExistsJson(_cfg(), key)) return usual;
+        return vm.parseJsonUint(_cfg(), key);
+    }
+
+    /// @dev CLOSARI_LOCAL_TOKENS, or without it the launch's stocks in the launch profile and NVDA alone in the usual one.
+    function _localTickers() internal view returns (string[] memory) {
+        string memory named = vm.envOr("CLOSARI_LOCAL_TOKENS", string(""));
+        if (bytes(named).length == 0 && launch) return vm.parseJsonStringArray(_cfg(), ".tickers");
+        return vm.split(bytes(named).length == 0 ? "NVDA" : named, ",");
     }
 
     /// @dev Local chain only (M4): CLOSARI_LOCAL_TOKENS="NVDA,TSLA,SPY" adds a mock stock token with its view, a
     ///      mock feed with one round at $100 and an allow-list entry for every ticker after NVDA (which is always first and
     ///      the only one listed here).
     function _extraLocalTokens(Deployed memory dep) internal {
-        string[] memory tickers = vm.split(vm.envOr("CLOSARI_LOCAL_TOKENS", string("NVDA")), ",");
+        string[] memory tickers = _localTickers();
         for (uint256 i; i < tickers.length; ++i) {
             if (keccak256(bytes(tickers[i])) == keccak256("NVDA")) continue;
             address token = _stock(dep, tickers[i]);
