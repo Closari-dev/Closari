@@ -48,7 +48,8 @@ const MIN_TIMELOCK_DELAY = 172_800;
 const MAX_TIMELOCK_DELAY = 30 * 86_400;
 const FINAL_DELAY_MAX_DAYS = 21;
 const REPLAY_ENDS_DAYS_BEFORE_LAUNCH = 7;
-const LAUNCH_PERIOD_MAX_DAYS = 30;
+/** The full fee and the final delay come so many days after the launch: the site and the README say "two weeks". */
+export const LAUNCH_PERIOD_DAYS = 14;
 /** One $CLSR. A lower tier is taken for an amount in whole tokens. */
 const MIN_TIER = 10n ** 18n;
 /** 10,000,000 USDC. More is taken for an amount in the wrong unit. */
@@ -198,7 +199,7 @@ export const manifestSchema = section({
     ),
     setupDate: date.describe("day of the setup batch, after which the team funds the pool"),
     finalDelayBy: date.describe(
-      `latest day for the final delay, 1 to ${FINAL_DELAY_MAX_DAYS} days after the setup`,
+      `latest day for the final delay: ${LAUNCH_PERIOD_DAYS} days after the launch, and no more than ${FINAL_DELAY_MAX_DAYS} after the setup`,
     ),
   }),
   clsr: section({
@@ -627,12 +628,22 @@ function checkTimelock({ timelock, launchDate }: LaunchManifest, { team }: Colle
     team("timelock.setupDate", `${setupDate} is after the launch date, ${launchDate}`);
   if (isPlaceholder(finalDelayBy)) return;
   // It counts from the setup: the short delay is a risk for deposits, whether or not the launch has come.
-  const days = calendar.dayIdOf(finalDelayBy) - calendar.dayIdOf(setupDate);
-  if (days < 1 || days > FINAL_DELAY_MAX_DAYS)
-    team(
-      "timelock.finalDelayBy",
-      `must be 1 to ${FINAL_DELAY_MAX_DAYS} days after the setup, ${setupDate}`,
-    );
+  const most = calendar.dayIdOf(setupDate) + FINAL_DELAY_MAX_DAYS;
+  const days = calendar.dayIdOf(finalDelayBy);
+  if (isPlaceholder(launchDate)) {
+    if (days > most)
+      team(
+        "timelock.finalDelayBy",
+        `must be ${FINAL_DELAY_MAX_DAYS} days or less after the setup, ${setupDate}`,
+      );
+    return;
+  }
+  const planned = calendar.dayIdOf(launchDate) + LAUNCH_PERIOD_DAYS;
+  const [due, why] =
+    planned > most
+      ? [most, `${FINAL_DELAY_MAX_DAYS} days after the setup, ${setupDate}`]
+      : [planned, `${LAUNCH_PERIOD_DAYS} days after the launch date, ${launchDate}`];
+  if (days !== due) team("timelock.finalDelayBy", `must be ${calendar.isoOf(due)}, ${why}`);
 }
 
 /** $CLSR may be missing: mainnet can launch before the token does. */
@@ -669,12 +680,11 @@ function checkFees({ fees, launchDate }: LaunchManifest, { team, atMost }: Colle
       `${baseFeeBps} is above the base fee, ${fees.baseFeeBps}, which takes over after it`,
     );
   if (isPlaceholder(launchDate) || isPlaceholder(endDate)) return;
-  const days = calendar.dayIdOf(endDate) - calendar.dayIdOf(launchDate);
-  if (days <= 0) team("fees.launchPeriod.endDate", `must be after the launch date, ${launchDate}`);
-  if (days > LAUNCH_PERIOD_MAX_DAYS)
+  const due = calendar.isoOf(calendar.dayIdOf(launchDate) + LAUNCH_PERIOD_DAYS);
+  if (endDate !== due)
     team(
       "fees.launchPeriod.endDate",
-      `must be ${LAUNCH_PERIOD_MAX_DAYS} days or less after the launch date, ${launchDate}`,
+      `must be ${due}, ${LAUNCH_PERIOD_DAYS} days after the launch date, ${launchDate}`,
     );
 }
 

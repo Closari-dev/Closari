@@ -1,8 +1,10 @@
 // The pace in front of an RPC, against a node with the limit that Base's public node has.
 import { afterAll, describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createPublicClient, http } from "viem";
 import { limited } from "../test/e2e/chain.ts";
-import { paced, startPace } from "./pace.ts";
+import { paced, patient, startPace } from "./pace.ts";
 
 type Call = { id: number; method: string; params?: unknown };
 const stops: (() => unknown)[] = [];
@@ -76,6 +78,21 @@ describe("a node with a limit of 25 requests a second", () => {
     // Each answer is the number of its request.
     expect(new Set(found).size).toBe(45);
   }, 20_000);
+});
+
+test("viem waits for a node that needs longer than its usual ten seconds", async () => {
+  const url = "http://127.0.0.1:1";
+  expect(patient(url)({}).config.timeout).toBe(120_000);
+  expect(patient(url, { timeout: 5 })({}).config.timeout).toBe(5);
+  // Every command goes this way, so that none gives up earlier than the others.
+  const others = readdirSync(import.meta.dir)
+    .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "pace.ts")
+    .filter((f) =>
+      /import \{[^}]*\bhttp\b[^}]*\} from "viem"/.test(
+        readFileSync(join(import.meta.dir, f), "utf8"),
+      ),
+    );
+  expect(others).toEqual([]);
 });
 
 test("an error of the node is passed on and not asked again, and so is a refused transaction", async () => {

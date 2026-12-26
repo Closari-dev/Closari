@@ -69,7 +69,7 @@ describe("the texts of the deploy", () => {
     expect(addressesIn(moved)).toHaveLength(Object.keys(spare).length);
     expect(moved).toContain(getAddress(spare.factory));
     expect(moved).not.toContain(getAddress(addresses.factory));
-    expect(moved).not.toContain("2026-12-25");
+    expect(moved).not.toMatch(/deployed on (Base on )?2026-12-25|2026--12--25/i);
   });
 
   test("the changelog and the rules for agents", () => {

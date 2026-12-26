@@ -15,7 +15,6 @@ import {
   type Address,
   createPublicClient,
   decodeFunctionData,
-  http,
   isAddress,
   isAddressEqual,
 } from "viem";
@@ -34,7 +33,7 @@ import { type Deployment, type Role, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH, TITLES, TRY_TITLE } from "./files.ts";
 import { loadManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
-import { paced } from "./pace.ts";
+import { patient } from "./pace.ts";
 import { CONTRACTS_DIR, type Views } from "./predict.ts";
 import { askSafe, hashLines, type SafeVersion } from "./safe-tx.ts";
 import { madeByHub } from "./stock-views.ts";
@@ -210,7 +209,7 @@ async function readHub(
     Object.entries(pinnedStocks()).map(([ticker, { token }]) => [ticker, token]),
   );
   const ask = async (url: string) => {
-    const client = createPublicClient({ transport: http(paced(url)) });
+    const client = createPublicClient({ transport: patient(url) });
     await checkChain(client);
     return madeByHub(client, record, tokens, calls);
   };

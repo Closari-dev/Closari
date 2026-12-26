@@ -4,6 +4,7 @@
 // computer that passes the requests on, a few at a time, and asks again for those that were refused for the rate. The tools
 // that the command starts get its address as well, so one pace holds for all of them.
 import { setTimeout as sleep } from "node:timers/promises";
+import { type HttpTransport, type HttpTransportConfig, http } from "viem";
 
 /** Requests a second. RPC_PACE changes it; 0 turns it off. */
 const USUAL = 18;
@@ -115,3 +116,11 @@ export function paced(url: string, env: Record<string, string | undefined> = pro
   running.set(own, own);
   return own;
 }
+
+/**
+ * The way to a node for viem: through the pace, and with patience. An answer can wait for its turn, for a second try and for a
+ * slow node, and viem gives up after ten seconds unless it is told otherwise.
+ */
+const PATIENCE = 120_000;
+export const patient = (url: string, config: HttpTransportConfig = {}): HttpTransport =>
+  http(paced(url), { timeout: PATIENCE, ...config });

@@ -11,7 +11,6 @@ import {
   type Address,
   createPublicClient,
   type Hex,
-  http,
   isAddress,
   keccak256,
   type PublicClient,
@@ -24,7 +23,7 @@ import { buildFolder, buildPlain } from "./forge.ts";
 import { type Artifact, readArtifact } from "./hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { paced } from "./pace.ts";
+import { paced, patient } from "./pace.ts";
 import { type Addresses, CONTRACTS_DIR, type Views } from "./predict.ts";
 import { complain, errorText, say } from "./terminal.ts";
 
@@ -318,7 +317,7 @@ async function main(argv: string[]): Promise<number> {
   const contracts = deployedContracts(addresses, deployValues(manifest), out);
   if (staking)
     contracts.push(stakingContract(addresses.staking, staking.token, addresses.timelock));
-  const client = createPublicClient({ transport: http(url) });
+  const client = createPublicClient({ transport: patient(url) });
   await checkChain(client);
   // A view that is not made yet is launch:views' matter: it says so, and so does the setup batch.
   for (const [ticker, at] of Object.entries(views)) {

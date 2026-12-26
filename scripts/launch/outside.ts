@@ -13,7 +13,6 @@ import {
   createPublicClient,
   getAddress,
   type Hex,
-  http,
   isAddressEqual,
   keccak256,
   type PublicClient,
@@ -25,7 +24,7 @@ import { checkChain } from "./chain.ts";
 import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import type { LaunchManifest } from "./manifest.ts";
 import { runCommand } from "./open.ts";
-import { paced } from "./pace.ts";
+import { patient } from "./pace.ts";
 import { checkCreation } from "./safe.ts";
 import { SAFE_VERSIONS } from "./safe-tx.ts";
 import { complain, errorText, oneLine, say } from "./terminal.ts";
@@ -383,7 +382,7 @@ if (import.meta.main) {
       const { manifest } = readManifest(path);
       const url = process.env[manifest.chain.rpcEnv];
       if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
-      const client = createPublicClient({ transport: http(paced(url)) }) as PublicClient;
+      const client = createPublicClient({ transport: patient(url) }) as PublicClient;
       await checkChain(client);
       const isUsed = await client.getTransactionCount({ address: manifest.deployer });
       const found = await outsideFindings(client, manifest, { isUnused: isUsed === 0 });

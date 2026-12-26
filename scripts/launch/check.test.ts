@@ -17,8 +17,10 @@ import {
   readOffline,
   replayProblem,
   report,
+  type SiteFacts,
   secondRpcProblem,
   serviceFindings,
+  siteProblem,
 } from "./check.ts";
 import { apiOf, disclosureProblem } from "./deposit-cap.ts";
 import type { CompleteManifest } from "./input.ts";
@@ -91,7 +93,19 @@ const replay = (change: (json: Report["json"]) => void = () => {}): Report => {
   return { name: "report.json", sha256: HASH, json };
 };
 const VIEWS = Object.fromEntries(LAUNCH.map((t, i) => [t, synthetic(0xe1 + i)])) as Views;
+/** A site that says what this manifest does. */
+const siteOf = (of: LaunchManifest): SiteFacts => ({
+  launch: {
+    budget: Number(of.canary.budgetAbove) / 1e6,
+    pool: Number(of.pool.openingAmount) / 1e6,
+    tickers: Object.keys(of.assets),
+    fullFeeBps: Number(of.fees.baseFeeBps),
+    fullFeeWeeks: 2,
+  },
+  baseFeeBps: Number(of.fees.launchPeriod.baseFeeBps),
+});
 const world = (change: Partial<Offline> = {}): Offline => ({
+  site: siteOf(change.manifest ?? m),
   now: Date.UTC(2026, 11, 28) / 1_000,
   ...{ manifest: m, reports: [replay()], contractsTrees: [TREE], licenceText: "" },
   headers: new Map([
@@ -381,6 +395,25 @@ describe("before the deploy", () => {
       '95 trading days, from 2026-08-10 to 2026-12-23, "ABOVE markets void" was 17.6%, above the limit of 17.0%',
     );
     expect(open(findings)).toEqual([]);
+  });
+
+  test("the site has to say what the manifest does, the weeks until the full fee too", async () => {
+    const site = siteOf(m);
+    expect(siteProblem(m, site)).toBeNull();
+    const says = (change: Partial<SiteFacts["launch"]>) =>
+      siteProblem(m, { ...site, launch: { ...site.launch, ...change } });
+    expect(says({ fullFeeWeeks: 3 })).toBe(
+      "apps/site/src/markets.js: the days until the full fee is 21 there and 14 in the manifest",
+    );
+    expect(says({ budget: 3 })).toContain("a market's budget is 3 there and 140 in the manifest");
+    expect(says({ tickers: LAUNCH.slice(1) })).toContain("the stocks is ");
+    const old = { ...site, launch: { ...site.launch, pool: 1 } };
+    expect(open(await offlineFindings(world({ site: old }))).map((f) => f.item)).toEqual([
+      "public texts",
+    ]);
+    // The site of this commit against the launch's own plan.
+    const own = readOffline(m).site;
+    expect(siteProblem(loadManifest(EXAMPLE_PATH), own)).toBeNull();
   });
 
   test("reads this repository", () => {

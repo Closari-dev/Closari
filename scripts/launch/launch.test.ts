@@ -779,7 +779,7 @@ describe("rules", () => {
           finalDelayBy: "2027-03-03",
         };
         Object.assign(m.fees, { baseFeeBps: 200, rampMaxBps: 500 });
-        m.fees.launchPeriod = { baseFeeBps: 200, endDate: "2027-03-19" };
+        m.fees.launchPeriod = { baseFeeBps: 200, endDate: "2027-03-03" };
         m.bounties = { close: "5000000", batch: "5000000", listing: "5000000" };
         m.pool.limits = { maxBudgetBps: 500, maxReservedBps: 5_000, exitFeeBps: 100 };
         m.template = {
@@ -797,10 +797,7 @@ describe("rules", () => {
         m.staking.tiers = ["1000000000000000000", "1000000000000000001", "1000000000000000002"];
       }),
     ).toEqual([]);
-    expect(problemsOf((m) => (m.fees.launchPeriod.endDate = "2027-02-18"))).toEqual([]);
     expect(problemsOf((m) => (m.timelock.launchDelaySeconds = 172_800))).toEqual([]);
-    // The final delay may come before the launch: it counts from the setup.
-    expect(problemsOf((m) => (m.timelock.finalDelayBy = "2027-02-11"))).toEqual([]);
     expect(problemsOf((m) => (m.timelock.setupDate = "2027-02-17"))).toEqual([]);
     expect(problemsOf((m) => (m.template.strikeBps = []))).toEqual([]);
     expect(problemsOf((m) => (m.template.edgeBps = []))).toEqual([]);
@@ -985,17 +982,17 @@ describe("rules", () => {
       team,
     ],
     [
-      "a final delay due on the day of the setup",
-      (m) => (m.timelock.finalDelayBy = "2027-02-10"),
+      "a final delay due a day before the end of the launch period",
+      (m) => (m.timelock.finalDelayBy = "2027-03-02"),
       "timelock.finalDelayBy",
-      /1 to 21 days after the setup, 2027-02-10/,
+      /must be 2027-03-03, 14 days after the launch date, 2027-02-17/,
       team,
     ],
     [
       "a final delay due 22 days after the setup",
       (m) => (m.timelock.finalDelayBy = "2027-03-04"),
       "timelock.finalDelayBy",
-      /1 to 21 days after the setup, 2027-02-10/,
+      /must be 2027-03-03, /,
       team,
     ],
     [
@@ -1118,17 +1115,17 @@ describe("rules", () => {
       team,
     ],
     [
-      "a launch period that ends 31 days after the launch",
-      (m) => (m.fees.launchPeriod.endDate = "2027-03-20"),
+      "a launch period that ends 15 days after the launch",
+      (m) => (m.fees.launchPeriod.endDate = "2027-03-04"),
       "fees.launchPeriod.endDate",
-      /30 days/,
+      /must be 2027-03-03, 14 days after the launch date, 2027-02-17/,
       team,
     ],
     [
-      "a launch period that ends on the launch date",
-      (m) => (m.fees.launchPeriod.endDate = "2027-02-17"),
+      "a launch period that ends 13 days after the launch",
+      (m) => (m.fees.launchPeriod.endDate = "2027-03-02"),
       "fees.launchPeriod.endDate",
-      /after the launch date/,
+      /must be 2027-03-03, /,
       team,
     ],
     [
@@ -1945,6 +1942,20 @@ describe("rules", () => {
     expect(longest).toEqual([]);
   });
 
+  test("a launch day that moves alone is refused by both dates that follow from it", () => {
+    const template = loadManifest(EXAMPLE_PATH);
+    const datesOf = (launchDate: string) =>
+      manifestProblems({ ...template, launchDate })
+        .filter((p) => /^(timelock\.finalDelayBy|fees\.launchPeriod\.endDate)$/.test(p.item))
+        .map((p) => `${p.item}: ${p.what}`);
+    expect(datesOf("2026-12-30")).toEqual([]);
+    const after = "must be 2027-01-14, 14 days after the launch date, 2026-12-31";
+    expect(datesOf("2026-12-31")).toEqual([
+      `timelock.finalDelayBy: ${after}`,
+      `fees.launchPeriod.endDate: ${after}`,
+    ]);
+  });
+
   test("the quarter of the setup counts from the setup day on: a launch on 2026-12-28 is possible", () => {
     // Core's table starts on 2026-11-01, inside that quarter.
     const launch = launchOn("2026-12-28", "2026-12-21", ["2026Q4", "2027Q1"]);
@@ -1953,7 +1964,9 @@ describe("rules", () => {
       problemsOf((m) => {
         launch(m);
         m.timelock.setupDate = setupDate;
-        m.timelock.finalDelayBy = calendar.isoOf(calendar.dayIdOf(setupDate) + 14);
+        // Fourteen days after the launch, but never more than 21 after the setup.
+        const latest = calendar.isoOf(calendar.dayIdOf(setupDate) + 21);
+        m.timelock.finalDelayBy = latest < "2027-01-11" ? latest : "2027-01-11";
       });
     expect(withSetup("2026-12-24")).toEqual([]);
     expect(withSetup("2026-11-01")).toEqual([]);

@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
 import { feeRouterAbi, housePoolAbi, iUSDGAbi, timelock } from "@closari/core";
-import { createPublicClient, type Hex, http, type PublicClient } from "viem";
+import { createPublicClient, type Hex, type PublicClient } from "viem";
 import type { ChainState } from "./batch.ts";
 import { checkChain } from "./chain.ts";
 import { readConfig } from "./chain-config.ts";
@@ -11,7 +11,7 @@ import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH } from "./files.ts";
 import type { Mode } from "./forge.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { paced } from "./pace.ts";
+import { paced, patient } from "./pace.ts";
 import { CONTRACTS_DIR, predict, sameAddresses, type Views } from "./predict.ts";
 import { complain, errorText } from "./terminal.ts";
 
@@ -56,7 +56,7 @@ export async function openDeployment(
   if (!asked) throw new Error(`${raw.chain.rpcEnv} is not set`);
   const url = paced(asked);
   const client = createPublicClient({
-    transport: http(url, { batch: { batchSize: 50 } }),
+    transport: patient(url, { batch: { batchSize: 50 } }),
   }) as PublicClient;
   await checkChain(client);
   const mode: Mode = (await isAnvil(client)) ? "local" : "live";

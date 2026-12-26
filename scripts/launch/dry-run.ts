@@ -47,7 +47,6 @@ import {
   formatUnits,
   type Hex,
   hashStruct,
-  http,
   isAddressEqual,
   keccak256,
   maxUint256,
@@ -75,7 +74,7 @@ import { type CompleteManifest, PINNED, readManifest } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
 import { byViews, runCommand } from "./open.ts";
 import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
-import { paced } from "./pace.ts";
+import { paced, patient } from "./pace.ts";
 import { largest, poolNeeded } from "./pool.ts";
 import { tradedMarkets } from "./pool-level.ts";
 import { CONTRACTS_DIR, predict, predictedPath, STEPS } from "./predict.ts";
@@ -342,7 +341,7 @@ export async function dryRun(options: DryRun): Promise<void> {
     const latest = await client.getBlock();
     const began = Number(latest.timestamp);
     print(`a copy of Base at block ${latest.number}, ${timeOf(began)}`);
-    const upstreamClient = createPublicClient({ transport: http(relay.url) }) as PublicClient;
+    const upstreamClient = createPublicClient({ transport: patient(relay.url) }) as PublicClient;
     const [gasPrice, costs] = [await upstreamClient.getGasPrice(), new Costs()];
 
     const now = async () => Number((await client.getBlock()).timestamp);

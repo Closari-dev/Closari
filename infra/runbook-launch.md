@@ -1,6 +1,6 @@
 # Launch runbook
 
-For a launch on Wednesday 2026-12-30, with the setup on Tuesday 2026-12-29. **The chain is Base (8453), and the coin is USDC.** Until 2026-12-25 the plan was Robinhood Chain; nothing was deployed there, and the tools refuse a manifest or an RPC of it. "The eve" is the day of the setup, the day before the launch day. For a launch on another day move both; a launch on a Monday has one difference, which the table names. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
+For a launch on Wednesday 2026-12-30, with the setup on Tuesday 2026-12-29. **The chain is Base (8453), and the coin is USDC.** Until 2026-12-25 the plan was Robinhood Chain; nothing was deployed there, and the tools refuse a manifest or an RPC of it. "The eve" is the day of the setup, the day before the launch day. For a launch on another day move both, and with them the two dates that follow from it: the full fee and the final delay come 14 days after the launch (`fees.launchPeriod.endDate`, `timelock.finalDelayBy`). `launch:manifest --check` names the right date for each and refuses any other. The site and the README say "two weeks" and name no date, so only the manifest changes. Also: a launch on a Monday has one difference, which the table names. New York is UTC-5 on these days. The design behind each step is in the [M8 spec](../docs/superpowers/specs/2026-12-21-closari-m8-security-launch-design.md), §8.
 
 **The plan in numbers:** 100 USDC of the team in the pool, deposits of everybody until the pool is worth 10,000 USDC, six stocks, one market a stock ("does it close above the price at the listing?"), 2 USDC a market. A day costs the pool 12 USDC at most, however much money is in it: more deposits change no budget. The amounts below are of this plan. The tools read them from the manifest and the chain, so when the plan grows, their output counts and not this text.
 
@@ -114,7 +114,7 @@ Then tag the commit that was deployed. It is the one in the record, not the one 
     git tag -a v1.0.0 "$(bun -e 'console.log(require("./contracts/deployments/8453.json").commit)')" -m "Closari 1.0.0, deployed on Base (8453)"
     git push origin v1.0.0
 
-On GitHub under "Releases" make a release from the tag with the text of `CHANGELOG.md`.
+On GitHub under "Releases" make a release from the tag with the text of `CHANGELOG.md`. **Attach the replay's two datasets to it,** `2026-12-23-base-launch-30` (the signed report) and `2026-12-23-base-launch` (the longer window): they are not in git, and without them nobody can repeat the report. How to pack them, compare them with the report's hash and try them in a fresh clone stands under "Publishing a dataset" in [apps/replay/README.md](../apps/replay/README.md). Nothing waits for it, but it is done on the launch day.
 
 *Good:* it passes. From here on the multisigs may be used. `launch:post-deploy` comes after the views, right below, and is for this moment only: it also asks that nobody but the treasury can deposit, which changes in step 6. Later the check is `launch:post-config`.
 

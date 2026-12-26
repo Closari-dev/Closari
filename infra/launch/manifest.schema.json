@@ -374,7 +374,7 @@
               "pattern": "^[\\s\\S]{0,}REPLACE[\\s\\S]{0,}$"
             }
           ],
-          "description": "latest day for the final delay, 1 to 21 days after the setup"
+          "description": "latest day for the final delay: 14 days after the launch, and no more than 21 after the setup"
         }
       },
       "required": [

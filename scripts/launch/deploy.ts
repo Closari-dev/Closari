@@ -14,7 +14,6 @@ import {
   createPublicClient,
   formatEther,
   type Hex,
-  http,
   keccak256,
   type PublicClient,
 } from "viem";
@@ -44,7 +43,7 @@ import { type CompleteManifest, readManifest, writeInput } from "./input.ts";
 import { liveProblem as runOnChain } from "./live.ts";
 import { depositorOf } from "./manifest.ts";
 import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
-import { paced } from "./pace.ts";
+import { paced, patient } from "./pace.ts";
 import { usdc } from "./pool.ts";
 import {
   CONTRACTS_DIR,
@@ -384,7 +383,7 @@ export async function deploy(
   const { stakingDeployer, token } = manifest.clsr;
   if (staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");
 
-  const client = createPublicClient({ transport: http(url) }) as PublicClient;
+  const client = createPublicClient({ transport: patient(url) }) as PublicClient;
   await checkChain(client);
   const mode: Mode = (await isAnvil(client)) ? "local" : "live";
   const refused = broadcast ? signerProblem(mode, signer) : null;

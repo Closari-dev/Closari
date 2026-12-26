@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
-import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
+import { createPublicClient, isAddressEqual, type PublicClient } from "viem";
 import { CHAIN_ID, CHAIN_NAME, SECOND_RPC } from "./chain.ts";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
@@ -30,6 +30,7 @@ import { liveProblem } from "./live.ts";
 import {
   depositorOf,
   isPlaceholder,
+  LAUNCH_PERIOD_DAYS,
   type LaunchManifest,
   loadManifest,
   manifestNotices,
@@ -37,7 +38,7 @@ import {
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
 import { coinbaseProblem, outsideFindings } from "./outside.ts";
-import { paced } from "./pace.ts";
+import { patient } from "./pace.ts";
 import { LEAST_STEPS } from "./pool.ts";
 import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
@@ -190,6 +191,39 @@ export function leftOutFindings(tickers: readonly string[], now: number): Findin
   });
 }
 
+/** What the site says about the launch, as this commit builds it (apps/site/src/markets.js). */
+export type SiteFacts = {
+  launch: {
+    budget: number;
+    pool: number;
+    tickers: readonly string[];
+    fullFeeBps: number;
+    /** So many weeks after the first trading day. The manifest's check holds its date to the same. */
+    fullFeeWeeks: number;
+  };
+  baseFeeBps: number;
+};
+const siteFacts = (): SiteFacts =>
+  import.meta.require(join(ROOT, "apps/site/src/markets.js")) as SiteFacts;
+/** What the site says and the manifest does not: a value that was changed in one of the two only. */
+export function siteProblem(m: LaunchManifest, { launch, baseFeeBps }: SiteFacts): string | null {
+  const units = (x: string) => (isPlaceholder(x) ? x : Number(x) / 1e6);
+  const pairs: [string, unknown, unknown][] = [
+    ["a market's budget", launch.budget, units(m.canary.budgetAbove)],
+    ["the pool", launch.pool, units(m.pool.openingAmount)],
+    ["the stocks", launch.tickers.join(", "), Object.keys(m.assets).join(", ")],
+    ["the first fee in bps", baseFeeBps, m.fees.launchPeriod.baseFeeBps],
+    ["the full fee in bps", launch.fullFeeBps, m.fees.baseFeeBps],
+    ["the days until the full fee", launch.fullFeeWeeks * 7, LAUNCH_PERIOD_DAYS],
+  ];
+  const wrong = pairs.flatMap(([what, site, own]) =>
+    isPlaceholder(own) || site === own
+      ? []
+      : [`${what} is ${site} there and ${own} in the manifest`],
+  );
+  return wrong.length ? `apps/site/src/markets.js: ${wrong.join("; ")}` : null;
+}
+
 export type Offline = {
   /** Unix seconds. */
   now: number;
@@ -199,6 +233,7 @@ export type Offline = {
   contractsTrees: readonly string[];
   headers: ReadonlyMap<string, string | null>;
   licenceText: string;
+  site: SiteFacts;
   repository: Pick<Repository, "changed" | "ci" | "predictions">;
 };
 const licenceOf = (m: LaunchManifest, { headers, licenceText }: Offline): string | null => {
@@ -233,7 +268,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       "tooling",
       bands.length
         ? `they state a tie band of 0.5%, and ${bands.map(([t]) => t).join(", ")} has another one`
-        : null,
+        : siteProblem(m, world.site),
     ),
     ...manifestNotices(m).map(
       ({ item: name, notice }): Finding => ({ ...item(name, "team", null), notice }),
@@ -289,6 +324,7 @@ export function readOffline(manifest: LaunchManifest): Offline {
     contractsTrees: same ? [tree, frozen.reviewedTree] : [tree],
     headers: licenceHeaders(),
     licenceText: licenceText(),
+    site: siteFacts(),
     repository: readRepository(),
   };
 }
@@ -615,7 +651,7 @@ if (import.meta.main) {
           ),
           await measure("second RPC", "team", async () =>
             second
-              ? secondRpcProblem(client, createPublicClient({ transport: http(paced(second)) }))
+              ? secondRpcProblem(client, createPublicClient({ transport: patient(second) }))
               : `set ${SECOND_RPC} to the second provider's URL`,
           ),
           ...(await serviceFindings(manifest, {
