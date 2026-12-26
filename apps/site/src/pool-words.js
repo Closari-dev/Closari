@@ -1,5 +1,7 @@
 // What the public pages say about putting money into the pool. The words are packages/core/src/pool-copy.ts's, for the
 // launch's figures; these pages do not load core, and test/unit/pool-words.test.ts keeps the two equal.
+import { dayBudget } from "./markets.js";
+
 export const POOL_FUNDING =
   "The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to the cap.";
 export const LOSE_ALL =
@@ -7,7 +9,7 @@ export const LOSE_ALL =
 export const SIMULATION =
   "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDC a day. It used prices from another chain, not from Base.";
 export const DAILY_USE =
-  "The markets use up to 9 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.";
+  `The markets use up to ${dayBudget} USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings in nothing.`;
 export const DAY_LIMIT = "The open markets together can use at most 20% of the pool.";
 export const CHANGES =
   "With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If the team's keys were stolen, up to 50% of the pool could be at risk in one day.";

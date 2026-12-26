@@ -69,7 +69,7 @@ export const GEOFENCE_TEXT: Readonly<Record<"off" | "header" | "strict", string>
 
 export const PRE_LAUNCH = "Pre-launch: counted from the first indexed block.";
 
-/** Whole USDC without decimals, any other amount with two: a market of the launch holds 3 USDC. */
+/** Whole USDC without decimals, any other amount with two: a market of the launch holds 2 USDC. */
 export const statUsdg = (base: bigint): string =>
   formatUsdg(base, base % 1_000_000n === 0n ? 0 : 2);
 

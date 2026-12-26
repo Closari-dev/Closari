@@ -19,7 +19,7 @@ import {
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK, SITE } from "./live/env.ts";
-import { launch } from "./markets.js";
+import { example, launch, paperTemplate } from "./markets.js";
 import { browse, CHAIN_CLOCK, COINBASE_TRUST, deskAnswers, faqIntro } from "./site-words.js";
 
 const desk = deskAnswers(SITE);
@@ -28,11 +28,11 @@ export const chapters = [
     slug: "technology",
     name: "Technology",
     tag: "Pricing",
-    deck: "The screen says 51¢. What will two shares cost?",
+    deck: `The screen says ${example.yes}. What will two shares cost?`,
     alt: "An oscilloscope displays two stepped signals above a coiled coral cable.",
     heading: "The price of the next share",
     intro:
-      "A launch market on NVDA opens near 51¢ for the next Yes share. Start buying and the quote moves. The market is small, so it moves quickly. The slider above traces what happens to that price as a single order grows.",
+      `A launch market on NVDA opens near ${example.yes} for the next Yes share. Start buying and the quote moves. The market is small, so it moves quickly. The slider above traces what happens to that price as a single order grows.`,
     notes: [
       [
         "Inventory",
@@ -42,7 +42,7 @@ export const chapters = [
       [
         "Market depth",
         "Why the budget matters",
-        "Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. At launch the budget is 3 USDC, so 1 USDC of Yes moves the price from 51¢ to about 61¢. The budget also sets the most the pool can lose on that market.",
+        `Before trading opens, the house pool assigns a budget to the market. A larger budget makes the curve flatter. The same purchase then moves the quote less. At launch the budget is ${launch.budget} USDC, so 1 USDC of Yes moves the price from ${example.yes} to about ${example.afterOneUsdc}. The budget also sets the most the pool can lose on that market.`,
       ],
       [
         "On the ticket",
@@ -60,7 +60,7 @@ export const chapters = [
     alt: "A mechanical selector slides between three translucent outcome tabs.",
     heading: "One question about the close",
     intro:
-      "The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. The paper desk uses another template: seven markets a stock with 140 USDC each. The launch has one market a stock with 3 USDC.",
+      `The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. ${paperTemplate}`,
     notes: [
       [
         "NVDA",
@@ -78,7 +78,7 @@ export const chapters = [
       [
         launch.tickers.at(-1),
         "Close to a strike",
-        launch.tickers.at(-1) + "’s close is read from its Chainlink feed at the bell, accurate to ±0.5%. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
+        launch.tickers.at(-1) + "’s close is read from its Chainlink feed at the bell, usually within 0.5% of the exchange’s closing price. When a strike or range edge lies within 0.5% of that price, the market voids and every share is paid at its opening price.",
       ],
     ],
     link: [browse(SITE), "/markets"],
@@ -87,26 +87,26 @@ export const chapters = [
     slug: "case-study",
     name: "Case study",
     tag: "NVDA trade",
-    deck: "Follow 2 NVDA Yes shares from a 51¢ quote to the closing bell.",
+    deck: `Follow 2 NVDA Yes shares from a ${example.yes} quote to the closing bell.`,
     alt: "An open case file holds a price chart and a silicon die.",
-    heading: "A 1.13 USDC ticket",
+    heading: `A ${example.total} USDC ticket`,
     intro:
-      "Take the launch market asking whether NVDA will close above $187.00. It opens at about 51¢. A 2-share buy costs 1.13 USDC before fees, not 1.02: the market holds only 3 USDC, so the price rises along the way. The 0.25% launch fee adds 0.0028 USDC. That puts the entry cost at 1.13 USDC and the next Yes quote at about 62.3¢.",
+      `Take the launch market asking whether NVDA will close above $187.00. It opens at about ${example.yes}. A 2-share buy costs ${example.cost} USDC before fees, not ${example.tie}: the market holds only ${launch.budget} USDC, so the price rises along the way. The 0.25% launch fee adds ${example.fee} USDC. That puts the entry cost at ${example.total} USDC and the next Yes quote at about ${example.after}.`,
     notes: [
       [
         "2.00 USDC",
         "A clear close above $187",
-        "Each Yes share pays 1 USDC when the close is above the strike by more than 0.5%. Receiving 2.00 USDC against the 1.13 USDC entry leaves a gain of 0.87 USDC.",
+        `Each Yes share pays 1 USDC when the close is above the strike by more than 0.5%. Receiving 2.00 USDC against the ${example.total} USDC entry leaves a gain of ${example.gain} USDC.`,
       ],
       [
         "0.00 USDC",
         "A clear close below $187",
-        "The No shares pay 1 USDC each. This ticket holds only Yes shares, so it pays zero. The buyer loses the 1.13 USDC paid at entry.",
+        `The No shares pay 1 USDC each. This ticket holds only Yes shares, so it pays zero. The buyer loses the ${example.total} USDC paid at entry.`,
       ],
       [
         "Variable",
         "A close too near the strike",
-        "If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about 51¢, so the ticket gives back 1.02 USDC and the 0.0028 USDC fee. That is 0.12 USDC less than the shares cost, because this order moved the price.",
+        `If the settlement price is within 0.5% of $187, the market voids. Each share is paid at its opening price, about ${example.yes}, so the ticket gives back ${example.tie} USDC and the ${example.fee} USDC fee. That is ${example.tieLess} USDC less than the shares cost, because this order moved the price.`,
       ],
     ],
     link: ["Open the NVDA desk", "/terminal/nvda"],
@@ -129,7 +129,7 @@ export const chapters = [
       [
         "16:00 ET",
         "Read the price at the bell",
-        "The price is the last Chainlink round for the stock token written at or before the bell: the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange’s closing print. The early-close bell is 13:00 ET.",
+        "The price is the last Chainlink round for the stock token written at or before the bell: the Chainlink price at the bell, usually within 0.5% of the exchange’s closing price. It is not the exchange’s closing print. The early-close bell is 13:00 ET.",
       ],
       [
         "16:05 ET",
@@ -153,7 +153,7 @@ export const chapters = [
     heading: "A budget before the first trade",
     intro:
       POOL_FUNDING +
-      " When a market is listed, the pool gives it its own USDC. The launch is small on purpose: the team starts the pool with 100 USDC, and each market gets 3 USDC, for small trades only. Those 3 USDC are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.",
+      ` When a market is listed, the pool gives it its own USDC. The launch is small on purpose: the team starts the pool with ${launch.pool} USDC, and each market gets ${launch.budget} USDC, for small trades only. Those ${launch.budget} USDC are what the market maker quotes with, and the most the pool can lose on that market. The money stays with the market through settlement.`,
     notes: [
       [
         "A winning share",
@@ -337,7 +337,7 @@ export const roadmap = [
 export const articles = [
   [
     "strike",
-    "Two shares at 51¢",
+    `Two shares at ${example.yes}`,
     "Pricing",
     "How order size changes the price you actually pay.",
     "case-study",
@@ -355,7 +355,7 @@ export const articles = [
     "bell",
     "What counts as the bell?",
     "Session",
-    "The last Chainlink round written at or before 16:00 ET, accurate to ±0.5%.",
+    "The last Chainlink round written at or before 16:00 ET, usually within 0.5% of the exchange’s closing price.",
     "settlement",
     "A clock and a bell mark the time of the close.",
   ],

@@ -21,15 +21,15 @@ const depth = (budget: number, least: number) =>
       .floor()
       .toFixed(0),
   );
-const SMALL = depth(3, 0.4925); // one market of the launch: about 4.2 shares
+const SMALL = depth(2, 0.4925); // one market of the launch: about 2.8 shares
 const LAUNCH_140 = depth(140, 0.3044); // about 118 shares
 const DEEP = depth(2_000, 0.5); // about 2,885 shares
 
 describe("sizes that fit the market", () => {
-  test("a market of 3 USDC: tenths of a share, and half a share to begin with", () => {
+  test("a market of 2 USDC: tenths of a share, and a third of one to begin with", () => {
     expect(sizeStep(SMALL)).toBe(0.1);
-    expect(defaultSize(SMALL)).toBe(0.5);
-    expect(quickSizes(SMALL)).toEqual([0.5, 1, 2, 4]);
+    expect(defaultSize(SMALL)).toBe(0.3);
+    expect(quickSizes(SMALL)).toEqual([0.3, 0.7, 1, 2]);
   });
   test("a market of 140 USDC", () => {
     expect(sizeStep(LAUNCH_140)).toBe(1);
@@ -82,10 +82,10 @@ describe("the largest order", () => {
           expect(least(prices, b, k, more, side === "buy")).toBeLessThan(10n ** 15n);
         }
   });
-  test("a launch market takes about 29 shares from an even price", () => {
-    expect(largestOrder("buy", 1, [wad(0.5), wad(0.5)], SMALL)).toBe(29_200_000n);
-    expect(tooLargeText(29_200_000n)).toBe(
-      "This market takes at most 29.2 shares in one order. A larger one would push a price under 0.1¢.",
+  test("a launch market takes about 19 shares from an even price", () => {
+    expect(largestOrder("buy", 1, [wad(0.5), wad(0.5)], SMALL)).toBe(19_400_000n);
+    expect(tooLargeText(19_400_000n)).toBe(
+      "This market takes at most 19.4 shares in one order. A larger one would push a price under 0.1¢.",
     );
   });
   test("a price at its limit takes nothing more; an unknown outcome neither", () => {

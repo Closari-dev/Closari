@@ -29,14 +29,14 @@
 Every trading day Closari lists a fresh set of markets on where tokenized stocks on Base will
 close. Each market asks whether the token will close above its price at listing, or not. An
 always-on market maker quotes every market, so there is no order book to wait on. More than five minutes after the bell, a
-published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, accurate
-to ±0.5%. Each winning share pays **1 USDC**.
+published formula settles each market from the token's Chainlink price feed: the Chainlink price at the bell, usually
+within 0.5% of the exchange's closing price. Each winning share pays **1 USDC**.
 
 | | |
 |---|---|
 | **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA and PLTR (NVDAc, TSLAc and PLTRc). Closari reads their price and multiplier only. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
 | **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
-| **Size at launch** | A pool of 100 USDC from the team, open to others up to a cap, and 3 USDC for each market. That is a small first launch: small trades only |
+| **Size at launch** | A pool of 100 USDC from the team, open to others up to a cap, and 2 USDC for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDC. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
@@ -45,9 +45,9 @@ to ±0.5%. Each winning share pays **1 USDC**.
 ## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
 **Close above a strike.** _"Will NVDA close above $187.00 today?"_ The token stood at $187.19 when the day was listed. YES opens at
-about 0.51, so the market puts about a 51% chance on YES. At launch size (3 USDC for a market), buying 2 YES costs 1.13
-USDC plus the 0.25% launch fee of 0.0028 USDC, and moves YES to about 0.62: a small market moves with every trade, and
-smaller orders pay closer to the price shown. A buy of 1 USDC moves it from 0.51 to about 0.61. In the last minute of
+about 0.51, so the market puts about a 51% chance on YES. At launch size (2 USDC for a market), buying 2 YES costs 1.19
+USDC plus the 0.25% launch fee of 0.0030 USDC, and moves YES to about 0.68: a small market moves with every trade, and
+smaller orders pay closer to the price shown. A buy of 1 USDC moves it from 0.51 to about 0.65. In the last minute of
 trading the 2-share buy pays up to 0.03 USDC in fees. If NVDA settles more than 0.5% above $187.00, the shares pay 2.00
 USDC.
 
@@ -73,7 +73,7 @@ to every strike.
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDC each. The keeper pays claims of 0.10 USDC or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
-accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
+usually within 0.5% of the exchange's closing price (up to 0.76% off on Base so far). It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
 early-close days), in token terms. It is _not_ the exchange's closing print. It can differ from the number quoted in
 the news, usually by less than 0.5%, because the feed writes a new round only when the price moves 0.5%, or once a
 day.
@@ -97,8 +97,8 @@ the average over the market's whole trading life. Every such void is published w
 Every market is funded by one **house pool** of USDC. When a market opens, the pool sets aside a **budget**, which
 is the most that market can ever cost the pool. The market maker (a fixed-b logarithmic market scoring rule) caps
 the loss at `b · ln(1 ÷ p)`, where `p` is the lowest opening price of its outcomes, and Closari sets
-`b = budget ÷ ln(1 ÷ p)`. At launch a market has 3 USDC. The NVDA market above opens at about 0.51 and 0.49, so it has
-b ≈ 4.2 shares and can lose at most 3 USDC, whatever traders do. The three markets of a day can cost the pool 9 USDC at
+`b = budget ÷ ln(1 ÷ p)`. At launch a market has 2 USDC. The NVDA market above opens at about 0.51 and 0.49, so it has
+b ≈ 2.8 shares and can lose at most 2 USDC, whatever traders do. The six markets of a day can cost the pool 12 USDC at
 most.
 
 The Closari team started the pool. While deposits are open, anybody outside the blocked countries can add to it, up to
@@ -107,7 +107,7 @@ the cap. **Read this before you do:**
 - You can lose money, up to all of it. The pool takes the other side of every trade.
 - In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
   average 1.37 USDC a day. It used prices from another chain, not from Base.
-- The markets use up to 9 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings
+- The markets use up to 12 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings
   in nothing.
 - The open markets together can use at most 20% of the pool.
 - With 1 hour of notice the team can raise the budgets, choose another price source and raise the exit fee to 1%. If
@@ -234,15 +234,15 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M5b** | Wallet-connected site on the public API | ✅ built and merged |
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
-| **M8s** | Settlement source: Chainlink only (the price at the bell, accurate to ±0.5%), no UP/DOWN markets | ✅ built and merged |
-| **M8** | Launch on Base: a small pool started by the team and open to others up to a cap, three stocks, small budgets. The contracts have not had an external review yet | in work |
+| **M8s** | Settlement source: Chainlink only (the price at the bell), no UP/DOWN markets | ✅ built and merged |
+| **M8** | Launch on Base: a small pool started by the team and open to others up to a cap, six stocks, small budgets. The contracts have not had an external review yet | in work |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
 
 ## Honest boundaries
 
-- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, accurate to ±0.5%, in
+- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that print, in
   token terms. Measured over eleven stock tokens of another chain (the paper terminal's list without SPY), not yet on Base, it differed from the
   exchange's print by more than 0.5% on about 2.5% of token-days, by 0.74% at most
   ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such

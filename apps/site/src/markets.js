@@ -66,7 +66,7 @@ export const pctOffset = (level) =>
 
 // The launch (infra/launch/manifest.example.json): one market a stock, on the strike at the price of the listing.
 export const launch = {
-  budget: 3,
+  budget: 2,
   pool: 100,
   tick: 0.5,
   tickers: LAUNCH_STOCKS.map((s) => s.ticker),
@@ -84,8 +84,13 @@ export const launchAssets = launch.tickers.map((t) =>
 export const baseFeeBps = 25;
 // The paper desk is another, larger template, and says so wherever it shows a size.
 export const marketBudget = 140;
-export const paperTemplate =
-  "The paper desk uses another template: seven markets a stock with 140 USDC each. The launch has one market a stock with 3 USDC.";
+export const paperTemplate = `The paper desk uses another template: seven markets a stock with ${marketBudget} USDC each. The launch has one market a stock with ${launch.budget} USDC.`;
+/** The most that the markets of a launch day can use of the pool. */
+export const dayBudget = launch.budget * launch.tickers.length;
+/** A small number as a word, for the texts. */
+export const inWords = (n) =>
+  ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] ?? String(n);
+export const joined = (names) => names.slice(0, -1).join(", ") + " and " + names.at(-1);
 export const percent = (bps) => (bps / 100).toFixed(2) + "%";
 
 // The contract's opening prices and depth (PriorMath.sol): the chance of each outcome from the price at listing and the
@@ -209,6 +214,35 @@ export function launchMarket() {
     equivalent: strike / paper.asset.multiplier,
   };
 }
+/** The worked example of the texts, in their words: two Yes shares of the launch market on NVDA, as the first order. Worked out
+ *  here, so that a text cannot keep the numbers of an earlier launch; test/unit/example.test.ts holds them against the contract. */
+export const example = (() => {
+  const m = launchMarket();
+  const q = quote(m, [], 0, 2, "Buy");
+  const [yes, no] = m.probabilities;
+  const cents = (p) => Math.round(p * 100) + "¢";
+  // Shares for 1 USDC: b ln(1 + (e^(1/b) - 1) / p).
+  const one = m.b * Math.log1p(Math.expm1(1 / m.b) / yes);
+  const [oneAfter] = chances(m, [one, 0]);
+  const tie = 2 * yes;
+  return {
+    yes: cents(yes),
+    no: cents(no),
+    yesUsdc: yes.toFixed(2),
+    cost: money(q.value),
+    fee: q.fee.toFixed(4),
+    total: money(q.total),
+    average: cents(q.average),
+    after: (q.priceAfter * 100).toFixed(1) + "¢",
+    gain: money(2 - q.total),
+    tie: money(tie),
+    tieLess: money(q.value - tie),
+    // At 9:30 ET the extra fee is at its full 2.50%.
+    lateFee: money(Math.ceil(q.value * (baseFeeBps + 250) * 100) / 1e6),
+    shares: m.b.toFixed(1),
+    afterOneUsdc: cents(oneAfter),
+  };
+})();
 export function marketPath(market, outcome) {
   const params = new URLSearchParams();
   if (market.format !== "Strike") params.set("format", market.format);
