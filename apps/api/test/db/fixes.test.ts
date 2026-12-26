@@ -318,6 +318,42 @@ describe.skipIf(noPg())("API fixes over the scenario day", () => {
     }
   });
 
+  test("status: a traded market without a result holds up every listing, and says until when", async () => {
+    const [market, untraded] = [S.m0, S.m3].map((a) => Buffer.from(a.slice(2), "hex")) as [
+      Buffer,
+      Buffer,
+    ];
+    const waits = async () =>
+      (
+        (await json(call(createApp(testDeps(t.sql)), "/v1/status"))).data as {
+          listingWaits?: { note: string; for: Record<string, unknown>[] };
+        }
+      ).listingWaits;
+    const [cur] =
+      await t.sql`select c.block, extract(epoch from b.ts)::float8 as ts from indexer_cursor c
+      join block_hashes b on b.number = c.block where c.stream = 'main'`;
+    const at = async (ts: number) =>
+      void (await t.sql`update block_hashes set ts = to_timestamp(${ts}) where number = ${cur?.block as number}`);
+    try {
+      expect(await waits()).toBeUndefined();
+      await t.sql`update markets set state = 0 where address = ${market}`;
+      await at(S.close + 419);
+      expect(await waits()).toBeUndefined();
+      await at(S.close + 420);
+      expect(await waits()).toMatchObject({
+        note: expect.stringContaining("no stock's next day can be listed"),
+        for: [{ token: S.token, ticker: "NVDA", date: "2026-11-25", voidFrom: S.close + 7_201 }],
+      });
+      // One that nobody traded holds up nobody else.
+      await t.sql`update markets set state = 1 where address = ${market}`;
+      await t.sql`update markets set state = 0 where address = ${untraded}`;
+      expect(await waits()).toBeUndefined();
+    } finally {
+      await t.sql`update markets set state = 1 where address in (${market}, ${untraded})`;
+      await at(cur?.ts as number);
+    }
+  });
+
   test("status: settlement and feed alerts keep their own codes; a shortfall shows the level reached (M8s)", async () => {
     // The indexer's own findings: a level shortfall (checks passed, one could not run at full depth), a failed check
     // with a recompute mismatch, and every feed alert.

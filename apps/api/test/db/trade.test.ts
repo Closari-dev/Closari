@@ -996,7 +996,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect(market).toMatchObject({ ticker: "NVDA", tokenIsView: true });
     expect(market.stockToken).not.toBe(market.token);
     const abi = parseAbi([
-      "function setMultiplier(uint256 m)",
+      "function updateMultiplier(uint256 m)",
       "function uiMultiplier() view returns (uint256)",
     ]);
     const token = market.token as Address;
@@ -1007,12 +1007,14 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     });
     const ask = () => call(s.app, `/v1/markets/${m}/quote?outcome=1&shares=1000000&side=buy`);
     await data(ask());
-    await send(s.chain, acct(0), token, abi, "setMultiplier", [(was * 10_007n) / 10_000n]);
+    await send(s.chain, acct(0), market.stockToken as Address, abi, "updateMultiplier", [
+      (was * 10_007n) / 10_000n,
+    ]);
     await Bun.sleep(600);
     try {
       expect(await err(ask())).toMatchObject({ code: "CORPORATE_ACTION_STOP" });
     } finally {
-      await send(s.chain, acct(0), token, abi, "setMultiplier", [was]);
+      await send(s.chain, acct(0), market.stockToken as Address, abi, "updateMultiplier", [was]);
       await Bun.sleep(600);
     }
     await data(ask());

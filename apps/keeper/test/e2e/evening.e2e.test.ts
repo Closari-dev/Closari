@@ -24,7 +24,7 @@ import {
 import { foundry } from "viem/chains";
 import { loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
-import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
+import { createKeeper, type Keeper, type KeeperOptions } from "../../src/keeper.ts";
 import { MockRounds } from "../../src/mock-rounds.ts";
 import { acct, type Chain, deployLocal, keyOf, startAnvil, tickerTokens } from "./anvil.ts";
 
@@ -49,7 +49,7 @@ let usdg: Address;
 let tokens: Address[];
 let factory: Address;
 let monday: Hex;
-let lines: { alert?: string; severity?: string }[] = [];
+let lines: { alert?: string; severity?: string; msg?: string }[] = [];
 
 const read = <T>(address: Address, abi: unknown, functionName: string, args: unknown[] = []) =>
   chain.client.readContract({ address, abi, functionName, args } as never) as Promise<T>;
@@ -104,8 +104,10 @@ const boot = (opts: KeeperOptions = {}) =>
     { rounds, log: jsonLogger((l) => lines.push(JSON.parse(l)), "debug"), ...opts },
   );
 /** Ticks, six seconds apart, until nothing has been sent for five of them. `fresh`: another keeper process for each tick. */
-async function idle(o: { fresh?: KeeperOptions; until?: () => Promise<boolean> } = {}) {
-  let keeper = await boot(o.fresh);
+async function idle(
+  o: { fresh?: KeeperOptions; keeper?: Keeper; until?: () => Promise<boolean> } = {},
+) {
+  let keeper = o.keeper ?? (await boot(o.fresh));
   const all: ExecResult[] = [];
   for (let quiet = 0; quiet < 5; ) {
     if (await o.until?.()) break;
@@ -204,9 +206,13 @@ test("between the bell and the settlement nobody can list the next day, and the 
 test("a day that is settled and not swept leaves no room for all; the keeper sweeps every market before it lists one", async () => {
   await chain.at(BELL + settlement.SETTLE_DELAY + 5);
   const final = async () =>
-    (await Promise.all(tokens.map((t) => markets(t, MON).then(([m]) => read<number>(m as Address, iLMSRMarketAbi, "state"))))).every(
-      (s) => Number(s) !== 0,
-    );
+    (
+      await Promise.all(
+        tokens.map((t) =>
+          markets(t, MON).then(([m]) => read<number>(m as Address, iLMSRMarketAbi, "state")),
+        ),
+      )
+    ).every((s) => Number(s) !== 0);
   // One action in each tick, and it stops between the settlement and the sweeps.
   const before = sent(await idle({ fresh: { tickBudgetMs: 1 }, until: final }));
   expect(count(before)("settle")).toBe(N);
@@ -252,18 +258,24 @@ test("one stock cannot settle: the others are settled and swept at once, and lis
   await chain.at(BELL + 60);
   await write(STRANGER, clFeed, feedAbi, "setRevertAll", [true]);
   await chain.at(BELL + settlement.SETTLE_DELAY + 5);
-  const early = sent(await idle());
+  // One process for the whole evening, and nobody helps it.
+  const keeper = await boot();
+  const early = sent(await idle({ keeper }));
   expect([count(early)("settleClose"), count(early)("sweep")]).toEqual([N - 1, N - 1]);
   expect(await reserved()).toBe(BUDGET);
   // Its market was traded and is not over, so the factory takes no new day from anybody, whatever the pool has room for.
   expect(count(early)("listDay")).toBe(0);
   expect(await refusal(tokens[0] as Address)).toBe("SweepsPending");
   await chain.at(BELL + 900);
-  await idle();
-  expect(alerts().some((a) => a.startsWith(`noDayFinal:${bad}`))).toBe(true);
+  await idle({ keeper });
+  const told = lines.filter((l) => l.alert?.startsWith(`noDayFinal:${bad}`));
+  expect(told).toHaveLength(1);
+  expect(told[0]).toMatchObject({ severity: "critical" });
+  expect(told[0]?.msg).toContain("no stock's next day can be listed");
+  console.log(told[0]?.msg);
   // Two hours after the bell the day is void without its feed. That makes the way free, 14 hours before the open.
   await chain.at(BELL + settlement.SETTLE_WINDOW + 5);
-  const late = await idle();
+  const late = await idle({ keeper });
   const kinds = sent(late);
   expect([count(kinds)("voidExpired"), count(kinds)("sweep")]).toEqual([1, 1]);
   expect(kinds.lastIndexOf("sweep")).toBeLessThan(kinds.indexOf("listDay"));
@@ -274,7 +286,7 @@ test("one stock cannot settle: the others are settled and swept at once, and lis
   ).toBe(true);
   await write(STRANGER, clFeed, feedAbi, "setRevertAll", [false]);
   await chain.at(BELL + settlement.SETTLE_WINDOW + 3_600);
-  expect(count(sent(await idle()))("listDay")).toBe(1);
+  expect(count(sent(await idle({ keeper })))("listDay")).toBe(1);
   expect(await listed(TUE)).toBe(N);
 }, 600_000);
 

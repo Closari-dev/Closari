@@ -32,6 +32,16 @@ const GAS: Record<string, bigint> = {
   processQueue: 123_000n,
   claimMany: 155_000n,
 };
+/** With one market a stock, as small.e2e.test.ts measures it. */
+const GAS_OF_ONE: Record<string, bigint> = {
+  ...GAS,
+  listDay: 960_000n,
+  settleClose: 149_000n,
+  settleMarkets: 172_000n,
+  distribute: 160_000n,
+  sweep: 165_000n,
+  claimMany: 107_000n,
+};
 const refusal = (errorName: string) => {
   const e: any = ERROR_ABI.find((x: any) => x.name === errorName);
   const args = e.inputs.map((i: any) => (i.type === "address" ? addr(0) : 0n));
@@ -214,7 +224,7 @@ export function weekChain(
   };
   const apply = c.apply.bind(c);
   c.apply = (call: string, args: any[], to: Address) => {
-    const cost = (GAS[call] ?? 66_000n) * c.baseFee;
+    const cost = ((perStock === 1 ? GAS_OF_ONE : GAS)[call] ?? 66_000n) * c.baseFee;
     c.balance -= cost;
     pool.paidGas += cost;
     const m: any = c.marketAt(to);

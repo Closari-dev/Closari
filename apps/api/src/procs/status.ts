@@ -8,6 +8,11 @@ import { RELAY_COUNTED } from "../trade/relay.ts";
 import { stockAddresses } from "./encode.ts";
 import { ok, proc } from "./registry.ts";
 
+/** Settlement opens 5 minutes after the bell; two more are normal. */
+const LATE_AFTER_S = settlement.SETTLE_DELAY + 120;
+const LISTING_WAITS =
+  "These days have no result yet. Until they have one, no stock's next day can be listed. A day that nobody can settle is void two hours after the bell, and the listing goes on after that by itself.";
+
 /** Recently resolved alerts listed at most. */
 export const RESOLVED_MAX = 200;
 
@@ -86,6 +91,22 @@ export const statusGet = proc({
       left join proof_bundles pb on pb.token = d.token and pb.day_id = d.day_id
       where d.day_id in (select distinct day_id from days order by day_id desc limit 5)
       order by d.day_id desc, a.ticker, d.token`;
+    // A traded market without a result two minutes after settlement opened: no stock's next day can be listed until it has one.
+    const at = tsParam(sql, cursorTs ?? ctx.deps.now());
+    const waits = await sql<
+      {
+        token: Buffer;
+        stock_token: Buffer | null;
+        ticker: string | null;
+        day_id: number;
+        close: string;
+      }[]
+    >`
+      select m.token, a.stock_token, a.ticker, m.day_id, min(m.close_ts) as close
+      from markets m left join assets a on a.token = m.token
+      where m.state = 0 and m.close_ts + ${LATE_AFTER_S} * interval '1 second' <= ${at}
+        and exists (select 1 from trades t where t.market = m.address)
+      group by m.token, a.stock_token, a.ticker, m.day_id order by m.day_id, a.ticker`;
     const usdg = await getApiState<{ mode: string; at: number; reason?: string }>(sql, "usdg.mode");
     const paused = (await getApiState<boolean>(sql, "relay.paused")) === true;
     const today = new Date(ctx.deps.now() * 1_000).toISOString().slice(0, 10);
@@ -150,6 +171,19 @@ export const statusGet = proc({
          *  rests on the record's word. */
         flagsRead: s.flags_read,
       })),
+      /** Only while a day without a result holds up the listing of every stock. */
+      ...(waits.length > 0 && {
+        listingWaits: {
+          note: LISTING_WAITS,
+          for: waits.map((w) => ({
+            ...stockAddresses(w.token, w.stock_token),
+            ticker: w.ticker,
+            date: calendar.isoOf(w.day_id),
+            /** From then on anybody can void the day, and Closari's keeper does. */
+            voidFrom: (enc.ts(w.close) as number) + settlement.SETTLE_WINDOW + 1,
+          })),
+        },
+      }),
       usdg: usdg ?? { mode: "unknown", at: null },
       relay: {
         enabled: cfg.relayEnabled && !!cfg.relayerPrivateKey,

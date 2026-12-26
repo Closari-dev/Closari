@@ -123,3 +123,13 @@ describe("position encoding", () => {
     expect(() => encodePosition(row(2))).toThrow("reserved format");
   });
 });
+
+test("a strike of a stock with steps of ten cents is written to the cent", () => {
+  const rule = (e: string) => outcomeRule("ABOVE", "INTC", "2026-12-30", [e]);
+  expect(rule("3710000000")).toContain("is above 37.10, else");
+  expect(rule("16030000000")).toContain("is above 160.30, else");
+  expect(rule("3700000000")).toContain("is above 37.00, else");
+  expect(outcomeRule("RANGE", "INTC", "2026-12-30", ["3690000000", "3730000000"])).toContain(
+    "(36.90, 37.30)",
+  );
+});

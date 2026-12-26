@@ -16,15 +16,16 @@ describe("monitor reads", () => {
     const client = {
       readContract: async (a: { functionName: string; blockNumber?: bigint }) => {
         calls.push(a);
+        if (a.functionName === "limits") return [500, 2_000, 25];
         return a.functionName === "state" ? 0 : 1n;
       },
     } as unknown as PublicClient;
     const c = rpcMonitorChain(client, CONTRACTS);
-    await c.pool(7n);
+    expect((await c.pool(7n)).maxReservedBps).toBe(2_000);
     await c.markets([A(1), A(2)], 9n);
-    expect(calls.length).toBe(7 + 2 * 6);
-    expect(calls.slice(0, 7).every((x) => x.blockNumber === 7n)).toBe(true);
-    expect(calls.slice(7).every((x) => x.blockNumber === 9n)).toBe(true);
+    expect(calls.length).toBe(8 + 2 * 6);
+    expect(calls.slice(0, 8).every((x) => x.blockNumber === 7n)).toBe(true);
+    expect(calls.slice(8).every((x) => x.blockNumber === 9n)).toBe(true);
     calls.length = 0;
     expect(await c.steps?.(A(3), 11n)).toEqual({
       uiMultiplier: 1n,

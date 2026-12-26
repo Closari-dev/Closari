@@ -85,9 +85,9 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened.",
+      "A day has no result 7 minutes after the bell, 2 minutes after settlement opened. That holds up every stock: while a traded market of the day is open, the factory takes no new day from anybody. If nobody can settle it, the keeper goes on by itself two hours after the bell (18:00 ET, 15:00 on an early close): it voids the day (NO_PRICE), sweeps it and lists all stocks.",
     action:
-      "Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell.",
+      "Read in the alert why the day cannot be settled, and if it is the keeper's own fault, call settleClose from any funded account within 2 hours of the bell; if the price feed does not answer, tell the traders that the day will be void, and check after 18:05 ET that all stocks are listed.",
   },
   lateSettlement: {
     severity: "critical",
@@ -282,12 +282,12 @@ export const ALERT_CODES = {
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the time in the alert, or, if the day is listed already, tell the traders that it is expected to be void.",
   },
   leftOutOpen: {
-    severity: "info",
+    severity: "warn",
     raisedBy: ["monitor"],
     meaning:
-      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. The alert comes once a week.",
+      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. It is a reminder once a week for each stock, not a fault: companies name the day with their results. If it is missed, that day is listed, and it is void when the stock token takes the dividend in.",
     action:
-      "Look at the source in the alert whether the company has named the day, and enter it in packages/core/src/calendar/left-out.ts with its source.",
+      "Look at the company's newest results (the alert says where) whether it has named the day, enter it with its source in packages/core/src/calendar/left-out.ts, and deploy the keeper and the indexer.",
   },
   leftOutIncomplete: {
     severity: "warn",

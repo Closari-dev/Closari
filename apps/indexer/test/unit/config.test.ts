@@ -15,7 +15,10 @@ describe("loadIndexerConfig", () => {
     expect([c.confirmations, c.reorgWindow, c.pollMs]).toEqual([0, 64, 1_000]);
     expect([c.logSpanInitial, c.logSpanMax]).toEqual([2_000n, 50_000n]);
     expect([c.rpcBatchSize, c.rpcConcurrency, c.lagAlertBlocks, c.reservedAlertBps]).toEqual([
-      100, 8, 300, 3_500,
+      100,
+      8,
+      300,
+      undefined,
     ]);
     expect(c.launchDate).toBeUndefined();
   });

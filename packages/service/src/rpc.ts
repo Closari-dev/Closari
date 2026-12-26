@@ -104,6 +104,8 @@ export function isRateLimited(e: unknown): boolean {
 /** A refused request is asked again after this long, so many times; the requests of one batch come through second by second. */
 const LIMIT_PAUSE_MS = 1_000;
 const LIMIT_TRIES = 3;
+/** The RPC behind which there is no other: a tick with six stocks asks for 160 values, and Base's own node gives 25 a second. */
+export const LAST_LIMIT_TRIES = 12;
 
 type Reply = { id: unknown; result?: unknown; error?: { code: number; message: string } };
 
@@ -121,6 +123,8 @@ export function rpcHttp(
     timeoutMs?: number;
     /** The pause after such a refusal. */
     limitPauseMs?: number;
+    /** How often it is asked again (default 3). */
+    limitTries?: number;
   },
 ): Transport {
   const patient = async <T>(once: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
@@ -128,7 +132,13 @@ export function rpcHttp(
       try {
         return await once();
       } catch (e) {
-        if (o.impatient || tries > LIMIT_TRIES || signal?.aborted || !isRateLimited(e)) throw e;
+        if (
+          o.impatient ||
+          tries > (o.limitTries ?? LIMIT_TRIES) ||
+          signal?.aborted ||
+          !isRateLimited(e)
+        )
+          throw e;
         await Bun.sleep(o.limitPauseMs ?? LIMIT_PAUSE_MS);
       }
   };

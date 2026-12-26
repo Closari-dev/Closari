@@ -25,11 +25,19 @@ function front(
     /** As Base's largest free RPC: for a transaction that it does not know it asks for a token, with HTTP 403 when that is all
      *  that it was asked. */
     asksForToken?: boolean;
+    /** So many requests a second, each one in a batch counted, as Base's own node. */
+    perSecond?: number;
     /** It answers nothing but HTTP 503. */
     down?: () => boolean;
     say?: (r: Rpc) => { result?: unknown; error?: { code: number; message: string } } | undefined;
   },
 ) {
+  let window = { second: 0, n: 0 };
+  const full = () => {
+    const second = Math.floor(Date.now() / 1_000);
+    if (second !== window.second) window = { second, n: 0 };
+    return o.perSecond !== undefined && ++window.n > o.perSecond;
+  };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -40,6 +48,12 @@ function front(
       const ms = o.ms?.() ?? 0;
       if (ms) await Bun.sleep(ms);
       const one = (r: Rpc) => {
+        if (full())
+          return {
+            jsonrpc: "2.0",
+            id: r.id,
+            error: { code: -32007, message: "25/second request limit reached" },
+          };
         const own = o.say?.(r);
         const is = (own ? { jsonrpc: "2.0", id: r.id, ...own } : chain.answer(r, o.now?.())) as {
           result?: unknown;
@@ -470,3 +484,23 @@ describe("an RPC that asks for a token when it does not know a transaction", () 
     60_000,
   );
 });
+
+test("the only RPC that answers gives 25 requests a second: a keeper with six stocks still does its evening", async () => {
+  const six = Array.from({ length: 6 }, (_, i) => addr(0xa1 + i));
+  const c = new StubChain(six);
+  c.now = 600;
+  let gone = false;
+  const k = await boot(c, {
+    RPC_URL: front(c, { down: () => gone }),
+    RPC_URL_SECONDARY: front(c, { perSecond: 25 }),
+    TX_RPC: "secondary",
+  });
+  gone = true;
+  for (let i = 0; i < 6; i++) {
+    await k.keeper.tick();
+    c.now += 60;
+  }
+  const n = (call: string) => k.calls().filter((x) => x === call).length;
+  expect([n("settleClose"), n("settleMarkets"), n("sweep"), n("listDay")]).toEqual([6, 6, 6, 6]);
+  expect(k.keys()).toContain("rpcDown:primary");
+}, 240_000);

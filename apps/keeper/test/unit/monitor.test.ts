@@ -25,6 +25,8 @@ const base = {
   blockTime: async () => 0,
   forced: [],
   refusal: () => undefined,
+  closeRefusal: () => undefined,
+  nameOf: (t: string) => t,
   tokenSince: async () => undefined,
   foundAt: () => undefined,
   marketMissing: false,
@@ -322,4 +324,20 @@ describe("monitor", () => {
     });
     expect(calendarMismatches(wrong)[0]).toContain(String(D));
   });
+});
+
+test("a day without a result: which stock, why, that every listing waits, and what comes by itself", async () => {
+  const s = snap({ now: CLOSE + 420, days: [day({ markets: [market(0)], marketCount: 1 })] });
+  const a = quiet();
+  const inp = { ...base, s, nameOf: () => "INTC", closeRefusal: () => "FeedUnreadable" };
+  await runMonitor(inp, mcfg, a);
+  const [one] = a.sent.filter((x) => x.key.startsWith("noDayFinal"));
+  for (const part of [
+    "INTC has no result for",
+    "7 minutes after the bell: FeedUnreadable.",
+    "no stock's next day can be listed",
+    "the keeper goes on by itself",
+    "voids the day (NO_PRICE), sweeps its markets and lists all stocks",
+  ])
+    expect(one?.msg).toContain(part);
 });
