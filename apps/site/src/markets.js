@@ -1,19 +1,7 @@
 import { LAUNCH_STOCKS } from "@closari/core/chain";
 
-export const universe = [
-  ["NVDA", "NVIDIA", "Semiconductors", 190, 0.62, 1.000775, "#fa5636", 300],
-  ["TSLA", "Tesla", "Automotive", 400, 0.46, 1, "#e8ab43", 380],
-  ["SPY", "S&P 500", "Index ETF", 680, 0.53, 1.001718, "#8edbc2", 100],
-  ["AAPL", "Apple", "Consumer technology", 260, 0.57, 1, "#eab7ba", 160],
-  ["AMD", "AMD", "Semiconductors", 225, 0.48, 1, "#7f8ff2", 320],
-  ["QQQ", "Nasdaq 100", "Index ETF", 600, 0.55, 1, "#c99976", 125],
-  ["META", "Meta", "Communications", 650, 0.51, 1, "#7cd7bf", 220],
-  ["MSFT", "Microsoft", "Software", 520, 0.59, 1, "#8cc7fa", 140],
-  ["AMZN", "Amazon", "Consumer technology", 230, 0.54, 1, "#ffc28b", 190],
-  ["GOOGL", "Alphabet", "Communications", 290, 0.58, 1, "#94b2f6", 175],
-  ["PLTR", "Palantir", "Software", 170, 0.47, 1, "#adbaa1", 410],
-  ["MU", "Micron", "Semiconductors", 235, 0.52, 1, "#ada4df", 320],
-].map(([ticker, name, sector, strike, chance, multiplier, color, volBps], index) => ({
+/** One stock as the pages show it. */
+const asset = ([ticker, name, sector, strike, chance, multiplier, color, volBps], index) => ({
   ticker,
   name,
   sector,
@@ -33,7 +21,28 @@ export const universe = [
   art: "/art/" + ticker.toLowerCase() + ".webp",
   sculpture: "/issuer-reliefs/" + ticker.toLowerCase() + ".png",
   logo: "/tokens/" + ticker.toLowerCase() + ".png",
-}));
+});
+export const universe = [
+  ["NVDA", "NVIDIA", "Semiconductors", 190, 0.62, 1.000775, "#fa5636", 300],
+  ["TSLA", "Tesla", "Automotive", 400, 0.46, 1, "#e8ab43", 380],
+  ["SPY", "S&P 500", "Index ETF", 680, 0.53, 1.001718, "#8edbc2", 100],
+  ["AAPL", "Apple", "Consumer technology", 260, 0.57, 1, "#eab7ba", 160],
+  ["AMD", "AMD", "Semiconductors", 225, 0.48, 1, "#7f8ff2", 320],
+  ["QQQ", "Nasdaq 100", "Index ETF", 600, 0.55, 1, "#c99976", 125],
+  ["META", "Meta", "Communications", 650, 0.51, 1, "#7cd7bf", 220],
+  ["MSFT", "Microsoft", "Software", 520, 0.59, 1, "#8cc7fa", 140],
+  ["AMZN", "Amazon", "Consumer technology", 230, 0.54, 1, "#ffc28b", 190],
+  ["GOOGL", "Alphabet", "Communications", 290, 0.58, 1, "#94b2f6", 175],
+  ["PLTR", "Palantir", "Software", 170, 0.47, 1, "#adbaa1", 410],
+  ["MU", "Micron", "Semiconductors", 235, 0.52, 1, "#ada4df", 320],
+].map(asset);
+/** Stocks of the launch that the paper desk does not have. Their pictures are the project's own drawings and letters, not the
+ *  companies' logos (`drawn`). The prices and chances are the paper desk's fields and stand on no page. */
+export const launchOnly = [
+  ["INTC", "Intel", "Semiconductors", 30, 0.5, 1, "#3f9c7c", 350],
+  ["MSTR", "Strategy", "Bitcoin treasury", 200, 0.5, 1, "#7a75c8", 580],
+].map((row, i) => ({ ...asset(row, universe.length + i), drawn: true }));
+
 
 export const formats = ["Strike", "Range"];
 // The paper desk's frozen moment, Wed 2026-11-18 07:42 ET, and that day's three moments (unix seconds).
@@ -68,29 +77,34 @@ export const pctOffset = (level) =>
 export const launch = {
   budget: 2,
   pool: 100,
+  // What a strike is rounded to: 0.50, and 0.10 for the stocks with a finer step.
   tick: 0.5,
+  fineTick: 0.1,
+  fine: ["INTC", "MSTR"],
   tickers: LAUNCH_STOCKS.map((s) => s.ticker),
   symbols: LAUNCH_STOCKS.map((s) => s.symbol),
   // Of the pool: what all open markets together, and one of them, can hold (HousePool.limits).
   allPct: 20,
   onePct: 5,
-  // The day on which the owner plans to set the full base fee. Nothing on the chain does it by itself.
+  // When the owner plans to set the full base fee: so many weeks after the first trading day. The day itself stands in no text,
+  // because it moves with the launch. Nothing on the chain does it by itself.
   fullFeeBps: 50,
-  fullFeeDay: "2027-01-11",
+  fullFeeWeeks: 2,
 };
 export const launchAssets = launch.tickers.map((t) =>
-  universe.find((a) => a.ticker === t),
+  [...universe, ...launchOnly].find((a) => a.ticker === t),
 );
+/** Every stock that a page can show, the launch's first. */
+export const allAssets = [...launchAssets, ...universe.filter((a) => !launchAssets.includes(a))];
 export const baseFeeBps = 25;
 // The paper desk is another, larger template, and says so wherever it shows a size.
 export const marketBudget = 140;
 export const paperTemplate = `The paper desk uses another template: seven markets a stock with ${marketBudget} USDC each. The launch has one market a stock with ${launch.budget} USDC.`;
 /** The most that the markets of a launch day can use of the pool. */
 export const dayBudget = launch.budget * launch.tickers.length;
-/** A small number as a word, for the texts. */
-export const inWords = (n) =>
-  ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] ?? String(n);
 export const joined = (names) => names.slice(0, -1).join(", ") + " and " + names.at(-1);
+/** To what the strikes of the launch are rounded, in words. */
+export const rounding = `rounded to ${launch.tick.toFixed(2)}, or to ${launch.fineTick.toFixed(2)} for ${joined(launch.fine)}`;
 export const percent = (bps) => (bps / 100).toFixed(2) + "%";
 
 // The contract's opening prices and depth (PriorMath.sol): the chance of each outcome from the price at listing and the

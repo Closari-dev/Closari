@@ -10,7 +10,7 @@ import {
   parseAbi,
 } from "viem";
 import type { Asset } from "../../src/collect.ts";
-import { checkChain, pacedRpc, viemChain } from "../../src/rpc.ts";
+import { checkChain, pacedRpc, stateWithRegistry, viemChain } from "../../src/rpc.ts";
 
 const proxyAbi = parseAbi([
   "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
@@ -181,5 +181,35 @@ describe("viemChain", () => {
     await expect(chain.states?.(1_000, [A])).rejects.toThrow(
       "AAA: uiMultiplier does not answer in block 1000",
     );
+  });
+});
+
+describe("a stock token with a registry, as on Base", () => {
+  const latest = [7n, 100n, 1n, 1n, 7n];
+  const ONE = 10n ** 18n;
+  const read = (own: unknown[], round: unknown = latest) =>
+    stateWithRegistry("NVDA", 5, own, round);
+
+  test("the multiplier and an announced change come from the token, the pause from the registry", () => {
+    expect(read([ONE, 8n * ONE, 99n, [ONE, true]])).toEqual({
+      token: { uiMultiplier: ONE, newUIMultiplier: 8n * ONE, effectiveAt: 99n, oraclePaused: true },
+      latest: 7n,
+    });
+  });
+
+  test("before the token could announce a change, there is none", () => {
+    expect(read([null, null, null, [2n * ONE, false]]).token).toEqual({
+      uiMultiplier: 2n * ONE,
+      newUIMultiplier: 2n * ONE,
+      effectiveAt: 0n,
+      oraclePaused: false,
+    });
+  });
+
+  test("an answer that is missing or does not fit is never guessed", () => {
+    expect(() => read([ONE, ONE, 0n, null])).toThrow("the registry does not answer in block 5");
+    expect(() => read([ONE, null, 0n, [ONE, false]])).toThrow("answers only in part");
+    expect(() => read([ONE, ONE, 0n, [2n * ONE, false]])).toThrow("two multipliers");
+    expect(() => read([ONE, ONE, 0n, [ONE, false]], null)).toThrow("latestRoundData");
   });
 });

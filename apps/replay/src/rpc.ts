@@ -1,4 +1,4 @@
-// Chain 4663 for the collector: few, slow and counted calls. The archive RPC's quota is shared, and the public RPC answers
+// A chain for the collector: few, slow and counted calls. The archive RPC's quota is shared, and the public RPC answers
 // 429 to bursts. No URL may leave this file: viem's errors carry it, so print safeErrorText(e) and nothing else.
 import { iStockTokenAbi, safeErrorText, type settlement } from "@closari/core";
 import {
@@ -13,10 +13,9 @@ import {
   parseAbi,
   type Transport,
 } from "viem";
-import { type Chain, CollectError } from "./collect.ts";
+import { type ChainInfo, ROBINHOOD } from "./chains.ts";
+import { type Asset, type Chain, CollectError, type State } from "./collect.ts";
 
-export const CHAIN_ID = 4663;
-export const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
 const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const ATTEMPTS = 6;
 
@@ -100,14 +99,48 @@ async function aggregate(client: PublicClient, calls: Call[], block?: number): P
 }
 
 const TOKEN_READS = ["uiMultiplier", "newUIMultiplier", "effectiveAt", "oraclePaused"] as const;
+const REGISTRY_ABI = parseAbi([
+  "function getOracleParams(address token) view returns (uint256 multiplier, bool paused)",
+]);
 
-export async function checkChain({ client }: Rpc, name: string): Promise<void> {
+export async function checkChain({ client }: Rpc, name: string, wanted = ROBINHOOD.id) {
   const id = await client.getChainId();
-  if (id !== CHAIN_ID) throw new CollectError(`the ${name} RPC is on chain ${id}, not ${CHAIN_ID}`);
+  if (id !== wanted) throw new CollectError(`the ${name} RPC is on chain ${id}, not ${wanted}`);
+}
+
+/** What a stock token with a registry says, from its four reads and the proxy's. The token's announced change came with a
+ *  later version of the chain: before it the token had a multiplier only, and no change could be announced. */
+export function stateWithRegistry(
+  ticker: string,
+  block: number,
+  own: readonly unknown[],
+  latest: unknown,
+): State {
+  const [now, next, effectiveAt, params] = own as [
+    bigint | null,
+    bigint | null,
+    bigint | null,
+    readonly [bigint, boolean] | null,
+  ];
+  const fail = (what: string) => new CollectError(`${ticker}: ${what} in block ${block}`);
+  if (!params) throw fail("the registry does not answer");
+  if (latest === null) throw fail("latestRoundData does not answer");
+  const [multiplier, oraclePaused] = params;
+  const answered = [now, next, effectiveAt].filter((x) => x !== null).length;
+  if (answered !== 0 && answered !== 3) throw fail("the token answers only in part");
+  if (now !== null && now !== multiplier)
+    throw fail("the token and the registry give two multipliers");
+  const token = {
+    uiMultiplier: multiplier,
+    newUIMultiplier: next ?? multiplier,
+    effectiveAt: effectiveAt ?? 0n,
+    oraclePaused,
+  };
+  return { token, latest: (latest as RoundData)[0] };
 }
 
 /** `archive` null: no token states, and no reads of the past. */
-export function viemChain(rpc: Rpc, archive: Rpc | null): Chain {
+export function viemChain(rpc: Rpc, archive: Rpc | null, info: ChainInfo = ROBINHOOD): Chain {
   const header = async (block: number | "latest") => {
     const b = await rpc.client.getBlock(
       block === "latest" ? { blockTag: "latest" } : { blockNumber: BigInt(block) },
@@ -144,34 +177,55 @@ export function viemChain(rpc: Rpc, archive: Rpc | null): Chain {
         a === null ? null : round(a as RoundData),
       );
     },
-    states: archive
-      ? async (block, assets) => {
-          const calls = assets.flatMap(({ token, feed }) => [
-            ...TOKEN_READS.map((functionName) => ({
-              target: token,
-              abi: iStockTokenAbi as Abi,
-              functionName,
-            })),
-            latestCall(feed),
-          ]);
-          const answers = await aggregate(archive.client, calls, block);
-          return assets.map(({ ticker }, i) => {
-            const own = answers.slice(i * 5, i * 5 + 5);
-            const missing = own.indexOf(null);
-            if (missing >= 0)
-              throw new CollectError(
-                `${ticker}: ${TOKEN_READS[missing] ?? "latestRoundData"} does not answer in block ${block}`,
-              );
-            const [uiMultiplier, newUIMultiplier, effectiveAt] = own as bigint[];
-            const token = {
-              uiMultiplier: uiMultiplier as bigint,
-              newUIMultiplier: newUIMultiplier as bigint,
-              effectiveAt: effectiveAt as bigint,
-              oraclePaused: own[3] as boolean,
-            };
-            return { token, latest: (own[4] as RoundData)[0] };
-          });
-        }
-      : null,
+    states: !archive
+      ? null
+      : info.registry !== null
+        ? async (block, assets) => {
+            const calls = assets.flatMap(({ token, feed }: Asset) => [
+              ...TOKEN_READS.slice(0, 3).map((functionName) => ({
+                target: token,
+                abi: iStockTokenAbi as Abi,
+                functionName,
+              })),
+              {
+                target: info.registry as Address,
+                abi: REGISTRY_ABI as Abi,
+                functionName: "getOracleParams",
+                args: [token],
+              },
+              latestCall(feed),
+            ]);
+            const answers = await aggregate(archive.client, calls, block);
+            return assets.map(({ ticker }, i) =>
+              stateWithRegistry(ticker, block, answers.slice(i * 5, i * 5 + 4), answers[i * 5 + 4]),
+            );
+          }
+        : async (block, assets) => {
+            const calls = assets.flatMap(({ token, feed }) => [
+              ...TOKEN_READS.map((functionName) => ({
+                target: token,
+                abi: iStockTokenAbi as Abi,
+                functionName,
+              })),
+              latestCall(feed),
+            ]);
+            const answers = await aggregate(archive.client, calls, block);
+            return assets.map(({ ticker }, i) => {
+              const own = answers.slice(i * 5, i * 5 + 5);
+              const missing = own.indexOf(null);
+              if (missing >= 0)
+                throw new CollectError(
+                  `${ticker}: ${TOKEN_READS[missing] ?? "latestRoundData"} does not answer in block ${block}`,
+                );
+              const [uiMultiplier, newUIMultiplier, effectiveAt] = own as bigint[];
+              const token = {
+                uiMultiplier: uiMultiplier as bigint,
+                newUIMultiplier: newUIMultiplier as bigint,
+                effectiveAt: effectiveAt as bigint,
+                oraclePaused: own[3] as boolean,
+              };
+              return { token, latest: (own[4] as RoundData)[0] };
+            });
+          },
   };
 }

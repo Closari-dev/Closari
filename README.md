@@ -34,8 +34,8 @@ within 0.5% of the exchange's closing price. Each winning share pays **1 USDC**.
 
 | | |
 |---|---|
-| **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA and PLTR (NVDAc, TSLAc and PLTRc). Closari reads their price and multiplier only. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
-| **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
+| **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA, AMZN, GOOGL, INTC and MSTR (as NVDAc, TSLAc and so on). Closari reads their price and multiplier only. The paper terminal has a list of its own: twelve stocks and funds |
+| **Markets per day** | At launch one for each of the six stocks: does the token close above its price at listing, rounded to 0.50, or to 0.10 for INTC and MSTR? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
 | **Size at launch** | A pool of 100 USDC from the team, open to others up to a cap, and 2 USDC for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDC. The price is the market's **implied chance** |
@@ -73,14 +73,14 @@ to every strike.
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDC each. The keeper pays claims of 0.10 USDC or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
-usually within 0.5% of the exchange's closing price (up to 0.76% off on Base so far). It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
+usually within 0.5% of the exchange's closing price (up to 1.37% off on Base so far). It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
 early-close days), in token terms. It is _not_ the exchange's closing print. It can differ from the number quoted in
 the news, usually by less than 0.5%, because the feed writes a new round only when the price moves 0.5%, or once a
 day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
 wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.
-Whoever paid more loses the difference. In five years of closes this would have happened about one time in seven; by the prices on Base so far, about one in six.
+Whoever paid more loses the difference. By the prices on Base since August, and by five years of closes, this would have happened to about one market in six.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
@@ -143,7 +143,7 @@ chain.
 
 | Fees | |
 |---|---|
-| Base fee | 0.25% of trade value during the launch period, on buys and sells. The plan is 0.50% from 2027-01-11 on, for the markets listed after the change |
+| Base fee | 0.25% of trade value during the launch period, on buys and sells. The plan is 0.50% from two weeks after the first trading day on, for the markets listed after the change |
 | Extra fee | On top of the base fee: from 9:00 ET, rises in a straight line to 2.50% when trading ends at 9:30 ET |
 | Hard caps in code | Base ≤ 2.00%, ramp ≤ 5.00% |
 | On a void | All fees paid in that market are refunded |
@@ -244,11 +244,10 @@ Open design decisions are tracked in the
 
 ## Honest boundaries
 
-- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that print, in
-  token terms. Measured over eleven stock tokens of another chain (the paper terminal's list without SPY), not yet on Base, it differed from the
-  exchange's print by more than 0.5% on about 2.5% of token-days, by 0.74% at most
-  ([§12 of the settlement design](docs/superpowers/specs/2026-12-21-closari-chainlink-settlement-design.md)). On such
-  a day a market can resolve on the other side of a strike from the print.
+- **Settlement is not the exchange's closing print.** It is the Chainlink price at the bell, usually within 0.5% of that
+  print, in token terms. On 570 stock days on Base, from August to December 2026, it was more than 0.5% off on 7 of them
+  and 1.37% at most ([the measurement](docs/measurements/2026-12-25-base-feeds.md)). On the 474 of these days that had a
+  winner, the print never lay on the other side of the strike; that does not rule out a day on which it does.
 - **Closari depends on one feed per token.** There is no second source: if the feed stops or answers out of range,
   the day voids. The feed's operator can change its aggregator or its update threshold.
 - **The owner multisig chooses what future markets settle on.** After the timelock's delay it can give a stock another

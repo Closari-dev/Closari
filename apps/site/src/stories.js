@@ -19,7 +19,7 @@ import {
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids.js";
 
 import { PAPER_DESK, SITE } from "./live/env.ts";
-import { example, launch, paperTemplate } from "./markets.js";
+import { example, launch, paperTemplate, rounding } from "./markets.js";
 import { browse, CHAIN_CLOCK, COINBASE_TRUST, deskAnswers, faqIntro } from "./site-words.js";
 
 const desk = deskAnswers(SITE);
@@ -60,7 +60,7 @@ export const chapters = [
     alt: "A mechanical selector slides between three translucent outcome tabs.",
     heading: "One question about the close",
     intro:
-      `The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, rounded to 0.50. ${paperTemplate}`,
+      `The launch lists one market a stock each trading day. It asks whether the token closes above its price at listing, ${rounding}. ${paperTemplate}`,
     notes: [
       [
         "NVDA",

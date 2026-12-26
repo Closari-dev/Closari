@@ -1,9 +1,10 @@
-// Collects a dataset from chain 4663 (M8 spec §6.2): the blocks of every day, every Chainlink round of the window through
+// Collects a dataset from a chain (M8 spec §6.2): the blocks of every day, every Chainlink round of the window through
 // the proxies, and the token states at the days' blocks. Everything it reads goes through a Chain, so that tests can
 // give it a made-up one.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type proof, settlement } from "@closari/core";
+import { type ChainInfo, ROBINHOOD } from "./chains.ts";
 import {
   type BlockRef,
   type Dataset,
@@ -114,11 +115,17 @@ async function dayBlocks(
   { once }: Cache,
   sessions: readonly DatasetSession[],
   head: BlockRef,
+  blocksPerSecond: number,
 ): Promise<DayBlocks[]> {
   let lo: BlockRef | null = null;
   const at = async (ts: number): Promise<BlockRef> => {
     const from: BlockRef = lo ?? (await once("block 1", () => header(1)));
-    lo = await once(`last block at ${ts}`, () => lastBlockAt(header, ts, from, head));
+    lo = await once(`last block at ${ts}`, async () => {
+      // No chain writes faster than that, so this block is later than `ts`, and the pace up to it is nearly even.
+      const far = from.block + (Math.max(ts - from.ts, 0) + 2) * blocksPerSecond;
+      const near = from.block > 1 && far < head.block ? await header(far) : head;
+      return lastBlockAt(header, ts, from, near.ts > ts ? near : head);
+    });
     return lo;
   };
   const out: DayBlocks[] = [];
@@ -269,12 +276,13 @@ async function readStates(
 
 export async function collect(o: {
   chain: Chain;
+  info?: ChainInfo;
   window: Window;
   assets: Asset[];
   cache: Cache;
   log: (line: string) => void;
 }): Promise<Dataset> {
-  const { chain, window, assets, cache, log } = o;
+  const { chain, info = ROBINHOOD, window, assets, cache, log } = o;
   const sessions = sessionsForWindow(window);
   const roundsFrom = (sessions[0] as DatasetSession).openTs;
   const lastBell = (sessions.at(-1) as DatasetSession).closeTs;
@@ -282,7 +290,7 @@ export async function collect(o: {
   if (head.ts <= lastBell + SETTLE_WINDOW)
     throw new CollectError(`the settle window of ${window.end} is not over yet`);
 
-  const blocks = await dayBlocks(chain, cache, sessions, head);
+  const blocks = await dayBlocks(chain, cache, sessions, head, info.blocksPerSecond);
   log(`blocks of ${blocks.length} days`);
   const roundsTo = (blocks.at(-1) as DayBlocks).settlement.ts;
 
@@ -322,6 +330,7 @@ export async function collect(o: {
   return {
     manifest: {
       format: FORMAT,
+      ...(info.id === ROBINHOOD.id ? {} : { chain: info.id }),
       window: { end: window.end, days: window.days.length, roundsFrom },
       tickers: assets.map(({ ticker, tickPrice8, tieBandBps, token, feed }) => ({
         ticker,
@@ -332,8 +341,12 @@ export async function collect(o: {
       })),
       sources: {
         sessions: "@closari/core calendar",
-        chainlink: "getRoundData through each feed's proxy on chain 4663",
-        tokens: chain.states ? "eth_call at the end of the blocks in blocks.json" : "not read",
+        chainlink: `getRoundData through each feed's proxy on chain ${info.id}`,
+        tokens: !chain.states
+          ? "not read"
+          : info.registry === null
+            ? "eth_call at the end of the blocks in blocks.json"
+            : `eth_call at the end of the blocks in blocks.json: the multiplier from the token, the pause from the issuer's registry ${info.registry}. A token that could not announce a change yet is written as one without an announced change`,
         blocks: `the last block stamped at most ${LISTED_AFTER} s after the bell before (listing), and the last one of the earliest second with a block from ${SETTLE_DELAY + 1} s after the bell (settlement)`,
       },
       collectorVersion: "collect-1",

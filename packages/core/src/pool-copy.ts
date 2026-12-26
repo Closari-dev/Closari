@@ -16,9 +16,10 @@ export const POOL_FUNDING =
  *  order and in these words, and puts no rate of growth beside it. */
 export const LOSE_ALL =
   "You can lose money, up to all of it. The pool takes the other side of every trade.";
-/** The public form of the simulation's result. Never shorten or soften it. */
+/** The public form of the simulation's result (replay/reports/2026-12-23-base-launch-30.md, all 95 days). Never shorten or soften
+ *  it, and make it anew when the launch's stocks or budgets change. */
 export const SIMULATION =
-  "In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on average 1.37 USDC a day. It used prices from another chain, not from Base.";
+  "In our simulation of 95 past trading days on Base (10 August to 23 December 2026) with NVDA, TSLA, AMZN, GOOGL, INTC and MSTR, 2 USDC a market and one skilled trader, the pool lost money on 71 of the 95 days, and on average 2.18 USDC a day.";
 /** `dayBudget`: what the markets of a day can use by the settings in force, in USDC base units; null when not known. */
 export function dailyUse(dayBudget: bigint | string | null): string {
   const amount =
@@ -107,7 +108,7 @@ export function minimumsText(
 }
 
 /** Raise it when a point changes its meaning, so that a kept consent can be told from one to the new text. */
-export const DISCLOSURE_VERSION = "2026-12-26.1";
+export const DISCLOSURE_VERSION = "2026-12-26.2";
 export type PoolDisclosure = { version: string; points: string[]; accept: string };
 /** The figures in force; null for each one that could not be read, and then the text says so. */
 export type DisclosureFigures = {

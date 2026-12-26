@@ -1,9 +1,12 @@
 // The replay report (M8 spec §6.6): every gate with its value, limit and result, for the launch profile and for the
 // production one. A number that has no data behind it is "not measured", and a gate without a number is not passed.
 import { calendar, settlement } from "@closari/core";
+import { BASE, chainOf, ROBINHOOD } from "./chains.ts";
 import { RULES, replay } from "./reference.ts";
 import {
+  CLOSE_DISTANCE_ON_BASE,
   expectedTies,
+  FIVE_YEAR_TIES,
   PROFILES,
   type Profile,
   type TieRule,
@@ -65,6 +68,8 @@ export type Section = {
   strikeBps: readonly number[];
   edgeBps: readonly number[];
   budget: string;
+  /** What each of the gates' stocks was listed with: the step of its strikes (8 decimals) and its volatility in basis points. */
+  settings: Record<string, { tickPrice8: string; volBps: number }>;
   gates: Gate[];
   /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
   voids: { markets: number; voided: number };
@@ -77,13 +82,26 @@ export type Section = {
   decided: { above: Decided; range: Decided };
   byStock: StockRow[];
 };
+/** The same template on more days than the launch check asks for, so that nobody has to wonder about the choice of days. */
+export type Longer = {
+  dataset: Source["dataset"];
+  window: { from: string; end: string; days: number };
+  stocks: string[];
+  aboveTies: Gate;
+  voids: Section["voids"];
+  simulated: Section["simulated"];
+};
 export type Report = {
   format: 2;
+  /** The chain whose feeds and tokens were replayed, and the coin of the markets there. */
+  chain: { id: number; name: string; coin: string };
   window: { from: string; end: string; days: number };
   source: Source;
   /** Whether every gate of the profile passed. */
-  passed: Record<Reported, boolean>;
+  passed: Partial<Record<Reported, boolean>>;
   sections: Section[];
+  /** For information: no gate counts it. */
+  longer: Longer | null;
   rounds: {
     /** Seconds from the close round to the bell, on every listed day with a close round. */
     ageAtBell: { median: number; p95: number; longest: number; longestOn: string };
@@ -93,6 +111,8 @@ export type Report = {
   };
   /** Token-days whose token state could not be read. */
   unknownTokenDays: string[];
+  /** For information, from the record in docs/measurements: only for the stocks that it was measured on. */
+  closeDistance: typeof CLOSE_DISTANCE_ON_BASE | null;
   notMeasured: string[];
 };
 
@@ -206,9 +226,12 @@ function dearestDay(rows: readonly MarketResult[]): number {
   return Math.max(0, ...days.values());
 }
 
-/** Beside the gate whose limit is `tieRule` alone. */
-const LIMIT_NOTE =
-  "the limit was set on 2026-12-24, after this window's value was seen, see under the table";
+/** Beside the gate whose limit is `tieRule` alone. The rule was decided on Robinhood Chain's window, and nothing had been
+ *  read from another chain by then. */
+const limitNote = (chain: number) =>
+  chain === ROBINHOOD.id
+    ? "the limit was set on 2026-12-24, after this window's value was seen, see under the table"
+    : "the rule for the limit is older than this data, see under the table";
 
 function section(
   d: Dataset,
@@ -218,7 +241,10 @@ function section(
   const { strikeBps, edgeBps, stocks: chosen, aboveTieLimit } = PROFILES[profile];
   const hasRange = edgeBps.length > 0;
   const all = replay(d, RULES, PROFILES[profile]);
-  const stocks = chosen ?? d.manifest.tickers.map((t) => t.ticker);
+  const has = d.manifest.tickers.map((t) => t.ticker);
+  // A dataset of another chain may hold some of the launch stocks only: their feeds there are not equally old.
+  const found = chosen?.filter((t) => has.includes(t));
+  const stocks = d.manifest.chain !== undefined && found?.length ? found : (chosen ?? has);
   const rows = all.filter((r) => stocks.includes(r.ticker));
   const listed = rows.filter(isListed);
   const byStock = d.manifest.tickers.map(({ ticker }) =>
@@ -289,7 +315,7 @@ function section(
       unit: "share",
       limit: Math.min(aboveTieLimit ?? 1, rule?.limit ?? 0),
       value: share(aboveTies, aboveOf),
-      basis: `${aboveTies} of ${aboveOf} markets${isLimit ? `; ${LIMIT_NOTE}` : ""}`,
+      basis: `${aboveTies} of ${aboveOf} markets${isLimit ? `; ${limitNote(chainOf(d.manifest.chain).id)}` : ""}`,
     }),
     // A template without range edges has no RANGE market, and no gate for one.
     ...(hasRange
@@ -315,7 +341,8 @@ function section(
     }),
     gate({
       id: "fork-mismatches",
-      name: "The same on a fork of the chain, with the real feeds and tokens",
+      // forge does not have the stock tokens of a chain with a registry: mocks say there what the real ones said.
+      name: `The same on a fork of the chain, with the real feeds and ${chainOf(d.manifest.chain).registry === null ? "tokens" : "mock tokens that give the recorded states"}`,
       rule: "at most",
       unit: "count",
       limit: 0,
@@ -337,6 +364,11 @@ function section(
     strikeBps,
     edgeBps,
     budget: String(PROFILES[profile].budget),
+    settings: Object.fromEntries(
+      d.manifest.tickers
+        .filter((t) => stocks.includes(t.ticker))
+        .map((t) => [t.ticker, { tickPrice8: t.tickPrice8, volBps: volBpsOf(t.ticker) }]),
+    ),
     gates,
     voids: {
       markets: opened.length,
@@ -400,33 +432,62 @@ function roundFacts(d: Dataset): Report["rounds"] {
   };
 }
 
+function windowOf(d: Dataset): Report["window"] {
+  const listed = d.sessions.filter((s) => s.listed);
+  return { from: listed[0]?.iso ?? "", end: d.manifest.window.end, days: listed.length };
+}
+
+function longerOf(d: Dataset, dataset: Source["dataset"]): Longer {
+  const none: Mismatches = { missing: "not part of this" };
+  const { stocks, gates, voids, simulated } = section(d, "launch", { logic: none, fork: none });
+  const aboveTies = gates.find((g) => g.id === "above-ties") as Gate;
+  return { dataset, window: windowOf(d), stocks, aboveTies, voids, simulated };
+}
+
 export function buildReport(
   d: Dataset,
   source: Source,
-  mismatches: Record<Reported, { logic: Mismatches; fork: Mismatches }>,
+  mismatches: Partial<Record<Reported, { logic: Mismatches; fork: Mismatches }>>,
+  beside?: { data: Dataset; dataset: Source["dataset"] },
 ): Report {
-  const listed = d.sessions.filter((s) => s.listed);
-  const sections = REPORTED.map((p) => section(d, p, mismatches[p]));
+  const { id, name, coin } = chainOf(d.manifest.chain);
+  const sections = REPORTED.flatMap((p) => {
+    const m = mismatches[p];
+    return m ? [section(d, p, m)] : [];
+  });
+  const names = d.manifest.tickers
+    .map((t) => t.ticker)
+    .sort()
+    .join();
+  const distance =
+    id === BASE.id && names === [...CLOSE_DISTANCE_ON_BASE.stocks].sort().join()
+      ? CLOSE_DISTANCE_ON_BASE
+      : null;
   const passed = Object.fromEntries(
     sections.map((s) => [s.profile, s.gates.every((g) => g.status === "pass")]),
   ) as Report["passed"];
   return {
     format: 2,
-    window: { from: listed[0]?.iso ?? "", end: d.manifest.window.end, days: listed.length },
+    chain: { id, name, coin },
+    window: windowOf(d),
     source,
     passed,
     sections,
+    longer: beside ? longerOf(beside.data, beside.dataset) : null,
     rounds: roundFacts(d),
     unknownTokenDays: Object.entries(d.tokens).flatMap(([ticker, days]) =>
       days
         .filter((t) => t.listing === "unknown" || t.settlement === "unknown")
         .map((t) => `${ticker} ${t.iso}`),
     ),
+    closeDistance: distance,
     notMeasured: [
       "The bounties and the gas of a day.",
       "The prices that a void market pays: nobody trades in the logic replay.",
       "Whether the pool has room for every market of a day: the replay's pool is made large enough.",
-      "The token's price against the share's: no file with share closes was supplied.",
+      ...(distance
+        ? []
+        : ["The token's price against the share's: no file with share closes was supplied."]),
     ],
   };
 }
@@ -434,6 +495,7 @@ export function buildReport(
 // ------------------------------------------------------------------ the text
 
 const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+const percent2 = (x: number) => `${(x * 100).toFixed(2)}%`;
 const show = (g: Gate, x: number | null) =>
   x === null ? "not measured" : g.unit === "share" ? percent(x) : String(x);
 const table = (head: string[], rows: string[][]) =>
@@ -512,28 +574,44 @@ const stockTable = (s: Section) =>
 
 const WORDS = ["", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 /** "About one market in eight ends void", for the summary. */
-function voidSentence({ voids: { markets, voided } }: Section): string | null {
+function voidSentence(
+  { voids: { markets, voided } }: Section,
+  longer: Longer | null,
+): string | null {
   if (voided === 0) return null;
   const every = Math.round(markets / voided);
   const often =
     every < 2 ? "Most markets end void" : `About one market in ${WORDS[every] ?? every} ends void`;
-  return `${often} with the launch profile: ${voided} of ${markets} in this window. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
+  return `${often} with the launch profile: ${voided} of ${markets} in this window${longer ? `, and ${longer.voids.voided} of ${longer.voids.markets} on all ${longer.window.days} days` : ""}. A void market has no winner. Its fees go back to the traders, and after a tie or a corporate action its shares pay their opening prices.`;
 }
 
 const cents = (x: number) => Math.abs(x).toFixed(2);
+/** "NVDA, TSLA and PLTR" */
+const and = (names: readonly string[]) =>
+  [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
 const span = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
 
-/** Others than the team may deposit, so the report says what the simulation of the launch profile found. The site, the API
- *  and the MCP server show the same sentence. */
-function poolText({ simulated }: Section, id: string): string[] {
+/** "on 66 of the 95 days, and on average 1.17 USDG a day" */
+const lost = ({ days, down, average }: PoolDays) =>
+  `on ${down} of the ${days} days, and on average ${average < 0 ? "" : "it gained "}${cents(average)} USDG a day`;
+
+/** Others than the team may deposit, so the report says what the simulation of the launch profile found. What the site, the
+ *  API and the MCP server show has to come from here. */
+function poolText({ simulated, stocks, budget }: Section, r: Report): string[] {
   if (!simulated) return [];
   const { atStake, base, others } = simulated;
   const starts =
     "The team starts the pool, and others may add to it up to a cap. Whoever deposits can lose money, up to all of it: the pool takes the other side of every trade.";
   if (base.days === 0)
     return [`${starts} There is no simulation of the launch profile on this data.`];
-  const { days, down, average } = base;
-  const mean = `${average < 0 ? "" : "it gained "}${cents(average)} USDG a day`;
+  const { days } = base;
+  const { chain, window, source } = r;
+  const { id } = source.dataset;
+  // The sentence of Robinhood Chain is older than this and is quoted word for word elsewhere.
+  const where =
+    chain.id === ROBINHOOD.id
+      ? ""
+      : ` on ${chain.name} (${window.from} to ${window.end}, ${and(stocks)}, ${usdg(budget)} a market)`;
   const downs = others.map((x) => x.down).sort(ascending);
   const averages = others.map((x) => x.average).sort(ascending);
   const [worst, best] = [averages[0] ?? 0, averages.at(-1) ?? 0];
@@ -542,13 +620,43 @@ function poolText({ simulated }: Section, id: string): string[] {
       ? `it lost ${span(cents(best), cents(worst))} USDG a day on average`
       : `its average day was between ${worst.toFixed(2)} and ${best.toFixed(2)} USDG`;
   return [
-    `${starts} In our simulation of ${days} past trading days with one skilled trader, the pool lost money on ${down} of the ${days} days, and on average ${mean}. At most ${atStake} USDG a day were at stake: the budgets of a day's markets, whatever the size of the pool.`,
+    `${starts} In our simulation of ${days} past trading days${where} with one skilled trader, the pool lost money ${lost(base)}. At most ${atStake} USDG a day were at stake: the budgets of a day's markets, whatever the size of the pool.`,
     `The simulated trader sees every update of the price feed at once and trades each market whenever its price is off by more than the fee and the gas. With other assumptions (no cost for gas, 0.50 USDG for each trade, or random trades by others of five times the budgets) the pool lost money on ${span(String(downs[0]), String(downs.at(-1)))} of the ${days} days, and ${range}. To repeat it, with the dataset named at the end: \`bun run replay simulate ${id} launch\`. It is a simulation on days that are over and says nothing about other days.`,
+    ...longerPool(r.longer),
+  ];
+}
+
+const AFTER_THE_RESULT =
+  "**The limit for ABOVE markets in the tie zone was set after the result was known.** The window to 2026-12-21 showed 12.4% for this template. The limit until then was 10%, and the template would have failed it. On 2026-12-24 the limit for this template alone was replaced by a rule.";
+const longerPool = (l: Longer | null): string[] =>
+  l?.simulated
+    ? [
+        `**On all ${l.window.days} trading days** that ${and(l.stocks)} have on this chain (${l.window.from} to ${l.window.end}), with the same markets and the same trader, the pool lost money ${lost(l.simulated.base)}.`,
+      ]
+    : [];
+
+/** What the gate for ties would say on the longer window, and why the model expects so few of them. */
+function longerTies(
+  l: Longer | null,
+  stocks: readonly string[],
+  byStock: readonly TieRow[],
+): string[] {
+  if (!l || l.aboveTies.value === null) return [];
+  const { value, limit, basis, status } = l.aboveTies;
+  const known = stocks.flatMap((t) => {
+    const share = FIVE_YEAR_TIES[t];
+    const model = byStock.find((s) => s.ticker === t)?.expected;
+    if (share === undefined || model === undefined) return [];
+    return [`${t} ${percent(share)} and ${percent(model)}`];
+  });
+  return [
+    `- **On all ${l.window.days} trading days** (${l.window.from} to ${l.window.end}) the same gate has ${percent(value)} (${basis.split(";")[0]}) against at most ${percent(limit)}, and ${status === "pass" ? "passes" : "**would fail**"}. The launch check asks for the last 30 days, so the gate counts those. The limit for fewer markets is wider, because chance moves their share more.`,
+    `- What the model leaves out: it takes a day's move for normally distributed, with the volatility set for the opening prices, and some stocks stay near their last close more often. How often each closed within the tie zone of the day before on the 1,157 trading days to 2026-08-07, before all of this data, and what the model expects: ${known.join(", ")} (\`docs/measurements/2026-12-25-base-feeds.md\`). The limit was not changed for that.`,
   ];
 }
 
 /** How the limit for ties was found, for a profile whose limit is the rule alone. */
-function tieText({ ties }: Section): string[] {
+function tieText({ ties, stocks }: Section, { chain, longer }: Report): string[] {
   if (!ties?.isLimit) return [];
   const { expected, standardError, limit, byStock } = ties;
   // More than two of the stock's own standard errors above what is expected of it.
@@ -556,8 +664,12 @@ function tieText({ ties }: Section): string[] {
     (s) =>
       s.ties > s.markets * s.expected + 2 * Math.sqrt(s.markets * s.expected * (1 - s.expected)),
   );
+  const history =
+    chain.id === ROBINHOOD.id
+      ? AFTER_THE_RESULT
+      : `**The rule for the limit for ABOVE markets in the tie zone is older than this data.** It was decided on 2026-12-24 for ${ROBINHOOD.name}, after a window there had shown 12.4% against the 10% of before. No price on ${chain.name} had been read by then.`;
   return [
-    "**The limit for ABOVE markets in the tie zone was set after the result was known.** The window to 2026-12-21 showed 12.4% for this template. The limit until then was 10%, and the template would have failed it. On 2026-12-24 the limit for this template alone was replaced by a rule.",
+    history,
     [
       `- The rule: the share that the volatility model expects, plus two standard errors, rounded up to a whole percent. Here ${percent(expected)} plus two times ${percent(standardError)}, so ${percent(limit)}. It uses the template's strike, each stock's configured volatility, the tie zone's width and the number of markets, not how the markets ended.`,
       "- Why 10% does not fit: the expected share alone is above it. The strike is the listing's price, and the close is most likely to lie near that.",
@@ -567,7 +679,34 @@ function tieText({ ties }: Section): string[] {
         (s) =>
           `- **To be watched: ${s.ticker}.** ${s.ties} of its ${s.markets} markets ended in the tie zone, clearly above the expected ${percent(s.expected)}.`,
       ),
+      ...longerTies(longer, stocks, byStock),
     ].join("\n"),
+  ];
+}
+
+/** How exact the settlement prices were, and what that does not show. */
+function distanceText({ closeDistance: c }: Report): string[] {
+  if (!c) return [];
+  const { stockDays: n, largest: l } = c;
+  const upper = 1 - 0.05 ** (1 / c.withWinner);
+  return [
+    "## The settlement price against the exchange's closing price",
+    [
+      `- A market settles on the feed's last round at or before the bell, not on the exchange's closing price. On ${n} stock days on Base (${and(c.stocks)}, the 95 trading days to 2026-12-23) the two were within ${percent2(c.within95)} of each other on 95% of the days.`,
+      `- **The largest distance was ${percent2(l.share)}:** ${l.ticker} on ${l.iso}. The price rose fast into the bell, and the feed's next round came one second after it.`,
+      `- **On ${c.otherSide} of the ${c.withWinner} stock days with a winner did the closing price lie on the other side of the strike than the winner.** That still allows a true rate of up to ${percent(upper)} (95%, if the days were independent), and more because the stocks move together on one day.`,
+      `- What a distance means: a day has a winner once the feed's round lies more than 0.5% from the strike, so a distance just over 0.5% is enough for the closing price to lie on the other side. Over about 1% it can contradict the winner by more than the tie zone. ${c.overHalfPercent} of the ${n} stock days were over 0.5%, ${c.overOnePercent} over 1%. On ${c.tiesOtherSide} of the ${c.ties} ties the two prices lay on different sides, and those markets were void.`,
+      "- The figures, the method and the source of the closing prices are in `docs/measurements/2026-12-25-base-feeds.md`. No gate counts them.",
+    ].join("\n"),
+  ];
+}
+
+/** The step of the strikes and the volatility of each stock, for a profile that names its stocks. */
+function settingsText({ profile, settings }: Section): string[] {
+  const own = Object.entries(settings);
+  if (profile !== "launch" || own.length === 0) return [];
+  return [
+    `Step of the strike and volatility for the opening prices: ${own.map(([t, x]) => `${t} ${(Number(x.tickPrice8) / 1e8).toFixed(2)} and ${x.volBps / 100}%`).join(", ")}.`,
   ];
 }
 
@@ -579,26 +718,28 @@ const TITLE: Record<Reported, string> = {
 export function renderReport(r: Report): string {
   const { window: w, source, rounds } = r;
   const parts = [
-    `# Settlement replay: ${w.days} trading days to ${w.end}`,
-    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain 4663. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
+    `# Settlement replay${r.chain.id === ROBINHOOD.id ? "" : ` on ${r.chain.name}`}: ${w.days} trading days to ${w.end}`,
+    `Every trading day from ${w.from} to ${w.end} was listed and settled again, from the Chainlink rounds and token states recorded on chain ${r.chain.id}. It was done twice, by the contracts and by a separate reference in TypeScript, and the two are compared value by value.`,
     r.sections
       .map((s) => {
-        const late = s.ties?.isLimit
-          ? " The limit of one gate was set after its result was seen."
-          : "";
+        const late =
+          s.ties?.isLimit && r.chain.id === ROBINHOOD.id
+            ? " The limit of one gate was set after its result was seen."
+            : "";
         return `- **${TITLE[s.profile]}:** ${verdict(s)}.${late}`;
       })
       .join("\n"),
-    ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s) ?? []) : [])),
+    ...r.sections.flatMap((s) => (s.profile === "launch" ? (voidSentence(s, r.longer) ?? []) : [])),
     "A gate without data does not pass. Early closes are left out, because the keeper does not list them.",
-    ...r.sections.flatMap((s) => poolText(s, source.dataset.id)),
+    ...r.sections.flatMap((s) => poolText(s, r)),
   ];
   for (const s of r.sections)
     parts.push(
       `## ${TITLE[s.profile]}`,
       `${template(s)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
+      ...settingsText(s),
       gateTable(s),
-      ...tieText(s),
+      ...tieText(s, r),
       "By stock (in bold: those that the gates are counted on):",
       stockTable(s),
     );
@@ -612,6 +753,7 @@ export function renderReport(r: Report): string {
       `- Moves between two rounds: median ${rounds.steps.median.toFixed(0)} bps, 95% within ${rounds.steps.p95.toFixed(0)} bps, largest ${rounds.steps.largest.toFixed(0)} bps, over ${rounds.steps.count} moves. The tie zone reaches 50 bps to each side.`,
       `- Changes of a feed's aggregator in the window: ${rounds.phaseChanges}.`,
     ].join("\n"),
+    ...distanceText(r),
     "## Not measured",
     [
       ...r.notMeasured,
@@ -624,9 +766,15 @@ export function renderReport(r: Report): string {
     "## What this report is about",
     [
       `- Dataset \`${source.dataset.id}\`: sha256 of its \`manifest.json\` \`${source.dataset.manifestSha256}\`. That file holds the hash of every other one.`,
+      ...(r.longer
+        ? [
+            `- The longer window: dataset \`${r.longer.dataset.id}\`, sha256 of its \`manifest.json\` \`${r.longer.dataset.manifestSha256}\`.`,
+          ]
+        : []),
       `- Contracts: commit \`${source.contracts.commit}\`, tree of \`contracts/src\` \`${source.contracts.tree}\` (\`git rev-parse <commit>:contracts/src\`).`,
-      `- To repeat it: put the dataset into \`replay/datasets/${source.dataset.id}\`, then \`bun run replay run ${source.dataset.id} launch\`, the same with \`production\`, and \`bun run replay report ${source.dataset.id}\`.`,
+      `- To repeat it: put the dataset into \`replay/datasets/${source.dataset.id}\`, then \`bun run replay run ${source.dataset.id} launch\`${r.sections.length > 1 ? ", the same with `production`," : ""} and \`bun run replay report ${source.dataset.id}${r.longer ? ` --beside ${r.longer.dataset.id}` : ""}\`.`,
     ].join("\n"),
   );
-  return `${parts.join("\n\n")}\n`;
+  // The texts are written with the coin of Robinhood Chain.
+  return `${parts.join("\n\n")}\n`.replaceAll("USDG", r.chain.coin);
 }

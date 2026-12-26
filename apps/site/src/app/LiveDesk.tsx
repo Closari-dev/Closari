@@ -51,7 +51,7 @@ import {
 } from "../live/markets.ts";
 import { settlementPath } from "../live/records.ts";
 import { MarketClock } from "../MarketInstruments.jsx";
-import { pctOffset, universe } from "../markets.js";
+import { allAssets, pctOffset } from "../markets.js";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import GeoBanner from "./GeoBanner.tsx";
@@ -86,7 +86,7 @@ type Asset = {
   art: string;
   logo: string;
 };
-const ASSETS = universe as unknown as readonly Asset[];
+const ASSETS = allAssets as unknown as readonly Asset[];
 const assetOf = (ticker: string): Asset | null => ASSETS.find((a) => a.ticker === ticker) ?? null;
 const KNOWN = ASSETS.map((a) => a.ticker);
 

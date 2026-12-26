@@ -1,6 +1,6 @@
 # Keep access to your funds (if the Closari service stops)
 
-Closari's contracts hold your USDG, your market shares and your pool shares. The website, the API, the relayer, the keeper and the MCP server are conveniences. If every one of them stops, you can still reach your funds with a wallet and an RPC for the chain. This page says how.
+Closari's contracts hold your USDC, your market shares and your pool shares. The website, the API, the relayer, the keeper and the MCP server are conveniences. If every one of them stops, you can still reach your funds with a wallet and an RPC for the chain. This page says how.
 
 No contract on this chain has been deployed yet, so addresses below are placeholders: `<factory address>`, `<rpc url>` and `<repo>`. The published addresses will be listed in the repository when they exist.
 
@@ -14,32 +14,32 @@ No contract on this chain has been deployed yet, so addresses below are placehol
 
 Two roles can act on the contracts: the timelock, held by a multisig, and the guardian. A change through the timelock waits before it takes effect: 1 hour during the launch period, 48 hours after it. The delay in force is `minDelay()` on the timelock contract, in seconds, and the pool page shows it. A short delay leaves you less time to withdraw before a change. Each contract has its own immutable timelock address, set when it is deployed. Only the factory has a guardian. This is everything they can do, from the contract code.
 
-Closari runs on Robinhood Chain (chain id 4663). Use an RPC for that chain.
+Closari's contracts are made for Base (chain id 8453). Use an RPC for that chain.
 
 **The guardian** (`MarketFactory`, `onlyGuardian`) belongs to the Closari team, which has its own money in the pool. It can void a market before its trading ends, at average prices, as the list says; Closari publishes every such void with its reason in [the list of guardian voids](guardian-voids.md).
 
-- `guardianVoid(market, reasonHash)` voids one market, and only before that market's trading ends (`haltTs`, when that day's US session opens, 9:30 ET). After that it reverts. A guardian void is meant for an unscheduled closure, but the contract does not check the reason: it stores only a hash of it in the `GuardianVoided` event. Positions in a voided market are paid at the market's void prices, not at 1 USDG per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
+- `guardianVoid(market, reasonHash)` voids one market, and only before that market's trading ends (`haltTs`, when that day's US session opens, 9:30 ET). After that it reverts. A guardian void is meant for an unscheduled closure, but the contract does not check the reason: it stores only a hash of it in the `GuardianVoided` event. Positions in a voided market are paid at the market's void prices, not at 1 USDC per winning share. For a guardian void the void price of an outcome is its time-weighted average price from the market's listing to the moment of the void. If a window has zero length (a void in the block of the listing), every outcome pays the outcome's starting price when the market was listed (its prior). The fees you paid in that market are refunded on top of that. A void does not pay back what you spent: it pays the void prices.
 - `setListingPaused(bool)` stops new listings. Markets already listed keep trading and settling.
 - `setSkip(tokens, dayIds, skip)` skips the listing of a chosen stock token on a chosen day.
 
 **The timelock** (`onlyTimelock`) changes parameters, each within a hard cap in the code:
 
-- the market template (strikes and range edges), the fees copied into new markets (base at most 2.00%, ramp at most 5.00%) and the listing bounty (at most 5 USDG), all in the factory;
-- the settlement bounties (each at most 5 USDG);
+- the market template (strikes and range edges), the fees copied into new markets (base at most 2.00%, ramp at most 5.00%) and the listing bounty (at most 5 USDC), all in the factory;
+- the settlement bounties (each at most 5 USDC);
 - the house pool's limits: the per-market budget and reserve caps, and the exit fee on instant withdrawals (at most 1.00%; queued withdrawals pay none);
 - the staking tiers, the fee router's treasury address, the trading calendar (not for a day that already has markets) and the stock-token allow-list (each token's Chainlink feed, strike tick, tie band of 0.25% to 2.00%, budgets and volatility; a listed day keeps the values it was listed with);
 - its own delay: a change can shorten it, down to nothing, and that change has to wait out the delay in force.
 
-**Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDG, take your pool shares or your stake, change the fee schedule of a market that is already listed (fees are copied into a market when it is listed; the one live setting is the timelock's staking tiers, which change the staking fee discount within each market's base fee), or stop `claim`, `sell` (before trading ends), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before trading ends.
+**Neither role can move your funds or block a claim.** Neither can transfer your shares, take your USDC, take your pool shares or your stake, change the fee schedule of a market that is already listed (fees are copied into a market when it is listed; the one live setting is the timelock's staking tiers, which change the staking fee discount within each market's base fee), or stop `claim`, `sell` (before trading ends), `withdrawInstant`, `requestWithdraw`, `claimWithdrawal` or `unstake`. The one effect on a position is the guardian's void, described above, and it is possible only before trading ends.
 
 **What the timelock can still decide.** The owner multisig can choose the price feed for days that are not listed yet, and whoever chooses the feed decides what those days settle on. The change waits for the delay in force and shows on the chain while it waits. A market that is already listed keeps its feed.
 
-## If USDG freezes your wallet
+## If USDC freezes your wallet
 
-USDG's issuer can freeze wallets and pause the token (this is in the README's "Honest boundaries"). A freeze limits one wallet. A pause stops USDG transfers for every account: while it lasts, `sell` and `withdrawInstant` revert and claims are deferred, and all of it works again when the pause lifts. If your wallet is frozen:
+USDC's issuer can freeze wallets and pause the token (this is in the README's "Honest boundaries"). A freeze limits one wallet. A pause stops USDC transfers for every account: while it lasts, `sell` and `withdrawInstant` revert and claims are deferred, and all of it works again when the pause lifts. If your wallet is frozen:
 
-- A market claim that USDG refuses is **deferred, not lost**. The market emits `ClaimDeferred`, leaves your account unclaimed and keeps the USDG. Call `claim` again when the freeze ends.
-- A queued pool payout that USDG refuses stays owed to you in `owedWithdrawal(receiver)`. Call `claimWithdrawal(receiver)` when the freeze ends. Anyone may call it, and the payout goes to the receiver.
+- A market claim that USDC refuses is **deferred, not lost**. The market emits `ClaimDeferred`, leaves your account unclaimed and keeps the USDC. Call `claim` again when the freeze ends.
+- A queued pool payout that USDC refuses stays owed to you in `owedWithdrawal(receiver)`. Call `claimWithdrawal(receiver)` when the freeze ends. Anyone may call it, and the payout goes to the receiver.
 - `sell` reverts while the seller's wallet is frozen, and `withdrawInstant` reverts while the receiver's wallet is frozen. Nothing is deferred in either case. Repeat the call after the freeze, or for `withdrawInstant` name a different receiver.
 - A frozen wallet affects nobody else. One frozen wallet never blocks another account's claim.
 
@@ -49,7 +49,7 @@ Every function below is on a contract you can call from any wallet. None needs C
 
 | Contract | Function | Who may call | When |
 |---|---|---|---|
-| Market | `claim(account)` | Anyone. The payout goes to `account` | After the market resolved or voided, while `claimable(account)` is above zero. A resolved market pays 1 USDG per winning share. A voided market pays your shares at the void prices and refunds the fees you paid. Deferred claims are included |
+| Market | `claim(account)` | Anyone. The payout goes to `account` | After the market resolved or voided, while `claimable(account)` is above zero. A resolved market pays 1 USDC per winning share. A voided market pays your shares at the void prices and refunds the fees you paid. Deferred claims are included |
 | Market | `claimMany(accounts)` | Anyone | The same, for several accounts of one market in one call |
 | Market | `sell(outcome, shares, minNet, deadline, builder)` | The share owner | While the market trades and before `haltTs`, when that day's US session opens (9:30 ET). It reverts while the token's multiplier or oracle state shows a pending corporate action. A very large sell that would push an outcome's price below the floor reverts `PriceOutOfBounds`: split it into smaller sells. `builder` can be the zero address |
 | House pool | `withdrawInstant(shares, receiver, minAssets)` | The pool share owner | When free cash, after the queued requests that rank ahead, covers the amount. It pays at once, less the exit fee. `minAssets` is your floor. If others withdraw after a day's markets are listed, your share of that day's possible loss grows, up to your whole deposit |
@@ -59,12 +59,12 @@ Every function below is on a contract you can call from any wallet. None needs C
 
 Notes.
 
-- **The house pool.** Anybody can deposit USDG while deposits are open: `depositCap()` on the pool is the most that the whole pool may be worth with a new deposit, and 0 means closed. The Closari team's own address (`depositor()`) is not bound by it. The team can close deposits at once. It cannot stop a withdrawal. You can lose what you deposit, up to all of it: the pool takes the other side of every trade. Two ways lead out, as the table shows. `withdrawInstant` takes any amount and pays at once, less the exit fee, as far as the pool's free cash covers it. `requestWithdraw` has no fee and takes only shares that are worth at least `MIN_REQUEST()` at the current value (10 USDG); smaller holdings leave by the instant withdrawal. The site and the API ask for a deposit of at least 12 USDG; the contract does not.
+- **The house pool.** Anybody can deposit USDC while deposits are open: `depositCap()` on the pool is the most that the whole pool may be worth with a new deposit, and 0 means closed. The Closari team's own address (`depositor()`) is not bound by it. The team can close deposits at once. It cannot stop a withdrawal. You can lose what you deposit, up to all of it: the pool takes the other side of every trade. Two ways lead out, as the table shows. `withdrawInstant` takes any amount and pays at once, less the exit fee, as far as the pool's free cash covers it. `requestWithdraw` has no fee and takes only shares that are worth at least `MIN_REQUEST()` at the current value (10 USDC); smaller holdings leave by the instant withdrawal. The site and the API ask for a deposit of at least 12 USDC; the contract does not.
 - **Never call `deposit` yourself with `minShares` 0.** A deposit is priced at the best case of the open markets. Somebody can push their prices just before it, and a large part of the deposit then goes to those who are in the pool already. Use the site, or read `navInstant()`, `navDeposit()` and `totalSupply()` in one block and ask for at least 99.9% of `assets * totalSupply / navDeposit` shares, only while `navInstant()` is close to `navDeposit()`. That is the case after the day's settlement.
-- **A freeze by the issuer of USDG.** If the issuer freezes the fee router or a market that was traded, the withdrawal queue, deposits and new listings stop while the freeze lasts, and a queued request cannot be cancelled. Instant withdrawals go on, as far as the pool's free cash covers them.
+- **A freeze by the issuer of USDC.** If the issuer freezes the fee router or a market that was traded, the withdrawal queue, deposits and new listings stop while the freeze lasts, and a queued request cannot be cancelled. Instant withdrawals go on, as far as the pool's free cash covers them.
 - From a market's halt until its result after the close, its shares can be neither sold nor claimed. That is about 6.5 hours on a full session day. If nobody settles the day, the safety nets below give the result.
-- Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDG always goes to `account`.
-- Contract amounts are in base units. USDG and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.
+- Shares in a market are tied to the address that bought them. `claim(account)` can be sent by anyone, but the USDC always goes to `account`.
+- Contract amounts are in base units. USDC and pool shares have 6 decimals, so 1 pool share is `1000000`. The staked token has the decimals its own `decimals()` reports.
 - Always read the market before you act: `state()` is 0 while trading, 1 when resolved and 2 when voided. `finalInfo()` gives the winner or the void prices.
 
 ## Finding the contract addresses
@@ -76,17 +76,17 @@ You need one address: the factory (`<factory address>`). Everything else comes f
 | The house pool | `pool()` |
 | The settlement oracle | `oracle()` |
 | The staking contract | `staking()` |
-| The markets of one stock token on one day | `marketsOf(token, dayId)` (a list in template order; address zero means that slot was not listed). `dayId` is the day number of the trading date, counted from 1970-01-01 |
+| The markets of one stock on one day | `marketsOf(token, dayId)`. On Base, `token` is Closari's reader contract for the stock and not the token that Coinbase issues; a market's own `config()` gives the address, and the reader's `token()` gives Coinbase's (`marketsOf` gives a list in template order; address zero means that slot was not listed). `dayId` is the day number of the trading date, counted from 1970-01-01 |
 | Every market ever listed | The factory's `DayListed(token, dayId, refPrice8, refRoundId, multiplier, markets)` logs. `isMarket(address)` confirms that an address is a market the factory made |
 | The markets where you hold shares | The `Trade` logs of each market, filtered by the indexed `owner` topic, or `shares(you, outcome)` on each market from `DayListed` |
 
-The pool's `USDG()` gives the USDG token address, and the staking contract's `token()` gives the CLSR token.
+The pool's `USDG()` gives the address of USDC (the contracts were originally written for another coin, and this function kept its name), and the staking contract's `token()` gives the CLSR token.
 
 Reading logs from block 0 is slow on a public RPC. If you know the block where the factory was deployed, start there.
 
 ## Safety nets: settlement and payouts without the keeper
 
-The keeper normally lists days, settles each day's close from its Chainlink round and settles markets. It is a convenience. Each step is permissionless once its condition holds, so anyone can finish a day. The keeper also sends claims for traders, but not the small ones: what is below its minimum (0.10 USDG unless the operator sets another) waits in the market, and you can claim it yourself at any time. Claims never expire.
+The keeper normally lists days, settles each day's close from its Chainlink round and settles markets. It is a convenience. Each step is permissionless once its condition holds, so anyone can finish a day. The keeper also sends claims for traders, but not the small ones: what is below its minimum (0.10 USDC unless the operator sets another) waits in the market, and you can claim it yourself at any time. Claims never expire.
 
 | Contract | Function | Who may call | When |
 |---|---|---|---|
@@ -97,7 +97,7 @@ The keeper normally lists days, settles each day's close from its Chainlink roun
 | Market | `sweep()` | Anyone | Once per market, after it resolved or voided. On a resolved market it reverts `FeesFirst` until `distribute(market)` has run. It sends the cash that claims do not need back to the house pool. Claims do not wait for it |
 | House pool | `processQueue(maxItems)` | Anyone | While no market that has traded is still live (`tradedLiveMarkets()` is 0). It pays matured queued requests, starting with the oldest, while free cash covers each, and stops at the request it cannot cover. A request matures when the last traded market of the current window is swept (the pool's `windowOpenedAt` is reset when the count of live traded markets reaches 0), or 24 hours after it was made. Every market that traded must be swept before `processQueue` can run |
 
-If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) is void too. After such a tie, and after a dividend step, a split or another corporate action, the void price is each outcome's starting price when the market was listed, which no trade can move. Every other oracle void uses the 60-minute time-weighted average before trading ended. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, accurate to ±0.5%; it is not the exchange's closing print.
+If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `settleMarkets` void the day and every position is paid at the void prices. A market whose strike or range edge lies within the day's tie band of the settlement price (0.5% at launch) is void too. After such a tie, and after a dividend step, a split or another corporate action, the void price is each outcome's starting price when the market was listed, which no trade can move. Every other oracle void uses the 60-minute time-weighted average before trading ended. Settling needs no signed data: the rounds and their timestamps are public on the token's Chainlink proxy, and anyone with an RPC can read them. Closari's price is the Chainlink price at the bell, usually within 0.5% of the exchange's closing print, but not that print.
 
 ## Run the Closari MCP server locally in recovery mode
 
@@ -145,8 +145,8 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
    |---|---|
    | `closari_recovery_info` | The mode, the contracts found from the factory, the block range scanned, every exit above and the safety nets. With an `account`, what that account can exit now |
    | `closari_get_positions` | Your positions, what you can claim now, your pool shares and your stake, read from the chain |
-   | `closari_build_claim` | One `claim(account)` transaction per market where you have USDG to claim |
-   | `closari_build_lp_claim` | `claimWithdrawal(receiver)` when the pool owes the receiver USDG |
+   | `closari_build_claim` | One `claim(account)` transaction per market where you have USDC to claim |
+   | `closari_build_lp_claim` | `claimWithdrawal(receiver)` when the pool owes the receiver USDC |
    | `closari_build_lp_withdraw` | `withdrawInstant` (kind `instant`) or `requestWithdraw` (kind `queued`) for your pool shares |
    | `closari_build_trade` | A sell on a market that still trades (side `sell`). Buys are refused in recovery mode |
    | `closari_build_unstake` | `unstake(amount)` on the staking contract |

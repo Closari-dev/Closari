@@ -1509,7 +1509,7 @@ describe("rules", () => {
     });
 
     test("opens every market at every price from 50 USD on, whatever the tick does (review of 2026-12-24, L-2)", () => {
-      const tick = BigInt(PINNED_FILE.tickPrice8);
+      const tick = BigInt(PINNED_FILE.tickPrice8.NVDA);
       const wad = 10n ** 18n;
       /** The shares that PriorMath.liquidity gives a market of this budget, at this price. */
       const sharesAt = (price: bigint, bps: number[], vol: number, budget: bigint): number => {
@@ -2345,7 +2345,7 @@ describe("the schema file and the command", () => {
       expect(complete.code).toBe(0);
       const limits = [
         "The search for secrets finds common forms, not all of them. It misses a few percent of random keys and every bare key under 20 characters. Read the file before you pass it on.",
-        "Strikes, RANGE edges and least budgets were checked for prices of 50 USD and above, with the tick's rounding.",
+        "Strikes, RANGE edges and least budgets were checked for prices of 100 strike steps and above, with their rounding: 50 USD with a step of 0.50, 10 USD with 0.10.",
       ];
       const roomyPool = () => ({ ...completeJson().pool, openingAmount: "7250000000" });
       expect(complete.text).toEndWith(

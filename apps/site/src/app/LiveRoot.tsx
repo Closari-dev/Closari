@@ -19,6 +19,7 @@ import { createWalletDiscovery } from "../live/wallet/discovery.ts";
 import { createSession } from "../live/wallet/session.ts";
 import ConnectDialog from "./ConnectDialog.tsx";
 import { type Live, LiveContext } from "./context.ts";
+import ListingNotice from "./ListingNotice.tsx";
 import { TestBanner } from "./TestNetwork.tsx";
 import TxTracker from "./TxTracker.tsx";
 import "./app.css";
@@ -30,11 +31,13 @@ const MAX_STEPS = 8;
 export default function LiveRoot({
   cfg,
   banner,
+  path,
   children,
 }: {
   cfg: LiveConfig;
-  /** The place above the page's header for the test network's strip. */
+  /** The place above the page's header for the test network's strip and the notice about the next listing. */
   banner: Element | null;
+  path: string;
   children: ReactNode;
 }) {
   const core = useMemo(() => {
@@ -249,7 +252,14 @@ export default function LiveRoot({
 
   return (
     <LiveContext.Provider value={value}>
-      {banner && createPortal(<TestBanner />, banner)}
+      {banner &&
+        createPortal(
+          <>
+            <TestBanner />
+            <ListingNotice path={path} />
+          </>,
+          banner,
+        )}
       {children}
       <ConnectDialog open={connectOpen} onClose={closeConnect} discovery={discovery} />
       <TxTracker />

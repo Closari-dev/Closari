@@ -22,7 +22,7 @@ export type TokenDay = {
   latestRounds?: { listing: string; settlement: string };
 };
 
-/** `token` and `feed` are the addresses on chain 4663; synthetic data has none. */
+/** `token` and `feed` are the addresses on the dataset's chain; synthetic data has none. */
 export type Ticker = {
   ticker: string;
   tickPrice8: string;
@@ -65,6 +65,8 @@ export type Case = { ticker: string; iso: string; plants: string[]; expected: Ex
 
 export type Manifest = {
   format: number;
+  /** The chain that it was read from; a dataset without it is of Robinhood Chain, 4663, or synthetic. */
+  chain?: number;
   /** `end` is the newest listed day, `days` the number of listed days, `roundsFrom` the time from which every round is
    *  included. A phase that opened before it keeps its opening round, so its round ids may jump once, right after it. */
   window: { end: string; days: number; roundsFrom: number };
