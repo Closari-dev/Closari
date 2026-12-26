@@ -29,6 +29,7 @@ import { settlementPath } from "../live/records.ts";
 import { Icon } from "../shared.jsx";
 import { useLive } from "./context.ts";
 import { useApi } from "./hooks.ts";
+import { StockToken } from "./RecordParts.tsx";
 
 export const TABS = ["Outcomes", "Positions", "Activity", "Market terms", "Settlement"] as const;
 export type Tab = (typeof TABS)[number];
@@ -78,7 +79,9 @@ function Terms({ m, view }: { m: ApiMarket; view: MarketView }) {
         {equivalents.length > 0 &&
           ` Equivalent share prices ${equivalents.join(" · ")} (display only).`}
       </p>
-      <p>{settlement.TOKEN_PRICE}</p>
+      <p>
+        <StockToken s={m} />. {settlement.TOKEN_PRICE}
+      </p>
       {m.tieBand && (
         <p>
           Void zones, token terms:{" "}

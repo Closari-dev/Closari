@@ -161,6 +161,8 @@ const emptySafety: Stats["safety"] = {
 describe("settlement table", () => {
   const final: StatusSettlement = {
     token: "0x0000000000000000000000000000000000007001",
+    tokenIsView: false,
+    stockToken: "0x0000000000000000000000000000000000007001",
     ticker: "NVDA",
     date: "2026-11-24",
     final: true,
@@ -212,6 +214,8 @@ describe("settlement table", () => {
 describe("the settlement table claims no match that was not checked", () => {
   const row: StatusSettlement = {
     token: "0x0000000000000000000000000000000000007001",
+    tokenIsView: false,
+    stockToken: "0x0000000000000000000000000000000000007001",
     ticker: "NVDA",
     date: "2026-11-24",
     final: true,

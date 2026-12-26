@@ -14,7 +14,15 @@ import Chapter, { Questions, LocalTimes } from "./Chapters";
 import { Icon, Bracket } from "./shared";
 import { GUARDIAN_VOIDS } from "./links";
 import { SITE, siteConfig } from "./live/env.ts";
-import { LEFT_OUT_DAYS, marketIndex, stage, TOKEN_PRICE } from "./site-words";
+import {
+  CHAIN_CLOCK,
+  CLOSE_DISTANCE,
+  COINBASE_TRUST,
+  LEFT_OUT_DAYS,
+  marketIndex,
+  stage,
+  TOKEN_PRICE,
+} from "./site-words";
 import { paperPrivacy, paperTerms, privacy, terms } from "./privacy-terms";
 import { CONTRACT_REVIEW, DAILY_USE, LOSE_ALL, POOL_FUNDING, SIMULATION } from "./pool-words";
 import { TIE_PAST, TIE_RULE, VOID_PAYS } from "./voids";
@@ -331,6 +339,7 @@ const documents = {
         "The price at the bell",
         "The settlement price is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days): the Chainlink price at the bell, accurate to ±0.5%. It is not the exchange's closing print. Settlement opens five minutes after the bell, at 16:05 ET (13:05 on early-close days). The wait gives every round written by the bell time to show on the feed.",
       ],
+      ["How far from the exchange's close", CLOSE_DISTANCE],
       ["The token's price", TOKEN_PRICE],
       [
         "One source",
@@ -341,6 +350,8 @@ const documents = {
         "A specified multiplier change, an oracle pause, a zero or negative answer, a round more than about a day older than the bell, or an answer more than twice or less than half the day's reference price voids the stock's daily markets. That reference is the feed's latest round when the day was listed. A strike or interval edge within 0.5% of the settlement price voids that market.",
       ],
       ["Dividends and splits", LEFT_OUT_DAYS],
+      ["Trust in Coinbase", COINBASE_TRUST],
+      ["If the chain runs late", CHAIN_CLOCK],
       ["Too close to the strike", TIE_RULE + " " + TIE_PAST],
       [
         "No observation or unscheduled closure",

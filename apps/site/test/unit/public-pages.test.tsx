@@ -132,7 +132,7 @@ test("a trader can read whose the guardian is, what it can do and that each void
 
 test("what a void pays stands on the FAQ, the settlement guide and the recovery page, in the same words", () => {
   expect(VOID_PAYS).toMatch(
-    /^If the settlement price lands within 0\.5% of a strike or an edge, or if a dividend or a split voids the market, every share is paid at its opening price\./,
+    /^If the settlement price lands within 0\.5% of a strike or an edge, or if a dividend or a split voids the market, every share is paid at its opening price, and whoever paid more loses the difference\./,
   );
   expect(VOID_PAYS).toContain(
     "Any other void pays the average price over the last hour of trading",

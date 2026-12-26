@@ -8,7 +8,13 @@ import {
   LOSE_ALL,
   SIMULATION,
 } from "./pool-words.js";
-import { stockTokens, TOKEN_PRICE } from "./site-words.js";
+import {
+  CHAIN_CLOCK,
+  CLOSE_DISTANCE,
+  COINBASE_TRUST,
+  stockTokens,
+  TOKEN_PRICE,
+} from "./site-words.js";
 
 /** Whom the API and the site refuse new positions and pool deposits (packages/core/src/geo/list.ts). */
 export const BLOCKED_PLACES =
@@ -72,14 +78,16 @@ export const terms = (site) => ({
     ],
     [
       "What a trade can lose",
-      "A position can lose everything that you paid for it. If your outcome does not win, its shares pay nothing. If a market voids, what you get back can be less than what you paid.",
+      "A position can lose everything that you paid for it. If your outcome does not win, its shares pay nothing. If a market voids, what you get back can be less than what you paid: after a tie, a dividend or a split each share pays its opening price, and whoever paid more loses the difference.",
     ],
     ["The stock tokens", `${stockTokens(site)} ${TOKEN_PRICE}`],
+    ["Trust in Coinbase", COINBASE_TRUST],
+    ["The price that counts", CLOSE_DISTANCE],
     ["What a pool deposit can lose", `${LOSE_ALL} ${SIMULATION}`],
     ["What the team can do", `${CHANGES} ${GUARDIAN_VOID} ${CLOSING}`],
     [
       "What can change or stop",
-      "The fees, sizes and strikes of new markets can change; a market that is listed keeps its own. The site, the API and the relayer can stop at any time. If the chain stops or is slow, trades, claims and withdrawals have to wait, and a day that nobody can settle within two hours of the bell voids. The contracts stay on the chain, and the page “If Closari stops” says how to sell, claim and withdraw without us.",
+      `The fees, sizes and strikes of new markets can change; a market that is listed keeps its own. The site, the API and the relayer can stop at any time. If the chain stops or is slow, trades, claims and withdrawals have to wait, and a day that nobody can settle within two hours of the bell voids. ${CHAIN_CLOCK} The contracts stay on the chain, and the page “If Closari stops” says how to sell, claim and withdraw without us.`,
     ],
     [
       "Where it is closed",

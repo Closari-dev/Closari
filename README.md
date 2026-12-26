@@ -80,8 +80,7 @@ day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
 wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.
-By the prices that Chainlink wrote on Base on past trading days, this would have happened to about one market in six. Who paid more than the opening price for a share
-loses the difference.
+Whoever paid more loses the difference. In five years of closes this would have happened about one time in seven; by the prices on Base so far, about one in six.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
@@ -117,6 +116,8 @@ the cap. **Read this before you do:**
   is after the day's settlement and before the next day's opening trade.
 - The guardian, also the team, can void a market before trading ends; that can move money between traders and the
   pool.
+- Whoever controls Coinbase's keys for a stock token could change its share ratio, or pause its price, shortly before the close and undo it again. The day could then settle on a wrong price. The contracts refuse only a price that is more than double or less than half the day's reference price. Closari's monitor raises an alert, but nobody can undo a settled day.
+- If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.
 - The contracts have not had an external review yet.
 - The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free
   cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of
@@ -199,7 +200,7 @@ both. The config is read at build time:
 | `VITE_CLOSARI_API_URL` | Base URL of the public API (M5a) |
 | `VITE_CLOSARI_CHAIN_ID` | Chain id: `31337` for a local devnet, `8453` for Base |
 | `VITE_CLOSARI_RPC_URL` | JSON-RPC URL used for chain reads. For Base: `https://base-rpc.publicnode.com` |
-| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional. A second one, asked when the first gives no answer. For Base: `https://mainnet.base.org`, which allows 25 calls a second and serves no logs; the site reads no logs in the browser |
+| `VITE_CLOSARI_RPC_FALLBACK_URL` | Optional. A second one, asked when the first gives no answer, and asked first about a transaction that was just sent. For Base: `https://mainnet.base.org`, which answers `null` for a hash that it does not know yet (the first one refuses it), allows 25 calls a second and serves no logs; the site reads no logs in the browser |
 | `VITE_CLOSARI_FACTORY` | `MarketFactory` address |
 | `VITE_CLOSARI_EXPLORER_URL` | Optional. Block explorer base URL. For Base it is `https://basescan.org` when nothing is set; on a devnet a transaction hash is then shown as text |
 | `VITE_CLOSARI_BUILDER` | Optional. Builder address recorded on trades |
