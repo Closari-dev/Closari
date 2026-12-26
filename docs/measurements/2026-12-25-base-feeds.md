@@ -34,8 +34,17 @@ What is not known:
   last one.
 - How often it can happen. One such day in 570 is no rate to build on.
 
-A close round that is off by more than about 1% can give the wrong winner. Below that the tie zone, 0.5% to each side of the
-strike, keeps the two sides apart.
+## What a distance means for the winner
+
+A day has a winner as soon as the feed's last round lies more than 0.5% from the strike. If the official close is more than 0.5% from
+that round, on the side of the strike, it can already lie on the other side of the strike: a distance just over 0.5% is enough for
+another winner than the official close gives. Over about 1% the official close can contradict the winner by more than the tie zone.
+
+| Distance | Stock days of 570 |
+| --- | --- |
+| over 0.5% | 7 |
+| over 1% | 1 |
+| official close on the other side of the strike than the winner | 0 |
 
 ## What the prices do not show
 

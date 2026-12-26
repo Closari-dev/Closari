@@ -297,6 +297,8 @@ describe("a gate passes only on data", () => {
     expect(text).toContain("within 0.42% of each other on 95% of the days");
     expect(text).toContain("**On 0 of the 570 stock days did the two lie on different sides");
     expect(text).toContain("a true rate of up to 0.5%");
+    expect(text).toContain("a distance just over 0.5% is enough");
+    expect(text).toContain("7 of the 570 stock days were over 0.5%, 1 over 1%.");
   });
 
   test("the sentence for whoever deposits, with the figures of the launch window", () => {

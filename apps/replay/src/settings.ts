@@ -111,6 +111,8 @@ export const CLOSE_DISTANCE_ON_BASE = {
   stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
   stockDays: 570,
   within95: 0.0042,
+  overHalfPercent: 7,
+  overOnePercent: 1,
   largest: { share: 0.0137, ticker: "INTC", iso: "2026-10-30" },
   otherSide: 0,
 };
