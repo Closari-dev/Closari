@@ -22,6 +22,7 @@ import {
   zeroAddress,
 } from "viem";
 import { foundry } from "viem/chains";
+import assets from "../../../../contracts/config/assets.8453.json" with { type: "json" };
 import { loadConfig } from "../../src/config.ts";
 import type { ExecResult } from "../../src/executor.ts";
 import { createKeeper, type Keeper, type KeeperOptions } from "../../src/keeper.ts";
@@ -35,7 +36,8 @@ const MONDAY = T0 + 5 * 86_400;
 const BELL = MONDAY + 9 * 3_600; // 16:00 ET
 const STOCKS = launch.LAUNCH_STOCKS.map((s) => s.ticker);
 const N = STOCKS.length;
-const BUDGET = 2_000_000n;
+/** What the launch profile gives each market (DeployLocal reads the same file). */
+const BUDGET = BigInt(assets.budget);
 const [TRADER, STRANGER] = [acct(6), acct(8)];
 const usdgAbi = parseAbi([
   "function mint(address to, uint256 amount)",
@@ -154,16 +156,6 @@ beforeAll(async () => {
   await chain.test.setBalance({ address: lock, value: 10n ** 18n });
   await write(lock, factory, marketFactoryAbi, "setTemplate", [[0], []]);
   await write(lock, c.oracle, settlementOracleAbi, "setBounties", [20_000n, 10_000n]);
-  await write(lock, c.pool, housePoolAbi, "setLimits", [500, 2_000, 25]);
-  for (const t of tokens) {
-    const a = await read<Record<string, unknown>>(c.allowList, stockTokenAllowListAbi, "asset", [
-      t,
-    ]);
-    await write(lock, c.allowList, stockTokenAllowListAbi, "setAsset", [
-      t,
-      { ...a, budgetAbove: BUDGET, budgetRange: BUDGET },
-    ]);
-  }
   for (const a of [TRADER, acct(0)])
     await write(acct(0), usdg, usdgAbi, "mint", [a.address, 1_000_000_000n]);
   await write(acct(0), usdg, usdgAbi, "approve", [c.router, 2n ** 255n]);
@@ -173,6 +165,9 @@ beforeAll(async () => {
   await idle();
   await chain.at(T0 + 3 * 86_400); // Saturday: Monday can be listed
   await idle();
+  expect((await read<number[]>(c.pool, housePoolAbi, "limits")).map(Number)).toEqual([
+    500, 2_000, 25,
+  ]);
   expect(await listed(MON)).toBe(N);
   expect(await reserved()).toBe(BigInt(N) * BUDGET);
   monday = await chain.test.snapshot();
