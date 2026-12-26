@@ -78,6 +78,8 @@ pause from Coinbase's registry, at the blocks of each day. Base's public RPC ans
 `RPC_8453_ARCHIVE` take its place when they are set. The replays and the report of such a dataset name the chain and its coin.
 Only the launch profile is reported.
 
+- **2026-12-21-base-launch-30:** the launch's six stocks, the 30 trading days that `launch:check` asks for with a launch on
+  2026-12-28: `--id 2026-12-21-base-launch-30 --end 2026-12-21 --days 30`.
 - **2026-12-23-base-launch** and **2026-12-23-base-launch-30:** the launch's six stocks, 95 and 30 trading days: `--id <name> --end
   2026-12-23 --days <95 or 30> --max-calls 6000 --max-archive-calls 600`. The launch's report is made from the second one with
   `--beside 2026-12-23-base-launch`, so that it also says what the longer window gave.
@@ -173,16 +175,21 @@ tie, and compares that with the datasets. The record is in the same file.
 
 ## Datasets are not in git
 
-So nobody else can repeat a report until its datasets are attached to a GitHub release. The launch's report,
-`replay/reports/2026-12-23-base-launch-30.md`, has two:
+So nobody else can repeat a report until its datasets are attached to a GitHub release. The report for a launch on
+2026-12-28, `replay/reports/2026-12-21-base-launch-30.md`, has two:
 
-|                               | `2026-12-23-base-launch-30`                                        | `2026-12-23-base-launch`                                           |
+|                               | `2026-12-21-base-launch-30`                                        | `2026-12-23-base-launch`                                           |
 | ----------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | What it is                    | the report's 30 trading days                                       | the 95 trading days that the report names beside them              |
-| File on the release           | `closari-replay-2026-12-23-base-launch-30.tar.gz`                  | `closari-replay-2026-12-23-base-launch.tar.gz`                     |
-| Size                          | 156,505 bytes, unpacked 1.1 MB                                     | 323,813 bytes, unpacked 2.3 MB                                     |
-| sha256 of the file            | `7968ac76aa013961a025e9a579c0a8d533a066b814eb6a867d115cb732b22b62` | `729797a9090a8494fd72e7635d19324df17d531361066358f4f9ab805cd6f62c` |
-| sha256 of its `manifest.json` | `7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014` | `125484df9589f83a69112b2eac6b2bc8ee48916b9c9b926dfc019cfbc1667ac1` |
+| File on the release           | `closari-replay-2026-12-21-base-launch-30.tar.gz`                  | `closari-replay-2026-12-23-base-launch.tar.gz`                     |
+| Size                          | 159,832 bytes, unpacked 1.1 MB                                     | 323,813 bytes, unpacked 2.3 MB                                     |
+| sha256 of the file            | `6730d11fa3df4a29946582be859812c0a29ebade8874a09c57ce8431adf05b4c` | `729797a9090a8494fd72e7635d19324df17d531361066358f4f9ab805cd6f62c` |
+| sha256 of its `manifest.json` | `fcc9eb1eec0e85a9ab50eba1da9a38ccccc1d1e7d4e985b19ef32bf8c43b3420` | `125484df9589f83a69112b2eac6b2bc8ee48916b9c9b926dfc019cfbc1667ac1` |
+
+A second report, `replay/reports/2026-12-23-base-launch-30.md`, is the one for a launch on 2026-12-30, if the launch has to move. Its own
+dataset is `2026-12-23-base-launch-30` (`closari-replay-2026-12-23-base-launch-30.tar.gz`, 156,505 bytes, sha256
+`7968ac76aa013961a025e9a579c0a8d533a066b814eb6a867d115cb732b22b62`, its manifest
+`7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014`); the 95 days are the same. The steps below hold for it with that name.
 
 The hash of the manifest counts: the report names it, and the manifest holds the hash of every other file. The hash of the packed file
 can differ with another version of `tar` or `gzip`. The datasets hold only what was read on the chain and Closari's own calendar: rounds,
@@ -198,14 +205,14 @@ minutes.
 ```
 git submodule update --init --recursive
 bun install --frozen-lockfile
-tar -xzf closari-replay-2026-12-23-base-launch-30.tar.gz -C replay/datasets
+tar -xzf closari-replay-2026-12-21-base-launch-30.tar.gz -C replay/datasets
 tar -xzf closari-replay-2026-12-23-base-launch.tar.gz -C replay/datasets
-sha256sum replay/datasets/2026-12-23-base-launch*/manifest.json
-bun run replay verify 2026-12-23-base-launch-30
+sha256sum replay/datasets/2026-12-2*-base-launch*/manifest.json
+bun run replay verify 2026-12-21-base-launch-30
 bun run replay simulate 2026-12-23-base-launch launch
-bun run replay run 2026-12-23-base-launch-30 launch
-bun run replay fork 2026-12-23-base-launch-30
-bun run replay report 2026-12-23-base-launch-30 --beside 2026-12-23-base-launch
+bun run replay run 2026-12-21-base-launch-30 launch
+bun run replay fork 2026-12-21-base-launch-30
+bun run replay report 2026-12-21-base-launch-30 --beside 2026-12-23-base-launch
 git diff replay/reports
 ```
 
@@ -219,13 +226,13 @@ In Git Bash or on Linux, at the root of the repository, with `<tag>` for the rel
 accounts and its file times out of the archives.
 
 ```
-for id in 2026-12-23-base-launch-30 2026-12-23-base-launch; do
+for id in 2026-12-21-base-launch-30 2026-12-23-base-launch; do
   bun run replay verify $id
   tar --sort=name --mtime='2026-12-26 00:00Z' --mode='u=rw,go=r,a+X' --owner=0 --group=0 --numeric-owner -cf - \
     -C replay/datasets $id | gzip -9n > closari-replay-$id.tar.gz
   tar -xzOf closari-replay-$id.tar.gz $id/manifest.json | sha256sum
 done
-gh release upload <tag> closari-replay-2026-12-23-base-launch-30.tar.gz closari-replay-2026-12-23-base-launch.tar.gz
+gh release upload <tag> closari-replay-2026-12-21-base-launch-30.tar.gz closari-replay-2026-12-23-base-launch.tar.gz
 ```
 
 The two hashes that this prints must be the ones of the manifests above. Without `gh`: on GitHub, Releases, the release of the tag, Edit,
