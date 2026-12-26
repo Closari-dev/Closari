@@ -36,14 +36,15 @@ export const PROFILES: Record<Profile, Settings> = {
     aboveTieLimit: 0.08,
     gas: 0.5,
   },
-  /** The launch day with a pool of 100 USDG: one market a stock, at the price of the listing, 3 USDG each and no range.
+  /** The launch on Base with a pool of 100 USDC (decision of 2026-12-26): six stocks, one market each, at the price of the
+   *  listing, 2 USDC each and no range. The report of the old chain (replay/reports/2026-12-21.md) had three stocks at 3.
    *  300,000 gas at the chain's 0.02 gwei is about 0.02 USDG: the 0.50 of the others would hide trades on markets this
    *  small. */
   launch: {
     strikeBps: [0],
     edgeBps: [],
-    budget: 3_000_000n,
-    stocks: ["NVDA", "TSLA", "PLTR"],
+    budget: 2_000_000n,
+    stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
     baseFeeBps: 25,
     maxBudgetBps: 500,
     maxReservedBps: 2_000,
@@ -71,8 +72,10 @@ export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFIL
 
 /** The volatility of a made-up ticker. */
 const SYNTHETIC_VOL_BPS = 300;
+/** Of the stocks that came with Base: the volatility of their daily closes on the 1,157 days to 2026-08-07, rounded. */
+const ADDED_VOL_BPS: Record<string, number> = { INTC: 350, MSTR: 580 };
 export const volBpsOf = (ticker: string): number =>
-  (config.volBps as Record<string, number>)[ticker] ?? SYNTHETIC_VOL_BPS;
+  (config.volBps as Record<string, number>)[ticker] ?? ADDED_VOL_BPS[ticker] ?? SYNTHETIC_VOL_BPS;
 
 /** What the model of the opening prices expects of a stock's ABOVE markets: the share that ends in the tie zone, when the
  *  price moves from the listing to the bell with the configured volatility. The mean over the template's strikes. */
@@ -96,6 +99,10 @@ export const FIVE_YEAR_TIES: Readonly<Record<string, number>> = {
   NVDA: 159 / 1_157,
   TSLA: 167 / 1_157,
   PLTR: 152 / 1_157,
+  AMZN: 252 / 1_157,
+  GOOGL: 268 / 1_157,
+  INTC: 191 / 1_157,
+  MSTR: 102 / 1_157,
 };
 
 export type TieRule = { expected: number; standardError: number; limit: number };

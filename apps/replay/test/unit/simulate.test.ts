@@ -87,15 +87,15 @@ describe("the simulation on the synthetic days", () => {
     }
   });
 
-  test("the launch profile: one market of 3 USDG a stock and day, traded, and never over its budget", () => {
+  test("the launch profile: one market of 2 USDC a stock and day, traded, and never over its budget", () => {
     const rows = simulate(d, small, tradingOf(small));
     expect(rows).toHaveLength(34);
-    expect(rows.every((r) => r.kind === "ABOVE" && r.budget === 3)).toBe(true);
+    expect(rows.every((r) => r.kind === "ABOVE" && r.budget === 2)).toBe(true);
     expect(total(rows, (r) => r.trades.skilled)).toBeGreaterThan(34);
     expect(budgetGate(rows)).toMatchObject({ markets: 34, above: 0 });
-    // SYNA on 2026-11-17: strike and reference 100, so the opening prices are near one half, and b is 3 / ln(1 / 0.494).
-    const b = 3 / Math.log(1 / Math.min(...lmsr.rawPriorFast(100, [100], 0.03)));
-    expect(b).toBeCloseTo(4.254, 3);
+    // SYNA on 2026-11-17: strike and reference 100, so the opening prices are near one half, and b is 2 / ln(1 / 0.494).
+    const b = 2 / Math.log(1 / Math.min(...lmsr.rawPriorFast(100, [100], 0.03)));
+    expect(b).toBeCloseTo(2.836, 3);
     expect(tradingOf(small)).toMatchObject({ baseFeeBps: 25, gas: 0.02, rampMaxBps: 250 });
   });
 
@@ -148,7 +148,7 @@ describe("the pool over the days", () => {
   });
 
   test("the pool that a day needs: the limit for one market, or the one for all of them", () => {
-    expect(leastPool(PROFILES.launch, 3)).toBe(60); // 3 / 5%, over 9 / 20% = 45
+    expect(leastPool(PROFILES.launch, 6)).toBe(60); // 12 / 20%, over 2 / 5% = 40
     expect(leastPool(PROFILES.nine, 9)).toBe(2_800); // 140 / 5%, over 1,260 / 50% = 2,520
     expect(leastPool(PROFILES.nine, 15)).toBe(4_200); // 2,100 / 50%
     expect(leastPool(PROFILES.production, 7)).toBeCloseTo(266_666.67, 1); // 2,000 / 0.75%

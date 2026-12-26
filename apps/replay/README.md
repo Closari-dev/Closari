@@ -64,7 +64,7 @@ REPLAY_ROOT=. bun replay.js collect
 - **Fork** (`contracts/test/fork/ReplayFork.t.sol`): the logic replay on an archive fork of chain 4663, with the real feeds
   and the real stock tokens. The system is deployed once and carried along while the fork rolls to each day's listing block
   and settling block. `bun run replay fork <id>` runs it for the launch stocks over the newest 5 days with both profiles. It
-  needs `RPC_4663_ARCHIVE`. forge talks to a relay on the same machine (`src/relay.ts`), which counts the archive calls of
+  needs `RPC_<chain>_ARCHIVE`; Base has a public one. forge talks to a relay on the same machine (`src/relay.ts`), which counts the archive calls of
   all runs together, stops at `--max-calls` (2,000) and keeps every answer about a past block in
   `replay/out/<id>/fork/answers.jsonl`, so a second run costs almost nothing.
 - **Comparison** (`src/compare.ts`): fails on any difference, and when it compared fewer token-days than the dataset has.
@@ -78,6 +78,9 @@ pause from Coinbase's registry, at the blocks of each day. Base's public RPC ans
 `RPC_8453_ARCHIVE` take its place when they are set. The replays and the report of such a dataset name the chain and its coin.
 Only the launch profile is reported.
 
+- **2026-12-23-base-launch** and **2026-12-23-base-launch-30:** the launch's six stocks, 95 and 30 trading days: `--id <name> --end
+  2026-12-23 --days <95 or 30> --max-calls 6000 --max-archive-calls 600`. The launch's report is made from the second one with
+  `--beside 2026-12-23-base-launch`, so that it also says what the longer window gave.
 - **2026-12-23-base:** NVDA and TSLA, 95 trading days from 2026-08-10:
   `--tickers NVDA,TSLA --end 2026-12-23 --days 95 --max-calls 6000 --max-archive-calls 600`. Their feeds began on 2026-08-03, but
   the proxies changed to their second phase between the bells of 2026-08-06 and 2026-08-07, while that phase had been
@@ -129,8 +132,8 @@ when it has fewer.
 
 `src/settings.ts` holds them. The report has a section for each of the first two.
 
-- **launch**: the launch day with a pool of 100 USDG. NVDA, TSLA and PLTR, one ABOVE market a stock with its strike at the
-  listing's price, 3 USDG each, no RANGE market.
+- **launch**: the launch on Base with a pool of 100 USDC. NVDA, TSLA, AMZN, GOOGL, INTC and MSTR, one ABOVE market a stock with its
+  strike at the listing's price, 2 USDC each, no RANGE market. The report of the old chain was made with NVDA, TSLA and PLTR at 3 USDG.
 - **production**: the template that the factory is deployed with, six strikes and the range, 2,000 USDG each, every stock.
 - **nine**: three markets a stock, the strikes at 1.5% and the range, 140 USDG each. For a larger pool.
 

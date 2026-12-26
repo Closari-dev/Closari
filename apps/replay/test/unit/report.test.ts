@@ -151,7 +151,7 @@ describe("a gate passes only on data", () => {
       }
     })();
     const launch = r.sections[0] as Section;
-    expect(launch).toMatchObject({ strikeBps: [0], edgeBps: [], budget: "3000000" });
+    expect(launch).toMatchObject({ strikeBps: [0], edgeBps: [], budget: "2000000" });
     expect(launch.gates.map((g) => g.id)).not.toContain("range-ties");
     expect(launch.gates).toHaveLength(6);
     expect(production(r).gates).toHaveLength(7);
@@ -174,21 +174,21 @@ describe("a gate passes only on data", () => {
     expect(launch.decided.above.markets).toBe(26);
     expect(launch.decided.range).toEqual({ markets: 0, resolved: 0, decided: 0 });
     const text = renderReport(r);
-    expect(text).toContain("Strike 0%, no range market, 3 USDG for each market.");
+    expect(text).toContain("Strike 0%, no range market, 2 USDG for each market.");
     expect(text).toContain("| ABOVE at the listing's price |");
     expect(text).toMatch(/About one market in (two|three|four) ends void with the launch profile/);
     expect(text).toMatch(
       /- \*\*The launch profile:\*\* .* The limit of one gate was set after its result was seen\./,
     );
-    // Whoever deposits reads what the simulation found, from the simulation itself: SYNA, SYNB and SYNC at 3 USDG each.
+    // Whoever deposits reads what the simulation found, from the simulation itself: SYNA, SYNB and SYNC at 2 USDG each.
     const { atStake, base, others } = launch.simulated as NonNullable<Section["simulated"]>;
     expect(production(r).simulated).toBeNull();
-    expect([base.days, base.down > 0 && base.down < 12, atStake]).toEqual([12, true, 9]);
+    expect([base.days, base.down > 0 && base.down < 12, atStake]).toEqual([12, true, 6]);
     expect(others.map((x) => x.days)).toEqual([12, 12, 12]);
     expect(text).toContain("Whoever deposits can lose money, up to all of it");
     const mean = `${base.average < 0 ? "" : "it gained "}${Math.abs(base.average).toFixed(2)}`;
     expect(text).toContain(
-      `the pool lost money on ${base.down} of the 12 days, and on average ${mean} USDG a day. At most 9 USDG a day were at stake`,
+      `the pool lost money on ${base.down} of the 12 days, and on average ${mean} USDG a day. At most 6 USDG a day were at stake`,
     );
     expect(text).toContain("`bun run replay simulate synthetic launch`");
     // Once, in the launch section: production has its fixed limit.
@@ -222,9 +222,14 @@ describe("a gate passes only on data", () => {
     expect(text).toContain("# Settlement replay on Base: 12 trading days to 2026-12-04");
     expect(text).toContain("recorded on chain 8453");
     expect(text).toContain(
-      "In our simulation of 12 past trading days on Base (2026-11-17 to 2026-12-04, NVDA and TSLA, 3 USDC a market) with one skilled trader",
+      "In our simulation of 12 past trading days on Base (2026-11-17 to 2026-12-04, NVDA and TSLA, 2 USDC a market) with one skilled trader",
     );
-    expect(text).toContain("At most 6 USDC a day were at stake");
+    expect(text).toContain("At most 4 USDC a day were at stake");
+    expect(r.sections[0]?.settings).toEqual({
+      NVDA: { tickPrice8: "50000000", volBps: 300 },
+      TSLA: { tickPrice8: "50000000", volBps: 380 },
+    });
+    expect(text).toContain("opening prices: NVDA 0.50 and 3%, TSLA 0.50 and 3.8%.");
     expect(text).toContain("the rule for the limit is older than this data");
     expect(text).toContain("with the real feeds and mock tokens that give the recorded states");
     expect(text).not.toContain("The limit of one gate was set after its result was seen");
@@ -319,7 +324,7 @@ describe("a gate passes only on data", () => {
 
   test("the launch profile has its own stocks, and nothing is measured without them", () => {
     const [launch] = BASE.sections;
-    expect(launch?.stocks).toEqual(["NVDA", "TSLA", "PLTR"]);
+    expect(launch?.stocks).toEqual(["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"]);
     expect(gateOf(launch as Section, "above-ties")).toMatchObject({
       limit: 0,
       value: null,

@@ -67,6 +67,8 @@ export type Section = {
   strikeBps: readonly number[];
   edgeBps: readonly number[];
   budget: string;
+  /** What each of the gates' stocks was listed with: the step of its strikes (8 decimals) and its volatility in basis points. */
+  settings: Record<string, { tickPrice8: string; volBps: number }>;
   gates: Gate[];
   /** The markets that opened on the gates' stocks, and those of them that ended void for any reason. */
   voids: { markets: number; voided: number };
@@ -359,6 +361,11 @@ function section(
     strikeBps,
     edgeBps,
     budget: String(PROFILES[profile].budget),
+    settings: Object.fromEntries(
+      d.manifest.tickers
+        .filter((t) => stocks.includes(t.ticker))
+        .map((t) => [t.ticker, { tickPrice8: t.tickPrice8, volBps: volBpsOf(t.ticker) }]),
+    ),
     gates,
     voids: {
       markets: opened.length,
@@ -653,6 +660,15 @@ function tieText({ ties, stocks }: Section, { chain, longer }: Report): string[]
   ];
 }
 
+/** The step of the strikes and the volatility of each stock, for a profile that names its stocks. */
+function settingsText({ profile, settings }: Section): string[] {
+  const own = Object.entries(settings);
+  if (profile !== "launch" || own.length === 0) return [];
+  return [
+    `Step of the strike and volatility for the opening prices: ${own.map(([t, x]) => `${t} ${(Number(x.tickPrice8) / 1e8).toFixed(2)} and ${x.volBps / 100}%`).join(", ")}.`,
+  ];
+}
+
 const TITLE: Record<Reported, string> = {
   launch: "The launch profile",
   production: "The production profile",
@@ -680,6 +696,7 @@ export function renderReport(r: Report): string {
     parts.push(
       `## ${TITLE[s.profile]}`,
       `${template(s)}, ${usdg(s.budget)} for each market. The gates are counted on ${s.stocks.join(", ")}.`,
+      ...settingsText(s),
       gateTable(s),
       ...tieText(s, r),
       "By stock (in bold: those that the gates are counted on):",

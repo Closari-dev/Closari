@@ -2,7 +2,7 @@
 // `bun run apps/replay/src/tie-rate.ts <dataset id>...` writes the rates and their comparison with the datasets as Markdown.
 //
 // The rule on each trading day: the strike is the exchange's close of the day before, and the day is a tie when its own close lies
-// within the tie zone of that strike (settlement.tieZone, 0.5%). A second count rounds the strike to the step of 0.50, as a
+// within the tie zone of that strike (settlement.tieZone, 0.5%). A second count rounds the strike to the stock's step, as a
 // listing does. Closes of years ago are adjusted for splits, so they are not the prices of that time: that count therefore
 // takes each day's change from today's price level, from 97 places around it.
 //
@@ -16,7 +16,6 @@ import { RULES, replay } from "./reference.ts";
 import { expectedTies, PROFILES, volBpsOf } from "./settings.ts";
 
 const TIE_BAND_BPS = 50;
-const TICK8 = 50_000_000n;
 /** A prime number: with 60 of them around a price of 100 only three distances from the step would come up. */
 const PLACES = 97;
 
@@ -37,11 +36,11 @@ export const tiesAtTheClose = (by: readonly number[]): number =>
   by.filter((x) => settlement.tieZone(price8(100 * x), price8(100), TIE_BAND_BPS)).length;
 
 /** The same share with the strike rounded to the step, averaged over prices from 5% under `level` to 5% over it. */
-export function shareWithStep(by: readonly number[], level: number): number {
+export function shareWithStep(by: readonly number[], level: number, tick8 = 50_000_000n): number {
   let ties = 0;
   for (let i = 0; i < PLACES; i++) {
     const from = level * (0.95 + (0.1 * (i + 0.5)) / PLACES);
-    const strike = strikes.strike(price8(from), 0, TICK8);
+    const strike = strikes.strike(price8(from), 0, tick8);
     for (const x of by) if (settlement.tieZone(price8(from * x), strike, TIE_BAND_BPS)) ties += 1;
   }
   return ties / (by.length * PLACES);
@@ -79,12 +78,19 @@ function main(ids: string[]): number {
     );
     return 1;
   }
-  type Stock = { ticker: string; markets: number; ties: number; from: string; level: number };
+  type Stock = {
+    ticker: string;
+    markets: number;
+    ties: number;
+    from: string;
+    level: number;
+    tick8: bigint;
+  };
   const stocks: Stock[] = [];
   for (const id of ids) {
     const d = readDataset(join(root, "replay/datasets", id));
     const rows = replay(d, RULES, PROFILES.launch);
-    for (const { ticker } of d.manifest.tickers) {
+    for (const { ticker, tickPrice8 } of d.manifest.tickers) {
       // A stock counts once, from the earliest dataset named that has it.
       if (stocks.some((s) => s.ticker === ticker)) continue;
       const own = rows.flatMap((r) => (r.ticker === ticker && !("refused" in r) ? [r] : []));
@@ -95,6 +101,7 @@ function main(ids: string[]): number {
         ties: ended.filter((r) => r.above[0]?.outcome === "TIE_ZONE").length,
         from: d.sessions.find((s) => s.listed)?.iso ?? "",
         level: Number(own.at(-1)?.reference.price8) / 1e8,
+        tick8: BigInt(tickPrice8),
       });
     }
   }
@@ -126,7 +133,7 @@ function main(ids: string[]): number {
   const expected = chances.reduce((a, p) => a + p, 0);
   const parts = [
     "## How often a strike at the price ends in a tie, over five years",
-    `The days from ${years[0]} to ${years.at(-1)}, all of them before the datasets' earliest day, ${until}. The step of 0.50 is taken at the price of the datasets' last day.`,
+    `The days from ${years[0]} to ${years.at(-1)}, all of them before the datasets' earliest day, ${until}. The stock's step, 0.50 or 0.10, is taken at the price of the datasets' last day.`,
     table(
       [
         "Stock",
@@ -135,7 +142,7 @@ function main(ids: string[]): number {
         "Ties",
         "Rate",
         "95% interval",
-        "Rate with the step of 0.50",
+        "Rate with the strike rounded to its step",
         "The volatility model",
       ],
       history.map((h) => [
@@ -145,7 +152,7 @@ function main(ids: string[]): number {
         String(h.near),
         `**${pct(rate(h))}**`,
         range(h.near, h.days),
-        pct(shareWithStep(h.by, h.level)),
+        pct(shareWithStep(h.by, h.level, h.tick8)),
         pct(expectedTies(PROFILES.launch.strikeBps, volBpsOf(h.ticker), TIE_BAND_BPS)),
       ]),
     ),

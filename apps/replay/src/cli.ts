@@ -93,7 +93,7 @@ function assetOf(chain: ChainInfo, ticker: string): Asset {
     ticker,
     token: a.token as Asset["token"],
     feed: a.clFeed as Asset["feed"],
-    tickPrice8: String(config.tickPrice8),
+    tickPrice8: a.tickPrice8,
     tieBandBps: config.tieBandBps,
   };
 }
@@ -523,12 +523,12 @@ async function forkCommand([id, ...rest]: string[]): Promise<number | null> {
       for (const file of [FORK, SOURCE]) rmSync(join(run.out, file), { force: true });
       const source = sourceOf(id);
       const forge = ["forge", "test", "--match-path", "test/fork/ReplayFork.t.sol"];
-      const { RPC_4663: _, ...env } = process.env;
+      const { RPC_4663: _, RPC_8453: __, ...env } = process.env;
       const p = Bun.spawn([...forge, "--gas-limit", "1000000000000"], {
         cwd: join(ROOT, "contracts"),
         env: {
           ...env,
-          RPC_4663_ARCHIVE: relay.url,
+          RPC_8453_ARCHIVE: relay.url,
           REPLAY_FORK: `${id}/fork`,
           REPLAY_PROFILE: profile,
           ...(isBase ? { REPLAY_FORK_MOCK_TOKENS: "true" } : {}),
