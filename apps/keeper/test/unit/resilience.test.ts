@@ -48,6 +48,18 @@ async function start(
         .map((l) => JSON.parse(l))
         .filter((l) => l.msg === "alert resolved")
         .map((l) => l.alert),
+    /** Ticks until this call has been sent, however many of them have nothing to do. */
+    until: async (call: string) => {
+      for (
+        const end = Date.now() + 15_000;
+        !chain.sent.some((x) => x.call === call);
+        chain.now += 5
+      ) {
+        if (Date.now() > end) throw new Error(`${call} was never sent`);
+        await keeper.tick();
+        await Bun.sleep(20);
+      }
+    },
     /** Ticks until one has nothing to do. */
     quiet: async () => {
       while ((await keeper.tick()).results.length) chain.now += 5;
@@ -100,11 +112,32 @@ describe("event logs that cannot be read", () => {
     expect(calls(k.chain)).not.toContain("claimMany");
     expect(k.keeper.memory().doneDays).toBe(0);
     k.chain.fail.eth_getLogs = undefined;
+    // A read that began before can still end with the old refusal, or wait for its next try. Then a tick has nothing to do, and the
+    // one after it reads again. So quiet() alone would stop too early here, on a busy computer above all.
+    await k.until("claimMany");
     await k.quiet();
-    expect(calls(k.chain)).toContain("claimMany");
     expect(k.resolved()).toContain("logSyncFailed");
     expect(k.keeper.memory().doneDays).toBeGreaterThan(0);
   }, 30_000);
+
+  test("the logs come back while an old read still fails: that tick pays nobody, a later one pays the trader once", async () => {
+    // No tick waits for the logs, so the tick right after the outage never has them.
+    const k = await start({}, { syncWaitMs: 0 });
+    k.chain.now = -7_000;
+    while (k.keeper.memory().markets === 0) await k.keeper.tick();
+    k.chain.trade(addr(0xbb01));
+    k.chain.fail.eth_getLogs = refusal;
+    k.chain.now = 600;
+    while (!calls(k.chain).includes("sweep")) await k.keeper.tick();
+    await k.quiet();
+    k.chain.fail.eth_getLogs = undefined;
+    expect((await k.keeper.tick()).results).toEqual([]);
+    // Nothing is given up meanwhile: the day does not count as finished while its logs are missing.
+    expect(k.keeper.memory().doneDays).toBe(0);
+    await k.until("claimMany");
+    for (let i = 0; i < 5; i++) await k.keeper.tick();
+    expect(calls(k.chain).filter((x) => x === "claimMany")).toHaveLength(1);
+  }, 60_000);
 
   test("with TOKENS set, a keeper that never read a log settles the day", async () => {
     const chain = new StubChain();
