@@ -82,15 +82,15 @@ describe("the limit for ties", () => {
 });
 
 describe("the profiles", () => {
-  test("production is the template of the contracts, launch one market a stock at 3 USDG", () => {
+  test("production is the template of the contracts, launch one market for each of six stocks at 2 USDC", () => {
     expect(PROFILES.production.strikeBps).toBe(strikes.LAUNCH_STRIKE_BPS);
     expect(PROFILES.production.budget).toBe(2_000_000_000n);
     expect(PROFILES.production.stocks).toBeUndefined();
     const launch = {
       strikeBps: [0],
       edgeBps: [],
-      budget: 3_000_000n,
-      stocks: ["NVDA", "TSLA", "PLTR"],
+      budget: 2_000_000n,
+      stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
       baseFeeBps: 25,
       maxBudgetBps: 500,
       maxReservedBps: 2_000,
@@ -105,6 +105,7 @@ describe("the profiles", () => {
       ...launch,
       ...near,
       budget: 140_000_000n,
+      stocks: ["NVDA", "TSLA", "PLTR"],
       maxReservedBps: 5_000,
       aboveTieLimit: 0.1,
       gas: 0.5,

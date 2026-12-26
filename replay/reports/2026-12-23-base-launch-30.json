@@ -1,0 +1,419 @@
+{
+  "format": 2,
+  "chain": {
+    "id": 8453,
+    "name": "Base",
+    "coin": "USDC"
+  },
+  "window": {
+    "from": "2026-11-10",
+    "end": "2026-12-23",
+    "days": 30
+  },
+  "source": {
+    "dataset": {
+      "id": "2026-12-23-base-launch-30",
+      "manifestSha256": "7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014"
+    },
+    "contracts": {
+      "commit": "4e8c3e8a543ea273ebb15e81ae2aef36a33c0b7f",
+      "tree": "82d28ec3c6a1f5a03561a53cc1d02dbad85bbae2"
+    }
+  },
+  "passed": {
+    "launch": true
+  },
+  "sections": [
+    {
+      "profile": "launch",
+      "stocks": [
+        "NVDA",
+        "TSLA",
+        "AMZN",
+        "GOOGL",
+        "INTC",
+        "MSTR"
+      ],
+      "strikeBps": [
+        0
+      ],
+      "edgeBps": [],
+      "budget": "2000000",
+      "settings": {
+        "NVDA": {
+          "tickPrice8": "50000000",
+          "volBps": 300
+        },
+        "TSLA": {
+          "tickPrice8": "50000000",
+          "volBps": 380
+        },
+        "AMZN": {
+          "tickPrice8": "50000000",
+          "volBps": 190
+        },
+        "GOOGL": {
+          "tickPrice8": "50000000",
+          "volBps": 175
+        },
+        "INTC": {
+          "tickPrice8": "10000000",
+          "volBps": 350
+        },
+        "MSTR": {
+          "tickPrice8": "10000000",
+          "volBps": 580
+        }
+      },
+      "gates": [
+        {
+          "id": "closed-from-a-round",
+          "name": "Token-days closed from a round",
+          "rule": "at least",
+          "unit": "share",
+          "limit": 0.99,
+          "value": 1,
+          "basis": "180 of 180 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "day-voids",
+          "name": "Day voids that are neither a corporate action nor a tie",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.03,
+          "value": 0,
+          "basis": "0 of 180 listed token-days",
+          "status": "pass"
+        },
+        {
+          "id": "above-ties",
+          "name": "ABOVE markets void in the tie zone",
+          "rule": "at most",
+          "unit": "share",
+          "limit": 0.2,
+          "value": 0.11235955056179775,
+          "basis": "20 of 178 markets; the rule for the limit is older than this data, see under the table",
+          "status": "pass"
+        },
+        {
+          "id": "logic-mismatches",
+          "name": "Differences between the contracts and the reference",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "180 token-days, every value",
+          "status": "pass"
+        },
+        {
+          "id": "fork-mismatches",
+          "name": "The same on a fork of the chain, with the real feeds and mock tokens that give the recorded states",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "30 token-days of NVDA, TSLA, AMZN, GOOGL, INTC, MSTR, every value",
+          "status": "pass"
+        },
+        {
+          "id": "pool-loss-above-budget",
+          "name": "Budget gate: simulated markets that could cost the pool more than their budget",
+          "rule": "at most",
+          "unit": "count",
+          "limit": 0,
+          "value": 0,
+          "basis": "180 simulated markets, at every moment and for every result",
+          "status": "pass"
+        }
+      ],
+      "voids": {
+        "markets": 180,
+        "voided": 22
+      },
+      "simulated": {
+        "atStake": 12,
+        "base": {
+          "days": 30,
+          "down": 23,
+          "average": -1.9395267295688197
+        },
+        "others": [
+          {
+            "days": 30,
+            "down": 24,
+            "average": -1.8639486634751123
+          },
+          {
+            "days": 30,
+            "down": 23,
+            "average": -2.1384937652362845
+          },
+          {
+            "days": 30,
+            "down": 23,
+            "average": -1.7885620423179376
+          }
+        ]
+      },
+      "ties": {
+        "expected": 0.1415437166356296,
+        "standardError": 0.02578788976683972,
+        "limit": 0.2,
+        "isLimit": true,
+        "byStock": [
+          {
+            "ticker": "NVDA",
+            "markets": 29,
+            "ties": 2,
+            "expected": 0.13235481305020047
+          },
+          {
+            "ticker": "TSLA",
+            "markets": 30,
+            "ties": 8,
+            "expected": 0.10466538892621868
+          },
+          {
+            "ticker": "AMZN",
+            "markets": 30,
+            "ties": 6,
+            "expected": 0.20756487925935563
+          },
+          {
+            "ticker": "GOOGL",
+            "markets": 29,
+            "ties": 3,
+            "expected": 0.22489779579531888
+          },
+          {
+            "ticker": "INTC",
+            "markets": 30,
+            "ties": 1,
+            "expected": 0.11358135638717382
+          },
+          {
+            "ticker": "MSTR",
+            "markets": 30,
+            "ties": 0,
+            "expected": 0.06867023891465218
+          }
+        ]
+      },
+      "decided": {
+        "above": {
+          "markets": 178,
+          "resolved": 158,
+          "decided": 101
+        },
+        "range": {
+          "markets": 0,
+          "resolved": 0,
+          "decided": 0
+        }
+      },
+      "byStock": [
+        {
+          "ticker": "NVDA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-23"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 29,
+            "ties": 2
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "TSLA",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 30,
+            "ties": 8
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "AMZN",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 30,
+            "ties": 6
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "GOOGL",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {
+            "CORP_ACTION": [
+              "2026-12-14"
+            ]
+          },
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 29,
+            "ties": 3
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "INTC",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 30,
+            "ties": 1
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        },
+        {
+          "ticker": "MSTR",
+          "tokenDays": 30,
+          "refused": {},
+          "dayVoids": {},
+          "skippedMarkets": 0,
+          "above": {
+            "markets": 30,
+            "ties": 0
+          },
+          "range": {
+            "markets": 0,
+            "ties": 0
+          }
+        }
+      ]
+    }
+  ],
+  "longer": {
+    "dataset": {
+      "id": "2026-12-23-base-launch",
+      "manifestSha256": "125484df9589f83a69112b2eac6b2bc8ee48916b9c9b926dfc019cfbc1667ac1"
+    },
+    "window": {
+      "from": "2026-08-10",
+      "end": "2026-12-23",
+      "days": 95
+    },
+    "stocks": [
+      "NVDA",
+      "TSLA",
+      "AMZN",
+      "GOOGL",
+      "INTC",
+      "MSTR"
+    ],
+    "aboveTies": {
+      "id": "above-ties",
+      "name": "ABOVE markets void in the tie zone",
+      "rule": "at most",
+      "unit": "share",
+      "limit": 0.18,
+      "value": 0.1625441696113074,
+      "basis": "92 of 566 markets; the rule for the limit is older than this data, see under the table",
+      "status": "pass"
+    },
+    "voids": {
+      "markets": 570,
+      "voided": 96
+    },
+    "simulated": {
+      "atStake": 12,
+      "base": {
+        "days": 95,
+        "down": 71,
+        "average": -2.1779493289061533
+      },
+      "others": [
+        {
+          "days": 95,
+          "down": 70,
+          "average": -2.1736247226227783
+        },
+        {
+          "days": 95,
+          "down": 63,
+          "average": -1.6825678102012345
+        },
+        {
+          "days": 95,
+          "down": 68,
+          "average": -2.0124491909346114
+        }
+      ]
+    }
+  },
+  "rounds": {
+    "ageAtBell": {
+      "median": 513,
+      "p95": 12095,
+      "longest": 20548,
+      "longestOn": "AMZN 2026-12-22"
+    },
+    "steps": {
+      "count": 9657,
+      "median": 54.67,
+      "p95": 82.28,
+      "largest": 792.7
+    },
+    "phaseChanges": 0
+  },
+  "unknownTokenDays": [],
+  "closeDistance": {
+    "stocks": [
+      "NVDA",
+      "TSLA",
+      "AMZN",
+      "GOOGL",
+      "INTC",
+      "MSTR"
+    ],
+    "stockDays": 570,
+    "within95": 0.0042,
+    "overHalfPercent": 7,
+    "overOnePercent": 1,
+    "largest": {
+      "share": 0.0137,
+      "ticker": "INTC",
+      "iso": "2026-10-30"
+    },
+    "withWinner": 474,
+    "otherSide": 0,
+    "ties": 92,
+    "tiesOtherSide": 16
+  },
+  "notMeasured": [
+    "The bounties and the gas of a day.",
+    "The prices that a void market pays: nobody trades in the logic replay.",
+    "Whether the pool has room for every market of a day: the replay's pool is made large enough."
+  ]
+}

@@ -2,7 +2,30 @@
 // towards a window; it stays in the session list, because no close bounds the listing of the day after it.
 import { calendar, settlement } from "@closari/core";
 
-const { dayIdOf, isoOf, sessionFor, sessionsBetween } = calendar;
+const { dayIdOf, etToUtcSeconds, isoOf } = calendar;
+
+/** Core's tables begin with Closari's own calendar, on 2026-11-01. Datasets go back further: the NYSE's days from here to
+ *  there, all of them full. Labor Day is the only holiday among them. */
+export const EARLIEST = "2026-08-03";
+const EARLIER_HOLIDAYS: ReadonlySet<string> = new Set(["2026-09-07"]);
+
+function sessionFor(iso: string): calendar.Session | null {
+  if (iso >= calendar.COVERED_FROM) return calendar.sessionFor(iso);
+  if (iso < EARLIEST) throw new Error(`${iso} is before the calendar tables (${EARLIEST})`);
+  const dayId = dayIdOf(iso);
+  const weekday = new Date(dayId * 86_400_000).getUTCDay();
+  if (weekday === 0 || weekday === 6 || EARLIER_HOLIDAYS.has(iso)) return null;
+  const [openTs, closeTs] = [etToUtcSeconds(iso, 9, 30), etToUtcSeconds(iso, 16, 0)];
+  return { dayId, iso, openTs, closeTs, early: false };
+}
+function sessionsBetween(from: string, to: string): calendar.Session[] {
+  const out: calendar.Session[] = [];
+  for (let d = dayIdOf(from); d <= dayIdOf(to); d++) {
+    const s = sessionFor(isoOf(d));
+    if (s) out.push(s);
+  }
+  return out;
+}
 
 export type Window = {
   /** The newest listed day. It names the dataset's folder. */

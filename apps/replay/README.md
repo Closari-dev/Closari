@@ -64,12 +64,36 @@ REPLAY_ROOT=. bun replay.js collect
 - **Fork** (`contracts/test/fork/ReplayFork.t.sol`): the logic replay on an archive fork of chain 4663, with the real feeds
   and the real stock tokens. The system is deployed once and carried along while the fork rolls to each day's listing block
   and settling block. `bun run replay fork <id>` runs it for the launch stocks over the newest 5 days with both profiles. It
-  needs `RPC_4663_ARCHIVE`. forge talks to a relay on the same machine (`src/relay.ts`), which counts the archive calls of
+  needs `RPC_<chain>_ARCHIVE`; Base has a public one. forge talks to a relay on the same machine (`src/relay.ts`), which counts the archive calls of
   all runs together, stops at `--max-calls` (2,000) and keeps every answer about a past block in
   `replay/out/<id>/fork/answers.jsonl`, so a second run costs almost nothing.
 - **Comparison** (`src/compare.ts`): fails on any difference, and when it compared fewer token-days than the dataset has.
   Where a token state is `unknown`, both replays go on with a token that does nothing, and the comparison says on how many
   token-days the corporate-action and pause guards were not measured.
+
+## Datasets from Base
+
+`bun run replay collect --chain base` reads Chainlink's proxies on Base (8453), the multiplier from Coinbase's token and the
+pause from Coinbase's registry, at the blocks of each day. Base's public RPC answers for old blocks too; `RPC_8453` and
+`RPC_8453_ARCHIVE` take its place when they are set. The replays and the report of such a dataset name the chain and its coin.
+Only the launch profile is reported.
+
+- **2026-12-23-base-launch** and **2026-12-23-base-launch-30:** the launch's six stocks, 95 and 30 trading days: `--id <name> --end
+  2026-12-23 --days <95 or 30> --max-calls 6000 --max-archive-calls 600`. The launch's report is made from the second one with
+  `--beside 2026-12-23-base-launch`, so that it also says what the longer window gave.
+- **2026-12-23-base:** NVDA and TSLA, 95 trading days from 2026-08-10:
+  `--tickers NVDA,TSLA --end 2026-12-23 --days 95 --max-calls 6000 --max-archive-calls 600`. Their feeds began on 2026-08-03, but
+  the proxies changed to their second phase between the bells of 2026-08-06 and 2026-08-07, while that phase had been
+  writing since 2026-08-05. The replay takes the newest phase with a round as the current one, so the window begins after it.
+- **2026-12-23-base-30:** NVDA and TSLA, the last 30 of those days, as `launch:check` asks: the same with
+  `--id 2026-12-23-base-30 --days 30`. Its report is made with `--beside 2026-12-23-base`, so that it also says what the longer
+  window gave.
+- **2026-12-23-base-three:** NVDA, TSLA and PLTR, the 14 trading days that PLTR's feed has:
+  `--id 2026-12-23-base-three --end 2026-12-23 --days 14 --max-archive-calls 200`.
+- Until a version of the chain between 2026-09-07 and 2026-10-01 the tokens had a multiplier but could not announce a change
+  of it. Those days are written as days without an announced change.
+- forge does not have Base's stock tokens, so a fork replay needs mock tokens with the states of the dataset. The feeds are
+  the real ones.
 
 ## A dataset
 
@@ -108,8 +132,8 @@ when it has fewer.
 
 `src/settings.ts` holds them. The report has a section for each of the first two.
 
-- **launch**: the launch day with a pool of 100 USDG. NVDA, TSLA and PLTR, one ABOVE market a stock with its strike at the
-  listing's price, 3 USDG each, no RANGE market.
+- **launch**: the launch on Base with a pool of 100 USDC. NVDA, TSLA, AMZN, GOOGL, INTC and MSTR, one ABOVE market a stock with its
+  strike at the listing's price, 2 USDC each, no RANGE market. The report of the old chain was made with NVDA, TSLA and PLTR at 3 USDG.
 - **production**: the template that the factory is deployed with, six strikes and the range, 2,000 USDG each, every stock.
 - **nine**: three markets a stock, the strikes at 1.5% and the range, 140 USDG each. For a larger pool.
 
@@ -137,38 +161,75 @@ than `tieRule` gives. The launch profile has `tieRule` alone (`src/settings.ts`)
 of the template, plus two standard errors for the number of markets, rounded up to a whole percent. That was decided on
 2026-12-24, after the window to 2026-12-21 had shown 12.4% against the 10% of before, and the report says so.
 
-## Publishing a dataset
+## The precision of a settlement price
 
-Datasets are not in git, so nobody else can repeat a report until its dataset is attached to a GitHub release. The launch
-report's dataset is `2026-12-21`, and the release is the one of the launch tag. In Git Bash or on Linux, at the root of the
-repository:
+`bun run apps/replay/src/precision.ts <dataset id>...` compares each close round with the exchange's official close, says how
+often the two lie on different sides of the strike, and lists every short dip or spike of the feeds. The official closes are read
+from files in `replay/out/closes` and never stored in the repository; the script's opening lines say how to get them. The
+figures for Base are in `docs/measurements/2026-12-25-base-feeds.md`.
 
-1. Pack it. The options keep the names of this computer's accounts out of the archive.
+`bun run apps/replay/src/tie-rate.ts <dataset id>...` counts on five years of closes how often a strike at the price ends in a
+tie, and compares that with the datasets. The record is in the same file.
 
-   ```
-   bun run replay verify 2026-12-21
-   tar --owner=0 --group=0 --numeric-owner -czf closari-replay-2026-12-21.tar.gz -C replay/datasets 2026-12-21
-   ```
+## Datasets are not in git
 
-2. Compare the hash of the packed manifest with "sha256 of its `manifest.json`" at the end of
-   `replay/reports/2026-12-21.md`. They must be equal. The manifest holds the hash of every other file.
+So nobody else can repeat a report until its datasets are attached to a GitHub release. The launch's report,
+`replay/reports/2026-12-23-base-launch-30.md`, has two:
 
-   ```
-   tar -xzOf closari-replay-2026-12-21.tar.gz 2026-12-21/manifest.json | sha256sum
-   ```
+| | `2026-12-23-base-launch-30` | `2026-12-23-base-launch` |
+| --- | --- | --- |
+| What it is | the report's 30 trading days | the 95 trading days that the report names beside them |
+| File on the release | `closari-replay-2026-12-23-base-launch-30.tar.gz` | `closari-replay-2026-12-23-base-launch.tar.gz` |
+| Size | 156,505 bytes, unpacked 1.1 MB | 323,813 bytes, unpacked 2.3 MB |
+| sha256 of the file | `7968ac76aa013961a025e9a579c0a8d533a066b814eb6a867d115cb732b22b62` | `729797a9090a8494fd72e7635d19324df17d531361066358f4f9ab805cd6f62c` |
+| sha256 of its `manifest.json` | `7c30c84a028ffe87728f5867276156593ff158e8de29339df8259e3248fde014` | `125484df9589f83a69112b2eac6b2bc8ee48916b9c9b926dfc019cfbc1667ac1` |
 
-3. Attach it to the release: on GitHub, Releases, the release of the tag, Edit, add the file, Update release. Or
-   `gh release upload v1.0.0 closari-replay-2026-12-21.tar.gz`.
-4. Check it as a stranger would, in a fresh clone at the release's tag, with the file downloaded from the release:
+The hash of the manifest counts: the report names it, and the manifest holds the hash of every other file. The hash of the packed file
+can differ with another version of `tar` or `gzip`. The datasets hold only what was read on the chain and Closari's own calendar: rounds,
+token states, blocks and session times. The exchange's closing prices are not ours to publish, so they are not in them.
 
-   ```
-   bun install --frozen-lockfile
-   tar -xzf closari-replay-2026-12-21.tar.gz -C replay/datasets
-   bun run replay verify 2026-12-21
-   bun run replay simulate 2026-12-21 launch
-   ```
+### Repeating the report
 
-   `verify` says `ok, 360 token-days`, and `simulate` prints the figures that the report gives for whoever deposits.
+In a fresh clone at the commit that added the report, or a later one with the same `contracts/src`, with both files from the release in
+its root. It needs `bun`, Foundry
+and, for the replay on a fork, an archive RPC of Base: without `RPC_8453_ARCHIVE` it uses Base's public one, about 650 calls in five
+minutes.
+
+```
+git submodule update --init --recursive
+bun install --frozen-lockfile
+tar -xzf closari-replay-2026-12-23-base-launch-30.tar.gz -C replay/datasets
+tar -xzf closari-replay-2026-12-23-base-launch.tar.gz -C replay/datasets
+sha256sum replay/datasets/2026-12-23-base-launch*/manifest.json
+bun run replay verify 2026-12-23-base-launch-30
+bun run replay simulate 2026-12-23-base-launch launch
+bun run replay run 2026-12-23-base-launch-30 launch
+bun run replay fork 2026-12-23-base-launch-30
+bun run replay report 2026-12-23-base-launch-30 --beside 2026-12-23-base-launch
+git diff replay/reports
+```
+
+`verify` says `ok, 180 token-days`. `simulate` prints the pool's result that depositors are shown. `run` and `fork` end with `no
+difference`. The report is then written over the one in the repository, and `git diff` shows one changed line in each of its two files: the
+commit that the contracts were taken from. Its hash is therefore another one than the signed one, which is of the file as committed.
+
+### Attaching them to a release
+
+In Git Bash or on Linux, at the root of the repository, with `<tag>` for the release's tag. The options keep the names of this computer's
+accounts and its file times out of the archives.
+
+```
+for id in 2026-12-23-base-launch-30 2026-12-23-base-launch; do
+  bun run replay verify $id
+  tar --sort=name --mtime='2026-12-26 00:00Z' --mode='u=rw,go=r,a+X' --owner=0 --group=0 --numeric-owner -cf - \
+    -C replay/datasets $id | gzip -9n > closari-replay-$id.tar.gz
+  tar -xzOf closari-replay-$id.tar.gz $id/manifest.json | sha256sum
+done
+gh release upload <tag> closari-replay-2026-12-23-base-launch-30.tar.gz closari-replay-2026-12-23-base-launch.tar.gz
+```
+
+The two hashes that this prints must be the ones of the manifests above. Without `gh`: on GitHub, Releases, the release of the tag, Edit,
+add the files, Update release. Do not commit the two archives.
 
 ## The window
 

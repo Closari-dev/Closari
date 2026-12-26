@@ -97,7 +97,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C21 | Browser check | The settlement page runs level 1 offline, and level 2 in live builds through the configured RPC. Level 3 is never run in the browser | M5b §7 |
 | C22 | Monitor | Recomputes every final day at level 2, and at level 3 when the indexer's primary RPC serves historical state (M8 D32). New alerts: phase change, proxy access controller set, feed age above 20 h in the trading window, median step above 125% of the band (§11.6) | M5a §7 |
 | C23 | Keeper | Settles with a round hint found by binary search in the right phase. No price source; `apps/hermes` is deleted. On anvil the keeper posts mock rounds (§11.1) | M4 §4, §5 |
-| C24 | Copy | "the Chainlink price at the bell, accurate to ±0.5%". Never "official close". Every void rule stated next to it (§11.9) | Overview §5, §14; M6 §7 |
+| C24 | Copy | "the Chainlink price at the bell, usually within 0.5% of the exchange's closing print", with the largest gap so far next to it: 1.37% on Base (570 stock days, INTC on 2026-10-30). Until 2026-12-26 it was "accurate to ±0.5%". Never "official close". Every void rule stated next to it (§11.9) | Overview §5, §14; M6 §7 |
 | C25 | Interface approval | The user's choice is the approval. The implementing task copies §10's entries into the M1 change log before the first interface edit, then runs `abi:write`, `abi:freeze` and `abi:check` | AGENTS.md; M8 §1 "no interface change expected" |
 | C26 | Ordering | A new sub-milestone, **M8s** (settlement source), runs before the rest of M8a. M8a tasks that touch the changed contracts, the replay or Pyth pause until M8s merges into `m8` (§14) | M8 §4 |
 | C27 | Replay | Walks Chainlink rounds through the proxies for free; an archive RPC adds token state and per-day forks. No Hermes (§13.1) | M8 D13, D14 |
@@ -119,7 +119,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C43 | Void prices of a tie | `TIE_ZONE` pays every share its market's opening price (`priorWad`), with the fees back, like C41. `ORACLE_PAUSED`, `NO_PRICE`, `BAD_PRICE` and `STALE` keep the averages of the hour before the halt, `GUARDIAN` those of the whole life. §8.2 | the averages (M3 §5) until 2026-12-24; review of the small-pool version, M-1; decided by the user the same day |
 | C44 | Everybody may deposit, up to a cap | `HousePool.depositCap`, 0 at the deployment: closed. Anybody but `depositor` may deposit while the pool's value for deposits, theirs included, is within the cap and somebody holds shares. The timelock sets it, the guardian can only close it. Withdrawals never depend on it. A queued request is worth 10 USDG or more. Launch: 10,000 USDG for the whole pool. The hard caps of C39 stay; the launch setting for all open markets is 2,000 bps. §8.4 | C38 (the team only) from 2026-12-23 to 2026-12-24; user decision |
 | C45 | Closari on Base | The token of a market is a `StockView`: one per B20 stock token and oracle registry, made by `StockViews`. It answers the reads of `IStockToken`, the pause from Coinbase's registry. The existing contracts do not change. No price is divided by a multiplier, and no change of the multiplier is hidden. §8.5 | Robinhood Chain's beacon proxies (C16 stays for the feeds); user decision of 2026-12-25 |
-| C46 | The launch on Base | Six stocks, NVDA, TSLA, AAPL, AMZN, GOOGL and META, one market a day each on the price at listing, 2 USDC a market. The pool starts with 100 USDC, one market may take 5% and all open ones 20%. PLTR joins later: it is in `contracts/config/assets.8453.json` under `assets` and not under `tickers`. A whole day needs a pool of 60 USDC, two days at once 120, so a day is swept before the next is listed (`test/SmallPool.t.sol`) | Three stocks at 3 USDG (C42); user decision of 2026-12-26 |
+| C46 | The launch on Base | Six stocks, NVDA, TSLA, AMZN, GOOGL, INTC and MSTR, one market a day each on the price at listing, 2 USDC a market. The strike step is each stock's own: 0.50 USD, and 0.10 for INTC and MSTR, whose price is near 60 USD. The pool starts with 100 USDC, one market may take 5% and all open ones 20%. PLTR joins later: it is in `contracts/config/assets.8453.json` under `assets` and not under `tickers`. A whole day needs a pool of 60 USDC, two days at once 120, so a day is swept before the next is listed (`test/SmallPool.t.sol`) | Three stocks at 3 USDG (C42); user decision of 2026-12-26 |
 
 ## 4. The close rule
 
@@ -668,23 +668,26 @@ takes that address as the token. So no contract that holds money or decides a re
   the deploy checks and the launch tools compare it before anybody signs `setAsset`.
 - **What it does not prove.** Anybody can make a B20 token with the name, the symbol and the code hash of NVDAc, with
   Coinbase's account as its admin. The chain has no query that tells them apart. Only the timelock's entry in the
-  allow-list makes a stock token one of Closari's, and people compare the token that they gave to `viewOf` before they sign it.
+  allow-list makes a stock token one of Closari's, and people compare the token that they gave to `viewOf` before they
+  sign it.
 - **A read that fails reverts.** Trades stop. `settleClose` reverts, and after `SETTLE_WINDOW` anybody ends the day with
   `voidExpired` (`NO_PRICE`). Nothing is caught: a caught failure would have to become an answer, and whoever settles could
   cause one by sending too little gas.
-- **Another registry one day.** The timelock sets it for new views (`setRegistry`). Existing views and the days listed with
-  them keep theirs, so this reaches no live day. A registry without code is refused. The old registry may go on answering
-  "not paused" for ever, so an old view does not fail by itself. The change is one batch of the timelock for all of it:
-  `setRegistry`, `create`, `setAsset` for the old view with `listed` false and for the new one with `listed` true. Both listed
-  on one day would take the budget of the stock twice. The old view may already have days listed ahead, and anybody could
-  list them for the new one. So before the batch is executed the guardian calls `setSkip(newView, day)` for each of them. The new view is a new token for the factory: its opening listing has
-  no close of the day before, so the bound against that close (§8) does not apply to it.
+- **Another registry one day.** The timelock sets it for new views (`setRegistry`). Existing views and the days listed
+  with them keep theirs, so this reaches no live day. A registry without code is refused. The old registry may go on
+  answering "not paused" for ever, so an old view does not fail by itself. The change is one batch of the timelock for all
+  of it: `setRegistry`, `create`, `setAsset` for the old view with `listed` false and for the new one with `listed` true.
+  Both listed on one day would take the budget of the stock twice. The old view may already have days listed ahead, and
+  anybody could list them for the new one. So before the batch is executed the guardian calls `setSkip(newView, day)` for
+  each of them. The new view is a new token for the factory: its opening listing has no close of the day before, so the
+  bound against that close (§8) does not apply to it.
 
 **The multiplier.** It rose twice for NVDAc, on 2026-10-01 at 12:47 ET and on 2026-12-23 at 14:10 ET, at once, without a
 schedule and without a pause. Both are NVIDIA's dividend payment days. The same happened to GOOGL on 2026-09-14 and
-2026-12-14, the second time 11 seconds after the open, to META on 2026-09-28 and 2026-12-22, and to AAPL on 2026-11-16, each
-time on the payment day. AAPL's payment day of 2026-08-13 left no change. AMZN, TSLA and PLTR had none. The guards see such a change, because they compare
-with the multiplier at the listing: before the halt trading stops, and in the settling call the day voids `CORP_ACTION`.
+2026-12-14, both payment days of Alphabet, the second time 11 seconds after the open. TSLA, AMZN, INTC, MSTR and PLTR had
+no change since their tokens exist. Not every payment day shows: one of another stock, in August 2026, left no change. The
+guards see such a change, because they compare with the multiplier at the listing: before the halt trading stops, and in
+the settling call the day voids `CORP_ACTION`.
 
 **What the guards do not see.** They read the multiplier and the pause when somebody trades and in the settling call, and not
 at the bell. A pause that is lifted, or a multiplier that is put back, before the settling call leaves no trace, and the day
@@ -693,20 +696,21 @@ settlement price within a factor of 2, where the jump guard voids. That is accep
 token. The monitor reports every change between the listing and the settlement.
 
 - The feed answers price times multiplier and takes the new one with its next round, 55 and 42 minutes later in NVDA's two
-  cases, 2 minutes to 12.5 hours in the others. Closari never divides by a multiplier (I11), so that gap, 0.05% and 0.07%, stays inside the feed's own precision.
+  cases, 61 and 2 minutes in GOOGL's. Closari never divides by a multiplier (I11), so that gap, 0.04% to 0.07%, stays inside
+  the feed's own precision.
 - **Days that are not listed.** A payment day voids, and it is public weeks before. Whoever knows it can buy the side that
-  trades under its opening price. The pool gets its whole budget back on such a void; what is lost, other traders lose who paid
-  more than the opening price, and no budget limits it. So the guardian skips a stock's dividend payment days (`setSkip`). The same for the day
-  before a split and the split day: in the only split so far Coinbase paused the feed eleven minutes before the bell of the
-  day before, which voids `ORACLE_PAUSED` at averages that can be pushed.
+  trades under its opening price. The pool gets its whole budget back on such a void; what is lost, other traders lose who
+  paid more than the opening price, and no budget limits it. So the guardian skips a stock's dividend payment days
+  (`setSkip`). The same for the day before a split and the split day: in the only split so far Coinbase paused the feed
+  eleven minutes before the bell of the day before, which voids `ORACLE_PAUSED` at averages that can be pushed.
 
 **USDC.** The coin is native USDC. The contracts keep the getter `USDG()` and the interface name `IUSDG`: a new name would
 change the code of four contracts that did not need to change. Signed buys ask USDC for an ERC-1271 answer when the buyer's
 account has code, so an EIP-7702 account or a smart wallet may need the plain `buy`.
 
 **The chain.** Base makes five blocks a second, five with the same timestamp. No contract uses a block number, and prices
-that stand only within one second count nothing in the averages. One transaction may use 16,777,216 gas; no transaction of the
-launch needs a third of that (`security/triage.md`).
+that stand only within one second count nothing in the averages. One transaction may use 16,777,216 gas; no transaction of
+the launch needs a third of that (`security/triage.md`).
 
 **A halt of the sequencer.** By Base's documented rule every block comes exactly 200 ms after its parent and no slot is left
 out. So after a halt the chain goes on with old times and catches up, and for a while its clock is behind the real one.
@@ -1077,6 +1081,13 @@ The implementing task copies these into the M1 spec's change log, unchanged, bef
   replay (feeds of Base), M8 deploy (one more contract before the allow-list, the views after the deploy, chain 8453, USDC
   in the place of USDG).
 
+#### 2026-12-26 — Copy: the settlement price is "usually within 0.5%", no longer "accurate to ±0.5%"
+
+- Change: C24, §11.9 and the list of open risks (§16). No contract, interface or signature changes.
+- Why: on Base's feeds 7 of 570 stock days of the six launch stocks were more than 0.5% from the exchange's closing print, the
+  largest 1.37% (INTC on 2026-10-30: last round 64.86 at 15:50:31 New York time, close 65.76). "Accurate to" promised too much.
+- Affects: core's shared rule text, M5a, M5b and M6 copy.
+
 ## 11. Off-chain changes
 
 ### 11.1 Keeper (`apps/keeper`)
@@ -1244,12 +1255,14 @@ oracle pause voided the day, and every final market in it is void."
 
 ### 11.9 Copy
 
-The settlement price is always described as **"the Chainlink price at the bell, accurate to ±0.5%"**. The words
+The settlement price is always described as **"the Chainlink price at the bell, usually within 0.5% of the exchange's closing
+print"**, with the largest gap measured so far: up to 1.37% on Base (570 stock days, INTC on 2026-10-30). The words
 "official close" never describe it. Overview §14's word list applies unchanged.
 
 Shared rule text (MCP tool descriptions, API copy, site footnote):
 
-> Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last
+> Close means Closari's settlement price: the Chainlink price at the bell, usually within 0.5% of the exchange's closing
+> print (up to 1.37% off on Base so far). It is the last
 > Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token
 > terms; it is not the exchange's closing print. Trading ends at each market's haltTs, when the US market opens
 > on that day (9:30 ET); the result follows after the close. The market is voided if a strike or range edge lies within 0.5% of the settlement price;
@@ -1294,7 +1307,7 @@ reference follows the same reasoning (C32): it is the feed's latest round, used 
 **Against official closes.** The last round at or before 16:00, against the official close times today's multiplier,
 over 1,410 token-days: median |difference| 17 bps, 95th percentile 48, 99th 63, largest 76. 56 token-days exceed
 50 bps; 24 of them are SPY, whose figure is inflated because its multiplier rose during the period and today's value
-was used. Without SPY: 32 of 1,298 (2.5%), largest 74 bps. This is why the copy says "accurate to ±0.5%" for the
+was used. Without SPY: 32 of 1,298 (2.5%), largest 74 bps. This is why the copy said "accurate to ±0.5%" until 2026-12-26 for the
 price at the bell and never calls it the official close.
 
 The measurement is done, so it is not a launch gate. The replay reports the residual whenever a share-price file is
@@ -1472,11 +1485,12 @@ commit is pinned (M8 D2, D45).
   round search, which works in proxy phases, would not match the stored rounds. `setAsset` rejects it by the proxy
   shape (C16; `phaseId()` and `aggregator()` non-zero, `phaseAggregators(phaseId()) == aggregator()`), and the D10
   feed check repeats the test.
-- **Precision.** The price is accurate to about ±0.5% of the market at the bell, not the official close. On 2.5% of
-  token-days (SPY excluded) the gap to the official close exceeded 0.5%, at most 0.76%; a market can then resolve
-  differently from the official close when its strike lies between the two. Disclosed in the copy; precise
-  settlement needs a new contract (C30).
-- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the C13 template, and more with a strike at the price.
+- **Precision.** The price is usually within 0.5% of the official close, and it is not that close. The gap to the
+  official close exceeded 0.5% on 2.5% of token-days on the old chain (SPY excluded), at most 0.76%, and on Base for the six
+  launch stocks on 7 of 570, at most 1.37%. A market can then resolve differently from the official close when its strike
+  lies between the two; none of the 570 did (`docs/measurements/2026-12-25-base-feeds.md`). Disclosed in the copy; precise settlement needs a new contract (C30).
+- **More voids.** About 6% of ABOVE and 25% of RANGE markets void at the C13 template, and more with a strike at the price: 92
+  of 566 markets of the six launch stocks on Base, 16.3% (`docs/measurements/2026-12-25-base-feeds.md`).
   Voids pay void prices, not cost. Since C36 the halt is hours before the bell. A tie is then not certain while the market trades, but it can be likely: with the stock on a
   strike at 9:29 ET the chance is about 13% to 17% for NVDA and 38% to 48% for SPY (a rough normal model, internal audit
   of 2026-12-23). Since C43 a tie pays the opening prices, so pushing the last hour's price wins nothing on one. What stays
