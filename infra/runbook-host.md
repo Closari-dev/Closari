@@ -1,6 +1,6 @@
 # Host runbook
 
-What is done on the server for the launch. **Closari's mainnet is Base (chain 8453), and its coin is USDC**: since 25 December 2026, when nothing had been deployed on Robinhood Chain (4663) yet. The scripts refuse whatever is left of the old chain, and name it. The days below are those of the launch on Monday 2026-12-28; if it moves, they move with it. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
+What is done on the server for the launch. **Closari's mainnet is Base (chain 8453), and its coin is USDC**: since 25 December 2026, when nothing had been deployed on Robinhood Chain (4663) yet. The scripts refuse whatever is left of the old chain, and name it. The launch is planned for Wednesday 2026-12-30 or Thursday 2026-12-31, with six stocks (NVDA, TSLA, AMZN, GOOGL, INTC and MSTR) at 2 USDC a market. **"The eve" is the day before the launch day,** as in the launch runbook. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
 
 New York is UTC-5 on these days. `<host>` is the server as ssh knows it, `<domain>` the site's name. On the server, once for each terminal:
 
@@ -27,19 +27,21 @@ The order is fixed: **the contracts, then the views of the stocks, then the setu
 
 | ET | UTC | What | Who |
 | --- | --- | --- | --- |
-| Thu 24 or Fri 25 | | Steps 1 to 6, beside the running test network. Not on Thursday 12:55 to 15:30 ET (17:55 to 20:30 UTC): the test network settles its early close | host |
+| Before the eve | | Steps 1 to 6, beside the running test network. Not between 15:50 and 16:30 ET on a trading day: the test network settles then | host |
 | after step 3 | | **A.** The addresses of the keeper and the relayer go into the launch manifest and to whoever sends the ETH | host → launch |
-| by Sat 26 evening | | ETH is in both wallets. The commit to launch is final and green | user, launch |
-| Sun 27, after the deploy, the views and `launch:docs` | after 15:00 | **B.** The commit with `8453.json` and the views, and the site build, come to the host: step 7 | launch → host |
-| Sun, after the money is in the pool | | Steps 8 to 10: the switch | host |
-| Sun, after step 10 | | **C.** `"health":"ok"` lets the launch go on: the guardian resumes listing | host → launch |
-| **Sun 20:00** | **Mon 01:00** | The feeds write again. By 20:20 ET three markets are listed: [step 11](#11-sunday-2000-et-the-opening-listing) | host watches |
-| **Mon 08:30** | **Mon 13:30** | The last moment to list Monday | |
-| Mon 09:30 | Mon 14:30 | Trading ends | |
-| Mon 16:05 | Mon 21:05 | The keeper settles: [step 12](#12-monday) | host watches |
-| Mon 21:30 | Tue 02:30 | The nightly backup | |
+| by the evening before the eve | | ETH is in both wallets. The commit to launch is final and green | user, launch |
+| Eve, after the deploy, the views and `launch:docs` | from 15:00 | **B.** The commit with `8453.json` and the views, and the site build, come to the host: step 7 | launch → host |
+| Eve, after the money is in the pool | | Steps 8 to 10: the switch | host |
+| Eve, after step 10 | | **C.** `"health":"ok"` lets the launch go on: the guardian resumes listing | host → launch |
+| **Eve 16:00** | **21:00** | The bell. By 16:20 ET six markets are listed: [step 11](#11-the-eve-1600-et-the-opening-listing) | host watches |
+| **08:30** | **13:30** | The last moment to list the launch day | |
+| 09:30 | 14:30 | Trading ends | |
+| 16:05 | 21:05 | The keeper settles: [step 12](#12-the-launch-day) | host watches |
+| 21:30 | 02:30 | The nightly backup | |
 
-## Thursday or Friday, beside the test network
+**When the launch day is a Monday,** the eve is a Sunday, and the opening listing comes at 20:00 ET, when the feeds write again after the weekend.
+
+## Before the eve, beside the test network
 
 Before step 1: `free -m` shows at least 1,000 MB under "available", and `df -h /` at least 10 GB. Base makes five blocks a second, 432,000 a day, and the disk hardly notices: the indexer keeps the last 90,000 only (9,000 rows, 5 MB, however long it runs), and its log takes about 21 MB a day. The backups do not grow with the blocks either, only with trades. The mainnet database runs beside the test network's from step 3 on, with 512 MB at most.
 
@@ -88,7 +90,7 @@ Two new files in the home folder, and nothing else yet:
     git clone https://github.com/Closari-dev/Closari.git /opt/closari-mainnet/repo && cd /opt/closari-mainnet/repo && git checkout <commit> && bun install --frozen-lockfile --ignore-scripts
     install -m 755 "$(readlink -f "$(command -v bun)")" /opt/closari-mainnet/bin/bun && /opt/closari-mainnet/bin/bun --version
 
-*Good:* the version that `.bun-version` names. The commit can still change until Saturday: step 7 brings the final one.
+*Good:* the version that `.bun-version` names. The commit can still change until the eve: step 7 brings the final one.
 
 ### 3. Prepare, and point A
 
@@ -117,7 +119,7 @@ Then the country map, which mainnet's locations need. It fetches one file of 5 M
       set_env keeper TX_RPC secondary; set_env keeper TICK_SECONDS 15; set_env keeper MIN_BALANCE_WEI 1000000000000000; set_env keeper BOUNTY_CLAIM_MIN 500000
       set_env api RPC_URL https://mainnet.base.org; set_env api RPC_MAX_PER_SECOND 20; set_env api GEOFENCE_MODE strict
       set_env api RELAY_DAILY_GAS_WEI 500000000000000; set_env api RELAY_MIN_BALANCE_WEI 200000000000000
-      set_env api RELAY_MIN_GROSS 250000; set_env api POOL_MIN_DEPOSIT 12000000'
+      set_env api RELAY_MIN_GROSS 150000; set_env api POOL_MIN_DEPOSIT 12000000'
 
 It prints nothing. `RPC_URL_SECONDARY` of the indexer and the keeper is the registered node's, which its owner enters (step 4). The two gas keys stay, and so do their addresses: they are the same on every chain. ETH that was sent to them on another chain does not count here.
 
@@ -137,7 +139,7 @@ Yours, with `sudoedit /etc/closari/<file>.env`:
 | `indexer`, `keeper` | `RPC_URL_SECONDARY` | the registered node, entered by its owner: below. To start without one: `https://mainnet.base.org` |
 | `keeper` | `TX_RPC` | `secondary`, already there: its nonce, its sends and the receipts go through the second node, and through the first only when that one is silent. publicnode refuses to say anything about a transaction that it does not know yet |
 | `api` | `RPC_URL` | `https://mainnet.base.org`, already there, **never the registered node**: visitors make the API read, and could use up what settling needs. What a refusal looks like: after ten seconds quotes and trade builds answer `UPSTREAM_RPC` (502), relays too, `/v1/status` says `headOld`, and markets, prices and history go on |
-| `indexer` | `LAUNCH_DATE` | `2026-12-28` |
+| `indexer` | `LAUNCH_DATE` | the manifest's `launchDate` |
 | `indexer` | `TIMELOCK_FINAL_DELAY_BY` | the manifest's `finalDelayBy` |
 | `mcp` | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,<domain>` |
 | `backup` | `BACKUP_TARGET` | `<user>@<backup host>:./`. Without another host: nothing here, `allow-fetch.sh` writes `pull` in step 6 |
@@ -181,7 +183,7 @@ Then the user's own terminal. It asks for the webhook's address, the public back
 
     for a in <keeper> <relayer>; do /opt/closari/toolchain/foundry/bin/cast balance --ether $a --rpc-url https://mainnet.base.org; done
 
-*Good:* 0.003 and 0.001, or the new amounts, by Saturday evening. Below `MIN_BALANCE_WEI` (0.001) for the keeper or `RELAY_MIN_BALANCE_WEI` (0.0002) for the relayer the services' own checks stop the switch.
+*Good:* 0.003 and 0.001, or the new amounts, by the evening before the eve. Below `MIN_BALANCE_WEI` (0.001) for the keeper or `RELAY_MIN_BALANCE_WEI` (0.0002) for the relayer the services' own checks stop the switch.
 
 ### 6. The backup, and what is still missing
 
@@ -219,7 +221,7 @@ Then both kinds, and the timers:
       MISSING  keeper.env names the deployed factory
       MISSING  keeper.env starts at the deployment's block
       MISSING  keeper.env has the views of the record as TOKENS, not the stock tokens themselves
-## Sunday
+## The eve
 
 ### 7. Point B: the contracts' record and the site
 
@@ -238,7 +240,7 @@ On the computer that deployed, in a checkout of the same commit, after `launch:p
     sha256sum ~/closari-8453.tar
     cd /opt/closari-mainnet/repo && { [ ! -e apps/site/dist ] || sudo mv apps/site/dist apps/site/dist.$(date +%s); } && sudo tar -xf ~/closari-8453.tar --no-same-owner && sudo $H/prepare-mainnet.sh
 
-*Good:* the same sum on both computers, "factory 0x..., block ..." with the same factory, three lines with a view and its token, and the two addresses of step 3 again. **Compare each token with Coinbase's own list:** only the address says that a token is Coinbase's, name and symbol can be copied. No line "CHANGE in ...". The test network's site is untouched: this one is in `/var/www/closari-mainnet`.
+*Good:* the same sum on both computers, "factory 0x..., block ..." with the same factory, six lines with a view and its token, and the two addresses of step 3 again. **Compare each token with Coinbase's own list:** only the address says that a token is Coinbase's, name and symbol can be copied. No line "CHANGE in ...". The test network's site is untouched: this one is in `/var/www/closari-mainnet`.
 
 ### 8. Nothing is missing
 
@@ -275,32 +277,34 @@ The user looks at the outside service: both checks are up, with a signal less th
 
 **Point C:** `"health":"ok"` goes to the launch, whose guardian now resumes listing. The user starts the uptime check: `https://<domain>/api/v1/status` contains `"health":"ok"`, asked every minute, or as often as the provider's plan allows (`infra/README.md`, "The check from outside").
 
-### 11. Sunday 20:00 ET, the opening listing
+### 11. The eve, 16:00 ET: the opening listing
 
-20:00 ET is 01:00 UTC on Monday.
+16:00 ET is 21:00 UTC. If listing is resumed later, the keeper lists within minutes of that.
 
     sudo journalctl -u closari-mainnet-keeper -o cat -f | grep -E 'feeds rest|listDay|poolTooSmall|"level":"error"'
 
-*Good:* before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and no alert. By 20:20 ET three times "listDay sent". Then, from another computer, one market for each stock:
+*Good:* by 16:20 ET six times "listDay sent", and no alert. Then, from another computer, one market for each stock:
 
-    curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 1 NVDA, 1 PLTR, 1 TSLA
+    curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 1 AMZN, 1 GOOGL, 1 INTC, 1 MSTR, 1 NVDA, 1 TSLA
 
-*Otherwise:* the last moment is Monday 08:30 ET (13:30 UTC). The keeper tries again every ten minutes at the latest, and what it says about the refusal is under [When a step fails](#when-a-step-fails).
+*When the eve is a Sunday,* at 20:00 ET instead. Before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and by 20:20 ET the six listings.
 
-### 12. Monday
+*Otherwise:* the last moment is 08:30 ET (13:30 UTC) on the launch day. The keeper tries again every ten minutes at the latest, and what it says about the refusal is under [When a step fails](#when-a-step-fails).
+
+### 12. The launch day
 
 | ET | UTC | What to see |
 | --- | --- | --- |
 | 09:30 | 14:30 | The site takes no more trades |
-| 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", three times each; "distribute sent" for every market with fees; three "sweep sent"; then three "listDay sent" for Tuesday |
+| 16:05 to 16:20 | 21:05 to 21:20 | In the keeper's log: "settleClose sent" and "settle sent", six times each; "distribute sent" for every market with fees; six "sweep sent"; **only then** six "listDay sent" for the next day: both days at once would need 120 USDC in the pool |
 | 16:10 | 21:10 | No alert `lateSettlement`. If it comes: anybody can settle until 18:00 ET (23:00 UTC), `infra/runbook-launch.md` |
-| 21:30 | Tue 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
+| 21:30 | 02:30 | `cat /var/lib/closari-backup/last-success` shows the night's backup |
 
 **Before every session, at 20:15 ET the evening before and at 06:30 ET: do the feeds write?** From any checkout:
 
     RPC_URL=https://base-rpc.publicnode.com bun run apps/keeper/scripts/feed-silence.ts
 
-*Good:* "ok" for each stock. `SILENT` means no round since 15:45 ET of the last session (12:45 after an early close). If it stays so, the day ends without a price (`STALE`). Whoever sees that early can push the average that a void pays, with up to 2.58 USDC of the pool in each market. But silence alone proves nothing: a feed writes when the price is 0.5% away from its last round, or after 24 hours, and before that a quiet one looks the same.
+*Good:* "ok" for each stock. `SILENT` means no round since 15:45 ET of the last session (12:45 after an early close). If it stays so, the day ends without a price (`STALE`). Whoever sees that early can push the average that a void pays, with up to 1.7 USDC of the pool in each market. But silence alone proves nothing: a feed writes when the price is 0.5% away from its last round, or after 24 hours, and before that a quiet one looks the same.
 
 So one rule decides, and not a judgement, because the guardian belongs to the team whose money is in the pool:
 
@@ -316,11 +320,11 @@ At 20:15 ET the answer may be "between them" and at 06:30 "outside": then it is 
 
     Feed of <stock> stopped: last round <price> at <time> ET, last trade on nasdaq.com <price> at <time> ET, more than 0.5% away; seen at <time> ET
 
-There is no alert for this, because no rule could tell the two apart in time: `feedStale` comes only during the session, when trading has ended. In the 34 sessions from 3 November to 21 December, NVDA, TSLA and PLTR were never silent at 04:00 ET or later. Quieter stocks were, on up to 4 mornings of 33, and none of those days ended as `STALE`.
+There is no alert for this, because no rule could tell the two apart in time: `feedStale` comes only during the session, when trading has ended. **`SILENT` is normal on Base, and most of all in the evening.** In 98 sessions from August to 23 December 2026 at least one of the six was silent at 20:15 ET on 61 evenings, at 06:30 ET on 17 mornings and at 07:15 ET on 13. In the morning it was AMZN or GOOGL on about every twelfth, NVDA or TSLA hardly ever, and INTC or MSTR never. None of those days ended as `STALE`. So expect to look up a price on about one morning in six.
 
 **Alerts that are expected**
 
-- No alert, but about every third day a line "a market ended in its tie band and is void" in the keeper's log: a price ended so close to the strike that nobody can say on which side. That market is void and pays every share its opening price. Nothing is to be done.
+- No alert, but on most days, about once a day with six stocks, a line "a market ended in its tie band and is void" in the keeper's log: a price ended so close to the strike that nobody can say on which side. That market is void and pays every share its opening price. Nothing is to be done.
 - `timelockProposed` (critical), whenever the team changes a setting. Compare it with what was announced.
 - `balance` (critical), when the keeper's wallet is down to `MIN_BALANCE_WEI` (0.001 ETH): it goes on settling, sweeping and listing, and pays no claims until somebody sends ETH **on Base**. To be measured: by our tests a day with three markets costs 0.000026 ETH at Base's usual 0.005 gwei, and 0.0003 on an expensive day, so 0.003 ETH reach this alert after about 75 usual days. Each claim it pays is at least 0.10 USDC (`CLAIM_MIN`).
 - `balance:queue` (critical): the withdrawals that wait for this evening will cost more gas money than the keeper has for them. **Send 0.002 ETH to the keeper before 16:00 ET**, and at the latest before 08:30 ET the next morning: until they are paid out no day can be listed. Settling is safe all the same, the queue never takes the last half of `MIN_BALANCE_WEI` (0.0005 ETH).
@@ -328,7 +332,7 @@ There is no alert for this, because no rule could tell the two apart in time: `f
 - `multiplierChanged` (critical): a stock's multiplier rose or fell after its day was listed, on Base at once and unannounced. The day is void and pays the opening prices. The alert says what to do: usually a payment day is missing in `left-out.ts`.
 - `daySkipNeeded` (warn): a day on the list of left-out days is near. Our keeper does not list it, but anybody else can: the guardian skips it (`infra/runbook-launch.md`, "Days to leave out").
 - `depositCapSet` (warn), when the cap of the pool was changed through the timelock, and `depositsClosed` (critical, once), when the guardian closed the way in. Was it the team? If not, somebody else has a key.
-- `poolTooSmall` (critical), in an evening after some weeks: the pool has fallen below 60 USDC, and a market of 3 USDC finds no room. Better before that: below 69 USDC one more bad day would do it. Top it up to 100 USDC the same evening (`infra/runbook-launch.md`, "The pool's level"); the keeper lists within ten minutes.
+- `poolTooSmall` (critical), in an evening after some weeks: a market finds no room in the pool. Below 60 USDC not every stock can be listed, below 40 none. Better before that: below 72 USDC one more bad day would do it. Top it up to 100 USDC the same evening (`infra/runbook-launch.md`, "The pool's level"); the keeper lists within ten minutes.
 
 Everything else has a row in `infra/README.md`, "Alerts".
 
@@ -337,7 +341,7 @@ Everything else has a row in `infra/README.md`, "Alerts".
 - **Way in:** the guardian closes it at once with `launch:batch --close-deposits` (`infra/runbook-launch.md`), for example when a bug is suspected. A proposal that sets the cap and still waits in the timelock would open it again when it is executed. The tool puts its cancellation into the same file, or says that it needs a second one: sign that one too.
 - **Way out:** nobody can close it, and nobody on this host has to do anything for `withdrawInstant` (0.25% fee, any amount that the free money of the pool covers; when all markets are swept that is all of it, less what the queue waits for). A queued withdrawal (from 10 USDC on, no fee) is paid by the keeper in the evening after the last sweep, before it lists the next day: in its log "processQueue sent". If the keeper stands still, anybody can call `processQueue` on the pool.
 - **1,000 withdrawals in one evening** are about 0.00023 ETH and some minutes at the usual price, and 0.0024 on an expensive day (to be measured). Then the keeper's 0.003 ETH carry one such evening.
-- **If the pool falls below 60 USDC** because others have left, the treasury's deposit is never limited by the cap.
+- **If the pool falls below 72 USDC** because others have left, the treasury's deposit is never limited by the cap.
 
 **Nobody else does the keeper's work.** The bounties of the opening weeks (0.02, 0.01 and 0.01 USDC) do not pay an outsider for the gas and the trouble. If the keeper stops, nobody lists the next day, and nobody may settle this one: after 2 hours it can only be voided. So `lateSettlement`, `nextDayUnlisted` and a silent heartbeat are a matter of minutes, not of the next morning. By hand, from any account with a little ETH: `settleClose` and `listDay`, `infra/runbook-launch.md`.
 
@@ -362,6 +366,8 @@ In this order, because the migrations can take rights away that an older API sti
     sudo systemctl restart closari-mainnet-indexer && sudo systemctl start closari-mainnet-api closari-mainnet-mcp && sudo systemctl restart closari-mainnet-keeper
 
 *Good:* `prepare-mainnet.sh` ends with "== Done" (it refuses while the API runs), and `/api/v1/status` starts with `"health":"ok"` within five minutes. Not between 15:50 and 16:30 ET on a trading day: the keeper settles then.
+
+**When a stock is added** (PLTR in January, `infra/runbook-launch.md`, step 8): the same, with the commit made after `launch:docs` and a new site build as in step 7. `prepare-mainnet.sh` then writes the new view into `TOKENS`. Do it before the owner's change takes effect: a stock that is on the list and missing in `TOKENS` is not listed by our keeper.
 
 ## When a step fails
 
@@ -399,7 +405,9 @@ In this order, because the migrations can take rights away that an older API sti
 | 10 | `health` is `headOld` or `indexOld` | The primary RPC stands still, or the indexer does not get on: its log |
 | 10 | A check of the outside service gets no signal | `sudo journalctl -u closari-mainnet-indexer -u closari-mainnet-keeper -o cat \| grep heartbeat`. No line: the address is another one than the check's, or it was never entered (step 4 again, then restart the two) |
 | Any time | The outside service writes that a check is down | `sudo systemctl status closari-mainnet-indexer closari-mainnet-keeper`, then the log of the one that is named. Until the indexer runs again nobody watches the timelock: look at its proposals in the explorer |
-| 11 | `ReferenceStale` after 20:20 ET | The feeds have not written yet. Wait; after an hour look at the feed in the explorer |
+| 11 | `TooEarly` | The bell of the eve has not rung. The keeper tries again by itself |
+| 11 | `ReferenceStale` after 20:20 ET on a Sunday | The feeds have not written yet. Wait; after an hour look at the feed in the explorer |
 | 11 | `ListingIsPaused` | The guardian has not resumed listing |
 | 11 | `poolTooSmall` | The pool holds less than planned: `infra/runbook-launch.md`, step 5 |
+| 12, every evening | One stock does not settle, and no stock at all gets its next day: `lateSettlement`, then "listDay retry" with `SweepsPending` for the others | That is the contracts' rule: while a market that was traded is not swept, nobody can list anything. The keeper goes on trying. Until 18:00 ET anybody can settle the stock by hand (`infra/runbook-launch.md`), if its feed has a price. After 18:00 ET (two hours after the bell) anybody can void the day; the keeper does that by itself, sweeps, and lists the next day of every stock. So look at 18:15 ET: "voidExpired sent", then "listDay sent" for each stock. If not, the keeper's log says why, and there is time until 08:30 ET |
 | 12 | A unit restarts again and again | `sudo journalctl -u closari-mainnet-<name> -n 50 -o cat`. A setting that was changed takes effect with `sudo systemctl restart closari-mainnet-<name>` |

@@ -18,9 +18,13 @@ SYS=/tmp/units     # one file per unit; its content is "active" or "inactive"
 BIN=/tmp/bin
 SECRET=5ecretValue0123456789
 FACTORY=0x1111111111111111111111111111111111111111
-VIEW1=0xAaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-VIEW2=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-VIEW3=0xcccccccccccccccccccccccccccccccccccccccc
+# The stocks of core's list, however many they are, each with a made-up view: 0xAA...01, 0xAA...02 and so on.
+mapfile -t TICKERS < <(sed -nE 's/^ +ticker: "([A-Z0-9.]+)",$/\1/p' "$SRC/../../../packages/core/src/chain.ts")
+VIEWS=()
+for i in "${!TICKERS[@]}"; do VIEWS+=("$(printf '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%02d' $((i + 1)))"); done
+VIEW1=${VIEWS[0]}
+LAST=${TICKERS[-1]}
+TOKENS=$(IFS=,; echo "${VIEWS[*]}")
 passed=0
 failed=0
 
@@ -155,7 +159,7 @@ fresh_host() {
 }
 # What the operator brings: the checkout, Bun and the site build.
 checkout() {
-  local r=/opt/closari-mainnet/repo s
+  local r=/opt/closari-mainnet/repo s i views=
   mkdir -p "$r/.git" "$r/node_modules" "$r/contracts/deployments" "$r/apps/site/dist/assets" /opt/closari-mainnet/bin "$r/infra/shared-host"
   cp -r "$SRC" "$r/infra/shared-host/"
   cp -r "$SRC/../../postgres-init" "$r/infra/"
@@ -186,10 +190,13 @@ E
   echo '// days' >"$r/packages/core/src/calendar/left-out.ts"
   echo 'import { leftOut } from "@closari/core";' >"$r/apps/keeper/src/keeper.ts"
   # As launch:docs leaves it: the views of the record are in core's list.
-  sed -E "/ticker: \"NVDA\"/,/view:/s/view: null/view: \"$VIEW1\"/; /ticker: \"TSLA\"/,/view:/s/view: null/view: \"$VIEW2\"/; /ticker: \"PLTR\"/,/view:/s/view: null/view: \"$VIEW3\"/" \
-    "$SRC/../../../packages/core/src/chain.ts" >"$r/packages/core/src/chain.ts"
-  printf '{\n "chainId": 8453,\n "addresses": {"factory": "%s"},\n "views": {\n  "NVDA": "%s",\n  "TSLA": "%s",\n  "PLTR": "%s"\n },\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
-    "$FACTORY" "$VIEW1" "$VIEW2" "$VIEW3" 0 >"$r/contracts/deployments/8453.json"
+  cp "$SRC/../../../packages/core/src/chain.ts" "$r/packages/core/src/chain.ts"
+  for i in "${!TICKERS[@]}"; do
+    sed -i -E "/ticker: \"${TICKERS[$i]}\"/,/view:/s/view: null/view: \"${VIEWS[$i]}\"/" "$r/packages/core/src/chain.ts"
+    views+=${views:+$',\n'}"  \"${TICKERS[$i]}\": \"${VIEWS[$i]}\""
+  done
+  printf '{\n "chainId": 8453,\n "addresses": {"factory": "%s"},\n "views": {\n%s\n },\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
+    "$FACTORY" "$views" 0 >"$r/contracts/deployments/8453.json"
   HERE=$r/infra/shared-host/production
 }
 fill_env() {
@@ -263,7 +270,7 @@ ok "only the API gets the relayer's key" $?
 [ "$(grep -c '^FACTORY_ADDRESS=' $E/keeper.env)" = 1 ] && grep -qx "FACTORY_ADDRESS=$FACTORY" $E/keeper.env
 ok "the factory's address is written once, and is not its transaction" $?
 grep -qx START_BLOCK=777 $E/indexer.env; ok "START_BLOCK is the deploy's block, not staking's" $?
-grep -qx "TOKENS=$VIEW1,$VIEW2,$VIEW3" $E/keeper.env; ok "TOKENS are the views of the record" $?
+[ ${#TICKERS[@]} -ge 3 ] && grep -qx "TOKENS=$TOKENS" $E/keeper.env; ok "TOKENS are the views of the record, one for each stock of core's list" $?
 has "each view is shown beside Coinbase's token" "NVDA   view $VIEW1   token 0xb20000000000000000000078ee7ce2fE4908108C"
 hasnt "nothing of the old chain is found on a fresh host" "CHANGE in"
 pw=$(cat $E/postgres/api)
@@ -326,7 +333,7 @@ ok "prepare ends well on a host of the old chain" "$CODE"
 has "it names the settings to change" "CHANGE in /etc/closari/keeper.env, a node of Robinhood Chain where one of Base belongs: RPC_URL RPC_URL_SECONDARY"
 hasnt "and none of a file that is right" "CHANGE in /etc/closari/api.env"
 hasnt "without a value" "$SECRET"
-grep -qx "TOKENS=$VIEW1,$VIEW2,$VIEW3" $E/keeper.env; ok "the old stocks are replaced by the views" $?
+grep -qx "TOKENS=$TOKENS" $E/keeper.env; ok "the old stocks are replaced by the views" $?
 grep -qx "KEEPER_PRIVATE_KEY=$k" $E/keeper.env; ok "the key stays" $?
 D=/opt/closari-mainnet/repo/contracts/deployments
 CORE=/opt/closari-mainnet/repo/packages/core/src/chain.ts
@@ -350,10 +357,10 @@ checkout
 cp "$SRC/../../../packages/core/src/chain.ts" $CORE
 prepare_refuses "core's list without the views" "the record's views are the ones in packages/core/src/chain.ts"
 checkout
-sed -i "s/$VIEW2/0xdddddddddddddddddddddddddddddddddddddddd/" $D/8453.json
+sed -i "s/$VIEW1/0xdddddddddddddddddddddddddddddddddddddddd/" $D/8453.json
 prepare_refuses "another view in the record than in core's list" "the record's views are the ones in packages/core/src/chain.ts"
 checkout
-sed -i "/\"PLTR\"/d; s/\"$VIEW2\",/\"$VIEW2\"/" $D/8453.json
+sed -i "/\"$LAST\"/d; s/\"${VIEWS[-2]}\",/\"${VIEWS[-2]}\"/" $D/8453.json
 prepare_refuses "a stock in core's list that the record lacks" "the record's views are the ones in packages/core/src/chain.ts"
 checkout
 touch /tmp/site-of-old-chain
@@ -582,7 +589,7 @@ sed -i 's|^RELAY_ENABLED=.*|RELAY_ENABLED=false|; s|^RPC_URL=.*|RPC_URL=https://
 run_script switch-to-mainnet.sh '' --dry-run
 hasnt "neither is refused" "MISSING"
 refuses "Coinbase's tokens as TOKENS" "keeper.env has the views of the record as TOKENS" sed -i 's/^TOKENS=.*/TOKENS=0xb20000000000000000000078ee7ce2fE4908108C/' $E/keeper.env
-refuses "core's list without a view" "packages/core/src/chain.ts" sed -i "s/\"$VIEW3\"/null/" $R/packages/core/src/chain.ts
+refuses "core's list without a view" "packages/core/src/chain.ts" sed -i "s/\"${VIEWS[-1]}\"/null/" $R/packages/core/src/chain.ts
 refuses "a keeper without the rule for left-out days" "keeper leaves out dividend payment days" rm $R/apps/keeper/src/keeper.ts
 refuses "a site build of the old chain" "that build is for Base" touch /tmp/site-of-old-chain
 refuses "a site that is not the checkout's" "the site and its headers are the checkout's build" sh -c 'echo more >>/var/www/closari-mainnet/index.html'

@@ -20,8 +20,10 @@ HERE=$REPO/infra/shared-host/production
 RPC_PORT=18999
 WEB_PORT=18680
 FACTORY=0x00000000000000000000000000000000000000f0
-# The views of NVDA, TSLA and PLTR; rehearsal-rpc.ts knows which stock token stands behind each.
-VIEWS=(0x00000000000000000000000000000000000000d1 0x00000000000000000000000000000000000000d2 0x00000000000000000000000000000000000000d3)
+# A view for each stock of core's list, in its order; rehearsal-rpc.ts knows which stock token stands behind each.
+mapfile -t TICKERS < <(sed -nE 's/^ +ticker: "([A-Z0-9.]+)",$/\1/p' "$SRC/packages/core/src/chain.ts")
+VIEWS=()
+for i in "${!TICKERS[@]}"; do VIEWS+=("$(printf '0x%040x' $((0xd1 + i)))"); done
 UNITS=(closari-mainnet-indexer closari-mainnet-api closari-mainnet-mcp closari-mainnet-keeper)
 step() { printf '\n######## %s\n' "$*"; }
 fail() { echo "FAIL: $*"; exit 1; }
@@ -44,10 +46,12 @@ sudo install -d -o "$(id -un)" "$MAIN" "$MAIN/bin"
 git clone --quiet --no-local "$SRC" "$REPO"
 install -m 755 "$(readlink -f "$(command -v bun)")" "$MAIN/bin/bun"
 (cd "$REPO" && bun install --frozen-lockfile --ignore-scripts)
-printf '{\n  "chainId": 8453,\n  "addresses": {\n    "factory": "%s"\n  },\n  "views": {\n    "NVDA": "%s",\n    "TSLA": "%s",\n    "PLTR": "%s"\n  },\n  "block": 900,\n  "staking": null\n}\n' \
-  "$FACTORY" "${VIEWS[@]}" >"$REPO/contracts/deployments/8453.json"
+views=
+for i in "${!TICKERS[@]}"; do views+=${views:+$',\n'}"    \"${TICKERS[$i]}\": \"${VIEWS[$i]}\""; done
+printf '{\n  "chainId": 8453,\n  "addresses": {\n    "factory": "%s"\n  },\n  "views": {\n%s\n  },\n  "block": 900,\n  "staking": null\n}\n' \
+  "$FACTORY" "$views" >"$REPO/contracts/deployments/8453.json"
 # What launch:docs and the commit after it do: core's list gets the views. The switch refuses a checkout with local changes.
-for i in 0 1 2; do
+for i in "${!TICKERS[@]}"; do
   sed -i "0,/view: null/s//view: \"${VIEWS[$i]}\"/" "$REPO/packages/core/src/chain.ts"
 done
 git -C "$REPO" -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit --quiet -am "the views"
