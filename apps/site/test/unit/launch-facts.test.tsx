@@ -63,6 +63,11 @@ test("the launch's values on the site are the launch manifest's", () => {
   expect(launch.tickers).toEqual(Object.keys(assets));
   for (const a of Object.values(assets)) expect(Number(a.budgetAbove) / 1e6).toBe(launch.budget);
   expect(manifest.template).toEqual({ strikeBps: [0], edgeBps: [] });
+  for (const [ticker, a] of Object.entries(assets))
+    expect([ticker, a.tickPrice8 / 1e8]).toEqual([
+      ticker,
+      launch.fine.includes(ticker) ? launch.fineTick : launch.tick,
+    ]);
   expect(Number(pool.openingAmount) / 1e6).toBe(launch.pool);
   expect(pool.limits.maxReservedBps / 100).toBe(launch.allPct);
   expect(pool.limits.maxBudgetBps / 100).toBe(launch.onePct);

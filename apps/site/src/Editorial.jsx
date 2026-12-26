@@ -115,7 +115,7 @@ function Markets({ route }) {
               <img
                 className="issuer-sculpture"
                 src={a.sculpture}
-                alt={a.issuer + " logo"}
+                alt={a.issuer + (a.drawn ? ", its ticker in relief" : " logo")}
                 width={720}
                 height={720}
                 loading={a.index < 3 ? "eager" : "lazy"}

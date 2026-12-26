@@ -34,8 +34,8 @@ within 0.5% of the exchange's closing price. Each winning share pays **1 USDC**.
 
 | | |
 |---|---|
-| **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA and PLTR (NVDAc, TSLAc and PLTRc). Closari reads their price and multiplier only. The paper terminal also shows SPY, QQQ, AAPL, META, AMZN, MSFT, GOOGL, AMD and MU |
-| **Markets per day** | At launch one for each of NVDA, TSLA and PLTR: does the token close above its price at listing, rounded to 0.50? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
+| **Underlying** | Tokenized stocks that Coinbase issues on Base. At launch: NVDA, TSLA, AMZN, GOOGL, INTC and MSTR (as NVDAc, TSLAc and so on). Closari reads their price and multiplier only. The paper terminal has a list of its own: twelve stocks and funds |
+| **Markets per day** | At launch one for each of the six stocks: does the token close above its price at listing, rounded to 0.50, or to 0.10 for INTC and MSTR? The contracts can also list more strikes and a range ladder; the paper terminal shows that larger template, with 7 markets per token |
 | **Size at launch** | A pool of 100 USDC from the team, open to others up to a cap, and 2 USDC for each market. That is a small first launch: small trades only |
 | **Trading** | Around the clock from listing until **9:30 ET**, when the US market opens on that day. The result comes after the close: the bell is at **16:00 ET** and settlement opens at **16:05 ET** |
 | **Price** | Each outcome trades from 0.001 to 0.999 USDC. The price is the market's **implied chance** |
@@ -73,7 +73,7 @@ to every strike.
 | Minutes later | Markets resolve or void, and winning shares become claimable at 1 USDC each. The keeper pays claims of 0.10 USDC or more by itself, as long as its gas money lasts. A smaller claim stays yours: claim it yourself at any time. |
 
 **What "close" means here.** Closari's close is **its own settlement price**: the Chainlink price at the bell,
-usually within 0.5% of the exchange's closing price (up to 0.76% off on Base so far). It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
+usually within 0.5% of the exchange's closing price (up to 1.37% off on Base so far). It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on
 early-close days), in token terms. It is _not_ the exchange's closing print. It can differ from the number quoted in
 the news, usually by less than 0.5%, because the feed writes a new round only when the price moves 0.5%, or once a
 day.
