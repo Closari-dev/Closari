@@ -21,10 +21,26 @@ contract AllowListForkTest is BaseFork {
         list = new StockTokenAllowList(address(hub), hub.VIEW_CODEHASH(), address(this));
     }
 
+    /// @dev Each stock of the launch has its addresses, and each known stock its volatility and its strike step.
+    function test_theAssetsFileIsWhole() public onlyFork {
+        string[] memory launch = _tickers();
+        for (uint256 i; i < launch.length; ++i) {
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".assets.", launch[i])), launch[i]);
+        }
+        string[] memory known = _knownTickers();
+        assertGe(known.length, launch.length);
+        assertEq(vm.parseJsonKeys(cfg, ".volBps").length, known.length);
+        assertEq(vm.parseJsonKeys(cfg, ".tickPrice8").length, known.length);
+        for (uint256 i; i < known.length; ++i) {
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".volBps.", known[i])), known[i]);
+            assertTrue(vm.keyExistsJson(cfg, string.concat(".tickPrice8.", known[i])), known[i]);
+        }
+    }
+
     /// @dev Every B20 token has the same code hash, so the token itself is never what the list takes.
     function test_theTokensThemselvesAreRefused() public onlyFork {
         bytes32 stub = vm.parseJsonBytes32(chainCfg, ".stockToken.codeHash");
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
             address token = vm.parseJsonAddress(cfg, string.concat(".assets.", tickers[i], ".token"));
             assertEq(token.codehash, stub, tickers[i]);
@@ -49,7 +65,7 @@ contract AllowListForkTest is BaseFork {
     }
 
     function test_launchFeeds_eightDecimalsNamedAndLive() public onlyFork {
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
             AggregatorV3Interface f = AggregatorV3Interface(_feed(tickers[i]));
             assertEq(f.decimals(), 8, tickers[i]);
@@ -65,14 +81,14 @@ contract AllowListForkTest is BaseFork {
     }
 
     function test_setAsset_viewsAndRealFeeds() public onlyFork {
-        string[] memory tickers = _tickers();
+        string[] memory tickers = _knownTickers();
         for (uint256 i; i < tickers.length; ++i) {
             (, address view_) = _mockStock(hub, tickers[i]);
             list.setAsset(
                 view_,
                 IStockTokenAllowList.Asset({
                     clFeed: _feed(tickers[i]),
-                    tickPrice8: 50_000_000,
+                    tickPrice8: _tick(tickers[i]),
                     tieBandBps: 50,
                     volBps: 300,
                     budgetAbove: 3e6,

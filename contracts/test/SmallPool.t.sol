@@ -3,25 +3,26 @@ pragma solidity 0.8.28;
 
 import {HousePool} from "../src/HousePool.sol";
 import {LMSRMarket} from "../src/LMSRMarket.sol";
+import {IHousePool} from "../src/interfaces/IHousePool.sol";
 import {ILMSRMarket} from "../src/interfaces/ILMSRMarket.sol";
 import {IMarketFactory} from "../src/interfaces/IMarketFactory.sol";
 import {PriorMath} from "../src/lib/PriorMath.sol";
 import {StrikeMath} from "../src/lib/StrikeMath.sol";
 import {SmallPoolFixture} from "./utils/SmallPoolFixture.sol";
 
-/// @notice The launch of 2026-12-28 as it is configured (settlement spec C42): a pool of 100 USDG, NVDA, TSLA and PLTR
-///         with one market each on the price at listing, 3 USDG a market, bounties of cents, with the real contracts.
+/// @notice The launch as it is configured (settlement spec C42, C46): a pool of 100 USDG, six stocks with one market each on
+///         the price at listing, 2 USDG a market, bounties of cents, with the real contracts.
 contract SmallPoolTest is SmallPoolFixture {
     // ------------------------------------------------------------ a day
 
     /// List, trade a few USDG, settle, claim, distribute, sweep, take the bounties, list the next day.
     function test_launchDay() public {
         address[] memory mk = _friday();
-        assertEq(hp.reserved(), 9e6);
-        for (uint256 i; i < 3; ++i) {
+        assertEq(hp.reserved(), 12e6);
+        for (uint256 i; i < STOCKS; ++i) {
             ILMSRMarket.Config memory c = LMSRMarket(mk[i]).config();
-            assertGt(c.bWad, 4e18, "b of about 4 shares");
-            assertLt(c.bWad, 4.5e18);
+            assertGt(c.bWad, 2.7e18, "b of nearly 3 shares");
+            assertLt(c.bWad, 3e18);
         }
         LMSRMarket m = LMSRMarket(mk[0]);
         assertApproxEqAbs(m.prices()[1], 5e17, 3e16, "about even");
@@ -31,28 +32,32 @@ contract SmallPoolTest is SmallPoolFixture {
         emit log_named_uint("price after, WAD", m.prices()[1]);
         _buy(mk[0], bob, 0, 1e6);
         _buy(mk[1], bob, 0, 3e6);
-        _buy(mk[2], alice, 1, 1); // one base unit
-        assertEq(hp.tradedLiveMarkets(), 3);
+        for (uint256 i = 2; i < STOCKS; ++i) {
+            _buy(mk[i], alice, 1, 1); // one base unit
+        }
+        assertEq(hp.tradedLiveMarkets(), 6);
 
-        _settleThree(NVDA_PRICE * 102 / 100);
+        _settleAll(NVDA_PRICE * 102 / 100);
         assertEq(m.claim(alice), 2e6);
         assertEq(m.claim(bob), 0);
         assertEq(LMSRMarket(mk[1]).claim(bob), 0);
-        assertEq(LMSRMarket(mk[2]).claim(alice), 1);
-        _sweepThree(mk);
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i = 2; i < STOCKS; ++i) {
+            assertEq(LMSRMarket(mk[i]).claim(alice), 1);
+        }
+        _sweepAll(mk);
+        for (uint256 i; i < STOCKS; ++i) {
             assertEq(usdg.balanceOf(mk[i]), 0, "every market is empty to the unit");
         }
         assertEq(hp.reserved(), 0);
         assertEq(hp.sumWorst(), 0);
-        assertGe(hp.navInstant(), 91e6, "a day costs 9 USDG at most");
+        assertGe(hp.navInstant(), 88e6, "a day costs 12 USDG at most");
         assertEq(usdg.balanceOf(address(hp)), hp.freeCash());
 
         fr.claimBounty(lister);
         fr.claimBounty(keeper);
-        assertEq(usdg.balanceOf(lister), 30_000, "three listings");
-        assertEq(usdg.balanceOf(keeper), 90_000, "three closes and three batches");
-        assertEq(_listThree(MON).length, 3, "the next day lists");
+        assertEq(usdg.balanceOf(lister), 60_000, "six listings");
+        assertEq(usdg.balanceOf(keeper), 180_000, "six closes and six batches");
+        assertEq(_listAll(MON).length, 6, "the next day lists");
     }
 
     // ------------------------------------------------------------ others in the pool (C44)
@@ -80,7 +85,7 @@ contract SmallPoolTest is SmallPoolFixture {
         uint256 c = _joins(carol, 900e6);
         uint256 d = _joins(dave, 1_000e6);
         address[] memory mk = _friday();
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < STOCKS; ++i) {
             _pushTo(mk[i], alice, 1, 95e16);
         }
         assertLt(hp.navInstant(), hp.navDeposit());
@@ -97,14 +102,14 @@ contract SmallPoolTest is SmallPoolFixture {
         assertLt(got, 900e6);
         vm.prank(dave);
         hp.requestWithdraw(d, dave);
-        _settleThree(NVDA_PRICE * 105 / 100);
-        _sweepThree(mk);
+        _settleAll(NVDA_PRICE * 105 / 100);
+        _sweepAll(mk);
         worth = d * hp.navInstant() / hp.totalSupply();
         hp.processQueue(5);
         assertEq(usdg.balanceOf(dave), worth);
         assertLt(worth, 1_000e6, "a loss is shared");
-        assertGt(worth, 991e6, "and no more than the day's budgets");
-        assertGe(hp.navInstant(), 91e6, "the team's part bears no more than its own");
+        assertGt(worth, 988e6, "and no more than the day's budgets");
+        assertGe(hp.navInstant(), 88e6, "the team's part bears no more than its own");
     }
 
     /// Ties give the pool its budgets back, so nobody who holds shares loses on them.
@@ -114,11 +119,11 @@ contract SmallPoolTest is SmallPoolFixture {
         address carol = makeAddr("carol");
         uint256 c = _joins(carol, 9_900e6);
         address[] memory mk = _friday();
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < STOCKS; ++i) {
             _pushTo(mk[i], alice, 1, 95e16);
         }
-        _settleThree(NVDA_PRICE);
-        for (uint256 i; i < 3; ++i) {
+        _settleAll(NVDA_PRICE);
+        for (uint256 i; i < STOCKS; ++i) {
             LMSRMarket(mk[i]).sweep();
         }
         assertGe(c * hp.navInstant() / hp.totalSupply(), 9_900e6);
@@ -135,71 +140,99 @@ contract SmallPoolTest is SmallPoolFixture {
         hp.withdrawInstant(sh, seeder, 0);
     }
 
-    /// 60 USDG carry a market of 3 (5%). Under it nothing is fixed, and a deposit opens the day.
-    function test_listsDownTo60_underItTheDayStaysListable() public {
+    /// 60 USDG carry the whole day: 12 are 20% of it. KNOWN: from a base unit less down to 40 only some of the stocks are
+    /// listed, because each is listed by itself. The others stay listable, and a deposit opens them.
+    function test_wholeDayDownTo60_underItTheLastStockWaits() public {
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
         _lose(40e6 + 1);
         assertEq(hp.navInstant(), 60e6 - 1);
+        vm.startPrank(lister);
+        for (uint256 i; i < 5; ++i) {
+            factory.listDay(stocks[i], FRI);
+        }
+        vm.expectRevert(IHousePool.ReserveCapExceeded.selector);
+        factory.listDay(stocks[5], FRI);
+        vm.stopPrank();
+        assertEq(factory.dayInfo(stocks[5], FRI).createdTs, 0, "nothing is fixed");
+        _lpDeposit(seeder, 1);
+        vm.prank(lister);
+        factory.listDay(stocks[5], FRI);
+        assertEq(hp.navInstant(), 60e6);
+        assertEq(hp.reserved(), 12e6);
+    }
+
+    /// Under 40 USDG a budget of 2 is more than 5% of the pool, and no stock is listed.
+    function test_under40_nothingLists() public {
+        vm.warp(FRI_OPEN - 3 hours);
+        _post(NVDA_PRICE);
+        _lose(60e6 + 1);
         vm.prank(lister);
         vm.expectRevert(abi.encodeWithSelector(IMarketFactory.NoMarketsOpened.selector, address(nvda), FRI));
         factory.listDay(address(nvda), FRI);
-        assertEq(factory.dayInfo(address(nvda), FRI).createdTs, 0, "nothing is fixed");
-        _lpDeposit(seeder, 1);
-        _listThree(FRI);
-        assertEq(hp.navInstant(), 60e6);
-        assertEq(hp.reserved(), 9e6);
     }
 
-    /// Three markets lost whole, from 69 USDG: the next day still lists.
-    function test_worstDayFrom69_theNextDayLists() public {
+    /// Six markets lost whole, from 72 USDG: the whole next day still lists.
+    function test_worstDayFrom72_theNextDayLists() public {
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
-        _lose(31e6);
-        address[] memory mk = _listThree(FRI);
-        for (uint256 i; i < 3; ++i) {
+        _lose(28e6);
+        address[] memory mk = _listAll(FRI);
+        for (uint256 i; i < STOCKS; ++i) {
             _pushTo(mk[i], alice, 1, 99e16);
         }
         assertLt(hp.navInstant(), 61e6, "the marks count nearly the whole budgets as lost");
         assertGe(hp.navInstant(), 60e6);
-        _settleThree(NVDA_PRICE * 110 / 100);
-        _sweepThree(mk);
+        _settleAll(NVDA_PRICE * 110 / 100);
+        _sweepAll(mk);
         assertGe(hp.navInstant(), 60e6);
-        _listThree(MON);
+        _listAll(MON);
     }
 
-    /// A settled day that nobody traded and nobody swept leaves room for the next one: 18 of 100 USDG are reserved.
-    function test_unsweptDay_leavesRoomForTheNext() public {
-        _friday();
-        _settleThree(NVDA_PRICE);
-        _listThree(MON);
-        assertEq(hp.reserved(), 18e6);
+    /// KNOWN: two days need 24 USDG, which are 20% of 120. So in a pool of 100 a settled day that nobody has swept leaves
+    /// room for four of the six. Anybody can sweep, and then the others list.
+    function test_unsweptDay_leavesRoomForFourStocksOnly() public {
+        address[] memory mk = _friday();
+        _settleAll(NVDA_PRICE);
+        vm.startPrank(lister);
+        for (uint256 i; i < 4; ++i) {
+            factory.listDay(stocks[i], MON);
+        }
+        for (uint256 i = 4; i < STOCKS; ++i) {
+            vm.expectRevert(IHousePool.ReserveCapExceeded.selector);
+            factory.listDay(stocks[i], MON);
+        }
+        assertEq(hp.reserved(), 20e6);
+        LMSRMarket(mk[0]).sweep();
+        LMSRMarket(mk[1]).sweep();
+        factory.listDay(stocks[4], MON);
+        factory.listDay(stocks[5], MON);
+        vm.stopPrank();
     }
 
-    /// Trades on the first two stocks lower the pool's value before the third is listed. From 66 USDG they cannot stop it.
+    /// Trades on the first five stocks lower the pool's value before the last is listed. From 70 USDG they cannot stop it.
     function test_pushedMarks_cannotStopTheLastStock() public {
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
-        _lose(34e6);
-        for (uint256 i; i < 2; ++i) {
+        _lose(30e6);
+        for (uint256 i; i < 5; ++i) {
             vm.prank(lister);
-            address[] memory one = _fund(factory.listDay(_tokens()[i], FRI));
+            address[] memory one = _fund(factory.listDay(stocks[i], FRI));
             _pushTo(one[0], alice, 1, 99e16);
         }
         vm.prank(lister);
-        assertTrue(factory.listDay(address(pltr), FRI)[0] != address(0));
+        assertTrue(factory.listDay(stocks[5], FRI)[0] != address(0));
     }
 
-    /// Every price from 5 to 5,000 USD opens the one market, for each launch stock, and from 50 USD b is 3.5 shares or
-    /// more.
-    function testFuzz_everyPriceOpens(uint256 ref, uint8 which) public pure {
-        int256 ref8 = int256(bound(ref, 5e8, 5_000e8));
-        uint16[3] memory vol = [uint16(300), 380, 410];
-        int64[] memory strike = StrikeMath.positional(ref8, new int16[](1), TICK);
-        uint256[] memory prior = PriorMath.floorNormalize(PriorMath.raw(ref8, strike, vol[which % 3]));
-        uint256 b = PriorMath.liquidity(3e6, prior);
-        assertGt(b, 0);
-        if (ref8 >= 50e8) assertGe(b, 3.5e6);
+    /// Every price from 100 to 10,000 strike steps opens the one market, for each launch stock, with b of 2 shares or more:
+    /// 50 to 5,000 USD at a step of 0.50, 10 to 1,000 USD at 0.10.
+    function testFuzz_everyPriceOpens(uint256 ref, uint8 which) public view {
+        uint256 k = which % STOCKS;
+        int256 ref8 = int256(bound(ref, 100 * uint256(ticks[k]), 10_000 * uint256(ticks[k])));
+        int64[] memory strike = StrikeMath.positional(ref8, new int16[](1), ticks[k]);
+        uint256[] memory prior = PriorMath.floorNormalize(PriorMath.raw(ref8, strike, volBps[k]));
+        uint256 b = PriorMath.liquidity(2e6, prior);
+        assertGe(b, 2e6);
     }
 
     // ------------------------------------------------------------ cents and dust
@@ -243,7 +276,7 @@ contract SmallPoolTest is SmallPoolFixture {
         _buy(mk[0], bob, 0, bound(b, 1, 1e5));
         uint256 fees = LMSRMarket(mk[0]).feeEscrow();
         uint256 pot = LMSRMarket(mk[0]).builderFeesTotal() * 500 / 10_000;
-        _settleThree(NVDA_PRICE * 102 / 100);
+        _settleAll(NVDA_PRICE * 102 / 100);
         uint256 free = hp.freeCash();
         fr.distribute(mk[0]);
         assertEq(hp.freeCash() - free, fees - fees / 10 - fees / 20 - pot);
@@ -261,10 +294,10 @@ contract SmallPoolTest is SmallPoolFixture {
         address[] memory mk = _friday();
         uint256 paid = _pushTo(mk[0], alice, 1, 98e16);
         emit log_named_uint("push from even to 0.98, base units", paid);
-        assertGt(paid, 10e6);
-        assertLt(paid, 20e6);
+        assertGt(paid, 7e6);
+        assertLt(paid, 14e6);
         _pushTo(mk[1], alice, 0, 98e16);
-        _settleThree(NVDA_PRICE * 98 / 100); // under the strike
+        _settleAll(NVDA_PRICE * 98 / 100); // under the strike
         assertEq(LMSRMarket(mk[0]).claim(alice), 0, "the push on the wrong side is lost");
         assertGt(LMSRMarket(mk[1]).claim(alice), 0);
         uint256 before = hp.freeCash() + hp.reserved();

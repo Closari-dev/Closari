@@ -36,12 +36,22 @@ abstract contract BaseFork is Test {
         _;
     }
 
+    /// @dev The stocks of the launch.
     function _tickers() internal view returns (string[] memory) {
         return vm.parseJsonStringArray(cfg, ".tickers");
     }
 
+    /// @dev These, and the ones that join later: in `assets` and not in `tickers`.
+    function _knownTickers() internal view returns (string[] memory) {
+        return vm.parseJsonKeys(cfg, ".assets");
+    }
+
     function _feed(string memory ticker) internal view returns (address) {
         return vm.parseJsonAddress(cfg, string.concat(".assets.", ticker, ".clFeed"));
+    }
+
+    function _tick(string memory ticker) internal view returns (uint32) {
+        return uint32(vm.parseJsonUint(cfg, string.concat(".tickPrice8.", ticker)));
     }
 
     function _registry() internal view returns (address) {

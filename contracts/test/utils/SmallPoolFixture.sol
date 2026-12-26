@@ -6,20 +6,34 @@ import {IStockTokenAllowList} from "../../src/interfaces/IStockTokenAllowList.so
 import {MockStockToken} from "../mocks/MockStockToken.sol";
 import {PoolFixture} from "./PoolFixture.sol";
 
-/// @notice The launch as it is configured (settlement spec C42): a pool of 100 USDG, NVDA, TSLA and PLTR with one market
-///         each on the price at listing, 3 USDG a market, bounties of cents, with the real contracts.
+/// @notice The launch as it is configured (settlement spec C42, C46): a pool of 100 USDG, six stocks with one market each on
+///         the price at listing, 2 USDG a market, bounties of cents, with the real contracts.
 abstract contract SmallPoolFixture is PoolFixture {
+    uint256 internal constant STOCKS = 6;
+    /// @dev Those of the launch stocks in config/assets.8453.json, in its order.
+    uint16[6] internal volBps;
+    uint32[6] internal ticks;
+    address[6] internal stocks;
     MockStockToken internal tsla;
-    MockStockToken internal pltr;
 
     constructor() {
-        (BUDGET, SEED, MAX_BUDGET_BPS) = (3e6, 100e6, 500);
+        (BUDGET, SEED, MAX_BUDGET_BPS) = (2e6, 100e6, 500);
     }
 
     function setUp() public override {
         super.setUp();
-        tsla = new MockStockToken(1e18);
-        pltr = new MockStockToken(1e18);
+        string memory cfg = vm.readFile("config/assets.8453.json");
+        string[] memory tickers = vm.parseJsonStringArray(cfg, ".tickers");
+        assertEq(tickers.length, STOCKS, "the launch has another number of stocks: read these suites again");
+        for (uint256 i; i < STOCKS; ++i) {
+            volBps[i] = uint16(vm.parseJsonUint(cfg, string.concat(".volBps.", tickers[i])));
+            ticks[i] = uint32(vm.parseJsonUint(cfg, string.concat(".tickPrice8.", tickers[i])));
+        }
+        stocks[0] = address(nvda);
+        for (uint256 i = 1; i < STOCKS; ++i) {
+            stocks[i] = address(new MockStockToken(1e18));
+        }
+        tsla = MockStockToken(stocks[1]);
         IStockTokenAllowList.Asset memory a = _asset(true, BUDGET);
         vm.startPrank(timelock);
         factory.setTemplate(new int16[](1), new int16[](0)); // one strike at the price
@@ -27,26 +41,22 @@ abstract contract SmallPoolFixture is PoolFixture {
         factory.setListingBounty(10_000);
         so.setBounties(20_000, 10_000);
         hp.setLimits(500, 2_000, 25);
-        a.volBps = 380;
-        allowList.setAsset(address(tsla), a);
-        a.volBps = 410;
-        allowList.setAsset(address(pltr), a);
+        for (uint256 i = 1; i < STOCKS; ++i) {
+            (a.volBps, a.tickPrice8) = (volBps[i], ticks[i]);
+            allowList.setAsset(stocks[i], a);
+        }
         vm.stopPrank();
         usdg.mint(address(this), 5e6);
         usdg.approve(address(fr), 5e6);
         fr.fundBounty(5e6);
     }
 
-    function _tokens() internal view returns (address[3] memory) {
-        return [address(nvda), address(tsla), address(pltr)];
-    }
-
-    /// @dev All three stocks for `dayId`, from the feed's last round.
-    function _listThree(uint32 dayId) internal returns (address[] memory mk) {
-        mk = new address[](3);
-        for (uint256 i; i < 3; ++i) {
+    /// @dev All six stocks for `dayId`, from the feed's last round.
+    function _listAll(uint32 dayId) internal returns (address[] memory mk) {
+        mk = new address[](STOCKS);
+        for (uint256 i; i < STOCKS; ++i) {
             vm.prank(lister);
-            address[] memory one = factory.listDay(_tokens()[i], dayId);
+            address[] memory one = factory.listDay(stocks[i], dayId);
             assertEq(one.length, 1, "one market a stock");
             mk[i] = one[0];
         }
@@ -56,7 +66,7 @@ abstract contract SmallPoolFixture is PoolFixture {
     function _friday() internal returns (address[] memory) {
         vm.warp(FRI_OPEN - 3 hours);
         _post(NVDA_PRICE);
-        return _listThree(FRI);
+        return _listAll(FRI);
     }
 
     function _buy(address m, address who, uint8 k, uint256 sh) internal returns (uint256) {
@@ -72,19 +82,19 @@ abstract contract SmallPoolFixture is PoolFixture {
         }
     }
 
-    function _settleThree(int256 close8) internal {
+    function _settleAll(int256 close8) internal {
         uint80 rid = _roundAt(close8, FC - 60);
         vm.warp(FS);
-        for (uint256 i; i < 3; ++i) {
+        for (uint256 i; i < STOCKS; ++i) {
             vm.startPrank(keeper);
-            so.settleClose(_tokens()[i], FRI, rid);
-            so.settleMarkets(_tokens()[i], FRI, 0, 1);
+            so.settleClose(stocks[i], FRI, rid);
+            so.settleMarkets(stocks[i], FRI, 0, 1);
             vm.stopPrank();
         }
     }
 
-    function _sweepThree(address[] memory mk) internal {
-        for (uint256 i; i < 3; ++i) {
+    function _sweepAll(address[] memory mk) internal {
+        for (uint256 i; i < STOCKS; ++i) {
             fr.distribute(mk[i]);
             LMSRMarket(mk[i]).sweep();
         }

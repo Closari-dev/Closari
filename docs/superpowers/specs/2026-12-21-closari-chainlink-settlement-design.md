@@ -119,6 +119,7 @@ Every row is a controller default unless it says otherwise. "Reconciles" names t
 | C43 | Void prices of a tie | `TIE_ZONE` pays every share its market's opening price (`priorWad`), with the fees back, like C41. `ORACLE_PAUSED`, `NO_PRICE`, `BAD_PRICE` and `STALE` keep the averages of the hour before the halt, `GUARDIAN` those of the whole life. §8.2 | the averages (M3 §5) until 2026-12-24; review of the small-pool version, M-1; decided by the user the same day |
 | C44 | Everybody may deposit, up to a cap | `HousePool.depositCap`, 0 at the deployment: closed. Anybody but `depositor` may deposit while the pool's value for deposits, theirs included, is within the cap and somebody holds shares. The timelock sets it, the guardian can only close it. Withdrawals never depend on it. A queued request is worth 10 USDG or more. Launch: 10,000 USDG for the whole pool. The hard caps of C39 stay; the launch setting for all open markets is 2,000 bps. §8.4 | C38 (the team only) from 2026-12-23 to 2026-12-24; user decision |
 | C45 | Closari on Base | The token of a market is a `StockView`: one per B20 stock token and oracle registry, made by `StockViews`. It answers the reads of `IStockToken`, the pause from Coinbase's registry. The existing contracts do not change. No price is divided by a multiplier, and no change of the multiplier is hidden. §8.5 | Robinhood Chain's beacon proxies (C16 stays for the feeds); user decision of 2026-12-25 |
+| C46 | The launch on Base | Six stocks, NVDA, TSLA, AAPL, AMZN, GOOGL and META, one market a day each on the price at listing, 2 USDC a market. The pool starts with 100 USDC, one market may take 5% and all open ones 20%. PLTR joins later: it is in `contracts/config/assets.8453.json` under `assets` and not under `tickers`. A whole day needs a pool of 60 USDC, two days at once 120, so a day is swept before the next is listed (`test/SmallPool.t.sol`) | Three stocks at 3 USDG (C42); user decision of 2026-12-26 |
 
 ## 4. The close rule
 
@@ -675,17 +676,27 @@ takes that address as the token. So no contract that holds money or decides a re
   them keep theirs, so this reaches no live day. A registry without code is refused. The old registry may go on answering
   "not paused" for ever, so an old view does not fail by itself. The change is one batch of the timelock for all of it:
   `setRegistry`, `create`, `setAsset` for the old view with `listed` false and for the new one with `listed` true. Both listed
-  on one day would take the budget of the stock twice. The new view is a new token for the factory: its opening listing has
+  on one day would take the budget of the stock twice. The old view may already have days listed ahead, and anybody could
+  list them for the new one. So before the batch is executed the guardian calls `setSkip(newView, day)` for each of them. The new view is a new token for the factory: its opening listing has
   no close of the day before, so the bound against that close (§8) does not apply to it.
 
 **The multiplier.** It rose twice for NVDAc, on 2026-10-01 at 12:47 ET and on 2026-12-23 at 14:10 ET, at once, without a
-schedule and without a pause. Both are NVIDIA's dividend payment days. The guards see such a change, because they compare
-with the multiplier at the listing: before the halt trading stops, and until the settling call the day voids `CORP_ACTION`.
+schedule and without a pause. Both are NVIDIA's dividend payment days. The same happened to GOOGL on 2026-09-14 and
+2026-12-14, the second time 11 seconds after the open, to META on 2026-09-28 and 2026-12-22, and to AAPL on 2026-11-16, each
+time on the payment day. AAPL's payment day of 2026-08-13 left no change. AMZN, TSLA and PLTR had none. The guards see such a change, because they compare
+with the multiplier at the listing: before the halt trading stops, and in the settling call the day voids `CORP_ACTION`.
 
-- The feed answers price times multiplier and takes the new one with its next round, 55 and 42 minutes later in the two
-  cases. Closari never divides by a multiplier (I11), so that gap, 0.05% and 0.07%, stays inside the feed's own precision.
+**What the guards do not see.** They read the multiplier and the pause when somebody trades and in the settling call, and not
+at the bell. A pause that is lifted, or a multiplier that is put back, before the settling call leaves no trace, and the day
+settles on the round of that time. The feed answers the price times the multiplier, so Coinbase's keys can decide a
+settlement price within a factor of 2, where the jump guard voids. That is accepted as trust in the issuer of the stock
+token. The monitor reports every change between the listing and the settlement.
+
+- The feed answers price times multiplier and takes the new one with its next round, 55 and 42 minutes later in NVDA's two
+  cases, 2 minutes to 12.5 hours in the others. Closari never divides by a multiplier (I11), so that gap, 0.05% and 0.07%, stays inside the feed's own precision.
 - **Days that are not listed.** A payment day voids, and it is public weeks before. Whoever knows it can buy the side that
-  trades under its opening price. So the guardian skips a stock's dividend payment days (`setSkip`). The same for the day
+  trades under its opening price. The pool gets its whole budget back on such a void; what is lost, other traders lose who paid
+  more than the opening price, and no budget limits it. So the guardian skips a stock's dividend payment days (`setSkip`). The same for the day
   before a split and the split day: in the only split so far Coinbase paused the feed eleven minutes before the bell of the
   day before, which voids `ORACLE_PAUSED` at averages that can be pushed.
 
@@ -708,7 +719,8 @@ assume that they do, and nobody has proven it. Closari's times are the chain's, 
 That is accepted. The limit is the day's budgets, plus what other traders lose to those who know. The way out is
 `guardianVoid`, which goes by the same clock: it works for as long as the chain's time is before `haltTs`
 (`test_chainClockBehind_theGuardianCanStillVoid`). It pays the averages of the whole life. After a halt that reaches over the
-open, the guardian voids the day's markets at once.
+open, the guardian voids the day's markets at once. While the chain catches up its clock may run faster than the real one, so
+the signatures have to be ready before it goes on.
 
 ## 9. Contract changes
 
