@@ -44,9 +44,33 @@ describe("windowEnding", () => {
   });
 
   test("throws, rather than shortening the window, when it would leave the calendar tables", () => {
-    // The tables start on 2026-11-01: Nov 2 to 6 are the only five full days up to Nov 6.
-    expect(windowEnding("2026-11-06", 5).days).toHaveLength(5);
-    expect(() => windowEnding("2026-11-06", 6)).toThrow("before the calendar tables");
+    // The tables start on Monday, 2026-08-03.
+    expect(windowEnding("2026-08-07", 5).days).toHaveLength(5);
+    expect(() => windowEnding("2026-08-07", 6)).toThrow("before the calendar tables");
+  });
+});
+
+describe("the days before core's tables", () => {
+  test("Labor Day is the only holiday, and summer time ends on 2026-11-01", () => {
+    expect(isos(windowEnding("2026-09-09", 4))).toEqual([
+      "2026-09-03",
+      "2026-09-04",
+      "2026-09-08",
+      "2026-09-09",
+    ]);
+    const [friday, monday] = windowEnding("2026-11-02", 2).days as [
+      calendar.Session,
+      calendar.Session,
+    ];
+    // 9:30 and 16:00 in New York: 13:30 and 20:00 UTC in October, 14:30 and 21:00 in November.
+    expect([friday.openTs, friday.closeTs]).toEqual([
+      Date.UTC(2026, 9, 30, 13, 30) / 1_000,
+      Date.UTC(2026, 9, 30, 20) / 1_000,
+    ]);
+    expect(monday).toEqual(at("2026-11-02"));
+    // October has 22 trading days, and the 95 up to 2026-12-23 begin on 2026-08-10.
+    expect(windowEnding("2026-10-31", 22).days[0]?.iso).toBe("2026-10-01");
+    expect(windowEnding("2026-12-23", 95).days[0]?.iso).toBe("2026-08-10");
   });
 });
 

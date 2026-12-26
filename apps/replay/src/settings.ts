@@ -1,6 +1,7 @@
 // What a replay sets the contracts to. Everything else about a token-day comes from the dataset.
 import { lmsr, strikes } from "@closari/core";
 import config from "../../../contracts/config/assets.4663.json";
+import onBase from "../../../contracts/config/assets.8453.json";
 
 export type Settings = {
   strikeBps: readonly number[];
@@ -36,14 +37,15 @@ export const PROFILES: Record<Profile, Settings> = {
     aboveTieLimit: 0.08,
     gas: 0.5,
   },
-  /** The launch day with a pool of 100 USDG: one market a stock, at the price of the listing, 3 USDG each and no range.
+  /** The launch on Base with a pool of 100 USDC (decision of 2026-12-26): six stocks, one market each, at the price of the
+   *  listing, 2 USDC each and no range. The report of the old chain (replay/reports/2026-12-21.md) had three stocks at 3.
    *  300,000 gas at the chain's 0.02 gwei is about 0.02 USDG: the 0.50 of the others would hide trades on markets this
    *  small. */
   launch: {
     strikeBps: [0],
     edgeBps: [],
-    budget: 3_000_000n,
-    stocks: ["NVDA", "TSLA", "PLTR"],
+    budget: 2_000_000n,
+    stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
     baseFeeBps: 25,
     maxBudgetBps: 500,
     maxReservedBps: 2_000,
@@ -71,8 +73,9 @@ export const isProfile = (name: string): name is Profile => Object.hasOwn(PROFIL
 
 /** The volatility of a made-up ticker. */
 const SYNTHETIC_VOL_BPS = 300;
-export const volBpsOf = (ticker: string): number =>
-  (config.volBps as Record<string, number>)[ticker] ?? SYNTHETIC_VOL_BPS;
+/** The stocks that are configured on both chains have the same setting on both (chains.test.ts). */
+const VOL_BPS: Record<string, number> = { ...config.volBps, ...onBase.volBps };
+export const volBpsOf = (ticker: string): number => VOL_BPS[ticker] ?? SYNTHETIC_VOL_BPS;
 
 /** What the model of the opening prices expects of a stock's ABOVE markets: the share that ends in the tie zone, when the
  *  price moves from the listing to the bell with the configured volatility. The mean over the template's strikes. */
@@ -89,6 +92,35 @@ export function expectedTies(
   });
   return shares.reduce((a, b) => a + b, 0) / shares.length;
 }
+
+/** How often each stock closed within the tie zone of the day before, on the 1,157 trading days to 2026-08-07. For the
+ *  report's words only, no limit uses it. From tie-rate.ts, on record in docs/measurements/2026-12-25-base-feeds.md. */
+export const FIVE_YEAR_TIES: Readonly<Record<string, number>> = {
+  NVDA: 159 / 1_157,
+  TSLA: 167 / 1_157,
+  PLTR: 152 / 1_157,
+  AMZN: 252 / 1_157,
+  GOOGL: 268 / 1_157,
+  INTC: 191 / 1_157,
+  MSTR: 102 / 1_157,
+};
+
+/** The settlement price against the exchange's closing price on Base, for the launch's six stocks on the 95 days to 2026-12-23. From
+ *  precision.ts, on record in the same file. The closes are not ours to publish, so a report cannot work this out again. */
+export const CLOSE_DISTANCE_ON_BASE = {
+  stocks: ["NVDA", "TSLA", "AMZN", "GOOGL", "INTC", "MSTR"],
+  stockDays: 570,
+  within95: 0.0042,
+  overHalfPercent: 7,
+  overOnePercent: 1,
+  largest: { share: 0.0137, ticker: "INTC", iso: "2026-10-30" },
+  /** Stock days with a winner, and those on which the closing price lay on the other side of the strike. */
+  withWinner: 474,
+  otherSide: 0,
+  /** Ties, and those on which the two prices lay on different sides. */
+  ties: 92,
+  tiesOtherSide: 16,
+};
 
 export type TieRule = { expected: number; standardError: number; limit: number };
 /** The limit that follows from the template: the expected share plus two standard errors for this number of markets,
