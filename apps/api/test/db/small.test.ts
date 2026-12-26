@@ -1,4 +1,4 @@
-// A day as the pool of 100 USDG lists it: one ABOVE market a stock, 3 USDG each, so b is about 4 shares.
+// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 3 USDC each, so b is about 4 shares.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
@@ -10,7 +10,7 @@ import { DAY, SMALL, type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
 
 const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
-/** The relayer's settings of the launch, and the price of gas on chain 4663. */
+/** The relayer's settings of the launch, and the price of gas on a quiet chain. */
 const DAILY_WEI = 500_000_000_000_000n;
 const GWEI_002 = 20_000_000n;
 const ENV = {
@@ -39,13 +39,13 @@ const err = async (r: Response | Promise<Response>) => {
   return { status: res.status, ...error };
 };
 
-describe.skipIf(noPg())("one market of 3 USDG a stock", () => {
+describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
   let s: Stack;
   let m: Address;
   beforeAll(async () => {
     s = await startStack(PORT, ENV, SMALL);
     m = s.markets[0] as Address;
-    // anvil asks for a tip of 1 gwei, which is fifty times what chain 4663 asks altogether.
+    // anvil asks for a tip of 1 gwei, which is fifty times what chain 8453 asks altogether.
     Object.assign(s.deps.client as object, {
       estimateFeesPerGas: async () => ({
         maxFeePerGas: (GWEI_002 * 12n) / 10n,
@@ -152,7 +152,7 @@ describe.skipIf(noPg())("one market of 3 USDG a stock", () => {
     expect(await data(build(most, { mode: "direct" }))).toMatchObject({ mode: "direct" });
   });
 
-  test("a relayed order of a quarter of a USDG goes through, one below names the least from the setting", async () => {
+  test("a relayed order of a quarter of a USDC goes through, one below names the least from the setting", async () => {
     const small = await err(post(s, "/v1/trades/relay", await signed(400_000n)));
     expect(small).toMatchObject({
       status: 422,

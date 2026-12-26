@@ -192,6 +192,9 @@ class ScanDeadline extends Error {
   }
 }
 
+/** Ten days at five blocks a second. */
+const TRADED_FOR_BLOCKS = 4_320_000n;
+
 type AccountScan = { to: bigint; seen: Map<Address, bigint> };
 
 export class ChainReader {
@@ -311,8 +314,8 @@ export class ChainReader {
     return { fromBlock: this.startBlock, toBlock: this.scannedTo, markets: this.marketSet.size };
   }
 
-  /** The markets the account traded in up to `at` (default: the head): Trade logs with topic1 = owner from any
-   *  address, kept only when the address is a listed market (a spoofed log is dropped, M5a D10). A market listed or
+  /** The markets the account traded in up to `at` (default: the head): Trade logs with topic1 = owner of the
+   *  listed markets. A market listed or
    *  first traded after `at` is left out (a lagging head never reads a market that does not exist yet). Sorted. */
   accountMarkets(account: Address, at?: Head): Promise<Address[]> {
     return this.guard("accountMarkets", async () =>
@@ -650,7 +653,20 @@ export class ChainReader {
     const from = scan.to + 1n;
     if (from > head) return scan.seen;
     const topic1 = pad(account.toLowerCase() as Hex, { size: 32 });
-    const paging = this.pager({ name: "trades", events: [TRADE] }, this.tradeSpan, topic1);
+    // Only of listed markets, which marketsOf has just scanned up to `head`: public RPCs refuse a request without addresses. A
+    // market trades for a few days at most (a long weekend), so one that was listed long before `from` has nothing new.
+    const markets = [...this.marketSet]
+      .filter(([, listed]) => listed + TRADED_FOR_BLOCKS >= from)
+      .map(([m]) => m);
+    if (markets.length === 0) {
+      scan.to = head;
+      return scan.seen;
+    }
+    const paging = this.pager(
+      { name: "trades", address: markets, events: [TRADE] },
+      this.tradeSpan,
+      topic1,
+    );
     try {
       await this.scan(paging, from, head, (logs, to) => {
         for (const l of logs) {

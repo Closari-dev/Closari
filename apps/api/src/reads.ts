@@ -1,7 +1,7 @@
 // Every visitor's reads of the chain in as few requests as possible, and never more than a fixed number a second: the
 // API reads through a public RPC that refuses whoever asks too much, and then it refuses everybody.
-import { hasCode } from "@closari/service";
-import { type Address, BaseError, HttpRequestError, type PublicClient } from "viem";
+import { hasCode, isRateLimited as refused } from "@closari/service";
+import type { Address, PublicClient } from "viem";
 import { ApiError } from "./errors.ts";
 import { revertOf } from "./trade/revert.ts";
 
@@ -32,9 +32,6 @@ const REFUSED_MS = 1_000;
 const RECOVER_MS = 15_000;
 /** Two a second carry a head and 60 reads each second. */
 const MIN_PER_SECOND = 2;
-const refused = (e: unknown) =>
-  e instanceof BaseError &&
-  e.walk((x) => x instanceof HttpRequestError && x.status === 429) !== null;
 
 /** At most `max` requests a second, evenly. A request waits for its turn, up to `maxWaitMs`. What an RPC takes is often
  *  not published, so a refusal halves the pace, and each quiet stretch gives one request a second back. */

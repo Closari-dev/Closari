@@ -113,7 +113,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
   });
 
   test("head gap with a stub second RPC fires and resolves; the webhook posts once per key per hour", async () => {
-    ix.heads = { primary: 100n, secondary: 70n };
+    ix.heads = { primary: 100n, secondary: 70n, apart: 16 };
     await cheap.run(ix);
     await cheap.run(ix);
     expect(await open()).toEqual(["headGap:warn"]);
@@ -121,7 +121,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     now += 3_600;
     await cheap.run(ix);
     expect(posts.filter((p) => p.alert === "headGap").length).toBe(2);
-    ix.heads = { primary: 100n, secondary: 95n };
+    ix.heads = { primary: 100n, secondary: 95n, apart: 1 };
     await cheap.run(ix);
     expect(await open()).toEqual([]);
   });
@@ -206,7 +206,7 @@ describe.skipIf(noPg())("monitor (spec §7)", () => {
     await cheap.run(ix);
     expect(await open()).toEqual([`depositCapSet:${key(700_001)}:warn`]);
     const [row] = await t.sql`select msg from alerts where code = 'depositCapSet'`;
-    expect(row?.msg).toContain("worth up to 10000 USDG");
+    expect(row?.msg).toContain("worth up to 10000 USDC");
     await event(700_002, "0", 30);
     await cheap.run(ix);
     await cheap.run(ix);

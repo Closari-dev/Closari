@@ -4,19 +4,28 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { settlement } from "@closari/core";
-import { BASE, COIN, LAUNCH_STOCKS, type LaunchStock } from "@closari/core/chain";
+import { BASE, COIN, LAUNCH_STOCKS } from "@closari/core/chain";
 import { Glob } from "bun";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { contentSecurityPolicy } from "../../security-headers.mjs";
 import { type Live, LiveContext } from "../../src/app/context.ts";
-import { StockToken } from "../../src/app/RecordParts.tsx";
+import { type StockAddresses, StockToken } from "../../src/app/RecordParts.tsx";
+import TxTracker from "../../src/app/TxTracker.tsx";
 import { OFFICIAL_X } from "../../src/links.js";
 import { chainFor } from "../../src/live/chains.ts";
 import { parseConfig } from "../../src/live/config.ts";
 import { formatUsdg } from "../../src/live/format.ts";
+import { SENT_TEXT } from "../../src/live/tx/send.ts";
 import { launch } from "../../src/markets.js";
-import { LEFT_OUT_DAYS, stockTokens, TOKEN_PRICE } from "../../src/site-words.js";
+import {
+  CHAIN_CLOCK,
+  CLOSE_DISTANCE,
+  COINBASE_TRUST,
+  LEFT_OUT_DAYS,
+  stockTokens,
+  TOKEN_PRICE,
+} from "../../src/site-words.js";
 
 const OLD = /[Rr]obinhood|ROBINHOOD|\b4663\b|\b46630\b|\bUSDG|Global Dollar|[Pp]axos|[Bb]lockscout/;
 /** Names in the contracts and the API that the site has to call by what they are. */
@@ -67,9 +76,11 @@ describe("the old chain and the old coin", () => {
   test("are in no string of the site's source, the desk's included", () => {
     const found: string[] = [];
     for (const f of new Glob("**/*.{ts,tsx,js,jsx}").scanSync(SRC)) {
+      const code = readFileSync(join(SRC, f), "utf8");
+      if (!OLD.test(code)) continue; // parsed only when there is something to look at
       const source = ts.createSourceFile(
         f,
-        readFileSync(join(SRC, f), "utf8"),
+        code,
         ts.ScriptTarget.Latest,
         true,
         /x$/.test(f) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
@@ -131,6 +142,22 @@ describe("the mainnet's build", () => {
       ]).toEqual([f, false]);
   });
 
+  test("a transaction without a receipt yet is shown as sent, with its page on the explorer, and never as failed", () => {
+    const hash = `0x${"ab".repeat(32)}` as const;
+    for (const status of ["sent", "unknown"] as const) {
+      const error = status === "unknown" ? SENT_TEXT : null;
+      const steps = [{ id: "1", label: "Buy shares", hash, status, block: null, error }];
+      const html = renderToStaticMarkup(
+        <LiveContext.Provider value={{ cfg, steps, clearSteps() {} } as unknown as Live}>
+          <TxTracker />
+        </LiveContext.Provider>,
+      );
+      expect(html).toContain("Sent, waiting for confirmation");
+      expect(html).toContain(`href="https://basescan.org/tx/${hash}"`);
+      expect(html).not.toMatch(/fail/i);
+    }
+  });
+
   test("the old chain's id builds no live site", () => {
     expect(parseConfig({ ...env, VITE_CLOSARI_CHAIN_ID: "4663" })).toEqual({
       mode: "paper",
@@ -157,6 +184,22 @@ describe("what the site says about the stock tokens and about Base", () => {
       expect(builds[b]["/docs/terms"]).toContain(said);
   });
 
+  test("what the contracts cannot see: in core's words, in the terms, the rules and before a deposit", () => {
+    expect([COINBASE_TRUST, CHAIN_CLOCK, CLOSE_DISTANCE]).toEqual([
+      settlement.COINBASE_TRUST,
+      settlement.CHAIN_CLOCK,
+      settlement.CLOSE_DISTANCE,
+    ]);
+    const html = (t: string) => t.replaceAll("'", "&#x27;");
+    for (const t of [COINBASE_TRUST, CHAIN_CLOCK, CLOSE_DISTANCE])
+      for (const [build, pages] of Object.entries(builds)) {
+        expect(pages["/docs/settlement"]).toContain(html(t));
+        if (build !== "paper") expect(pages["/docs/terms"]).toContain(html(t));
+      }
+    for (const pages of Object.values(builds))
+      for (const t of [COINBASE_TRUST, CHAIN_CLOCK]) expect(pages.faq).toContain(t);
+  });
+
   test("the days that are left out, in core's words", () => {
     expect(LEFT_OUT_DAYS).toBe(settlement.LEFT_OUT_DAYS);
     for (const pages of Object.values(builds))
@@ -164,28 +207,27 @@ describe("what the site says about the stock tokens and about Base", () => {
   });
 
   test("Closari's reader contract is called what it is, beside Coinbase's token, and not a token to buy", () => {
-    const view = `0x${"ab".repeat(20)}` as const;
-    const nvda = LAUNCH_STOCKS[0] as LaunchStock & { view: `0x${string}` | null };
-    const live = { cfg: { chainId: BASE.id, explorerUrl: BASE.explorerUrl } } as unknown as Live;
-    const html = (address: string) =>
+    const view = `0x${"11".repeat(20)}` as const;
+    const nvda = LAUNCH_STOCKS[0]?.token as `0x${string}`;
+    const html = (s: StockAddresses, chainId: number = BASE.id) =>
       renderToStaticMarkup(
-        <LiveContext.Provider value={live}>
-          <StockToken address={address} />
+        <LiveContext.Provider
+          value={{ cfg: { chainId, explorerUrl: BASE.explorerUrl } } as unknown as Live}
+        >
+          <StockToken s={s} />
         </LiveContext.Provider>,
       );
-    const before = nvda.view;
-    nvda.view = view;
-    try {
-      const shown = html(view);
-      expect(shown).toContain("Token NVDAc, issued by Coinbase");
-      expect(shown).toContain(`${BASE.explorerUrl}/address/${nvda.token}`);
-      expect(shown).toContain("own reader contract, which is not a token and not for sale");
-      expect(shown.toLowerCase()).toContain(`${BASE.explorerUrl}/address/${view}`);
-    } finally {
-      nvda.view = before;
-    }
-    // An address that no list knows is shown as it is, and gets no name.
-    expect(html(view)).not.toContain("NVDAc");
+    const shown = html({ token: view, tokenIsView: true, stockToken: nvda });
+    expect(shown).toContain("Token NVDAc, issued by Coinbase: ");
+    expect(shown).toContain(`${BASE.explorerUrl}/address/${nvda}`);
+    expect(shown).toContain("own reader contract, which is not a token and not for sale");
+    expect(shown).toContain(`${BASE.explorerUrl}/address/${view}`);
+    // A token that this build does not know gets no name, whatever the API says; a local chain has neither.
+    const other = html({ token: view, tokenIsView: true, stockToken: `0x${"22".repeat(20)}` });
+    expect(other).not.toContain("Coinbase");
+    expect(html({ token: nvda, tokenIsView: false, stockToken: nvda }, 31337)).not.toMatch(
+      /Coinbase|reader/,
+    );
     expect(builds.mainnet["/docs/terms"]).toContain("there is nothing in it to buy");
   });
 

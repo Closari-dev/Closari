@@ -22,7 +22,7 @@ const transferAbi = parseAbi([
 export const SUPERSEDE_LOOKBACK_BLOCKS = 1_000n;
 
 /** The logs of one transaction show this intent's signed buy: the market's Trade for (owner, outcome, shares,
- *  builder) as a buy, and USDG's pull of exactly maxTotal from the owner to the market (a signed buy pulls maxTotal
+ *  builder) as a buy, and USDC's pull of exactly maxTotal from the owner to the market (a signed buy pulls maxTotal
  *  and refunds the rest). A spent nonce alone is not enough: an owner can spend it without trading (Permit2
  *  `invalidateUnorderedNonces`, EIP-3009 `cancelAuthorization`, or an authorisation to another payee). */
 export function isIntentExecution(t: Intent, usdg: Address, logs: Log[]): boolean {
@@ -53,7 +53,7 @@ const authAbi = parseAbi([
 ]);
 
 /** The intent's EIP-3009 authorisation or Permit2 nonce is spent (by a trade or a cancellation), optionally at a
- *  pinned block. Throws on an RPC failure or a revert (for example USDG's EIP-3009 facet removed). */
+ *  pinned block. Throws on an RPC failure or a revert (for example USDC's EIP-3009 facet removed). */
 export async function nonceUsed(
   client: PublicClient,
   usdg: Address,

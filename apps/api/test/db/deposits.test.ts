@@ -11,7 +11,7 @@ import { type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
 
 const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
-const USDG = 1_000_000n;
+const USDC = 1_000_000n;
 const STRANGER = acct(9);
 const GUARDIAN = acct(2);
 type Tx = { to: Address; data: Hex };
@@ -104,7 +104,7 @@ describe.skipIf(noPg())("a stranger's money in the pool", () => {
   test("closed, then opened by the timelock: the API's room is the contract's", async () => {
     await write(timelock, "setDepositCap", [0n]);
     expect(await deposits()).toMatchObject({ status: "closed", cap: "0", room: "0" });
-    expect((await request("/v1/pool/build", deposit(100n * USDG))).error?.code).toBe(
+    expect((await request("/v1/pool/build", deposit(100n * USDC))).error?.code).toBe(
       "DEPOSITS_CLOSED",
     );
     const nav = await s.chain.client.readContract({
@@ -112,9 +112,9 @@ describe.skipIf(noPg())("a stranger's money in the pool", () => {
       abi: housePoolAbi,
       functionName: "navDeposit",
     });
-    await write(timelock, "setDepositCap", [nav + 1_000n * USDG]);
+    await write(timelock, "setDepositCap", [nav + 1_000n * USDC]);
     const d = await deposits();
-    expect(d).toMatchObject({ status: "open", room: (1_000n * USDG).toString() });
+    expect(d).toMatchObject({ status: "open", room: (1_000n * USDC).toString() });
     room = BigInt(d.room as string);
     // One unit more is refused by both, before anything is signed.
     expect((await request("/v1/pool/build", deposit(room + 1n))).error).toMatchObject({
@@ -125,8 +125,8 @@ describe.skipIf(noPg())("a stranger's money in the pool", () => {
   });
 
   test("what is built is sent as it is: the approval, then the deposit, for the shares that were named", async () => {
-    const { data: b } = await request("/v1/pool/build", deposit(100n * USDG));
-    expect((b.approve as { amount: string }).amount).toBe((100n * USDG).toString());
+    const { data: b } = await request("/v1/pool/build", deposit(100n * USDC));
+    expect((b.approve as { amount: string }).amount).toBe((100n * USDC).toString());
     expect(await send(STRANGER, b.approve as Tx)).toBe("success");
     expect(await send(STRANGER, b.call as Tx)).toBe("success");
     const held = await shares();
@@ -135,26 +135,26 @@ describe.skipIf(noPg())("a stranger's money in the pool", () => {
     const a = await lp();
     expect(a).toMatchObject({
       balance: held.toString(),
-      deposited: (100n * USDG).toString(),
+      deposited: (100n * USDC).toString(),
       withdrawn: "0",
       transferred: false,
     });
     // What the build said about the value right after it, to a unit of rounding.
     const off = BigInt(a.valueAtNavInstant as string) - BigInt(b.worthAfter as string);
     expect(off >= -1n && off <= 1n).toBe(true);
-    expect((await deposits()).room).toBe((room - 100n * USDG).toString());
+    expect((await deposits()).room).toBe((room - 100n * USDC).toString());
   });
 
   test("the way out: at once for any amount, through the queue from the contract's minimum on", async () => {
     const small = { kind: "requestWithdraw", owner: STRANGER.address, shares: "9000000" };
     expect((await request("/v1/pool/build", small)).error).toMatchObject({
       code: "WITHDRAW_REQUEST_TOO_SMALL",
-      details: { min: (10n * USDG).toString() },
+      details: { min: (10n * USDC).toString() },
     });
     const instant = { ...small, kind: "withdrawInstant" };
     const { data: x } = await request("/v1/pool/build", instant);
     expect(await send(STRANGER, x.call as Tx)).toBe("success");
-    const queued = { ...small, shares: (40n * USDG).toString() };
+    const queued = { ...small, shares: (40n * USDC).toString() };
     const { data: q } = await request("/v1/pool/build", queued);
     expect(await send(STRANGER, q.call as Tx)).toBe("success");
     const a = await lp();
@@ -172,7 +172,7 @@ describe.skipIf(noPg())("a stranger's money in the pool", () => {
   test("the guardian closes: the API says so and the exits stay", async () => {
     await write(GUARDIAN, "closeDeposits");
     expect(await deposits()).toMatchObject({ status: "closed", cap: "0" });
-    expect(await why(5n * USDG)).toBe("NotDepositor");
+    expect(await why(5n * USDC)).toBe("NotDepositor");
     const exit = { kind: "withdrawInstant", owner: STRANGER.address, shares: "1000000" };
     const { data: x } = await request("/v1/pool/build", exit);
     expect(await send(STRANGER, x.call as Tx)).toBe("success");

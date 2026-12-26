@@ -115,16 +115,16 @@ describe("twoRpcs: the chain id", () => {
   const isChain = (id: string) => (method: string) => (method === "eth_chainId" ? id : undefined);
 
   test("is asked once before anything else, for many reads at a time too, and again after a silence", async () => {
-    const k = setup({ primary: isChain("0x1237") }, 4663);
+    const k = setup({ primary: isChain("0x2105") }, 8453);
     await Promise.all([k.ask(), k.ask(), k.ask()]);
     expect(k.who()).toBe("p:chainId p:blockNumber p:blockNumber p:blockNumber");
     await k.ask();
     expect(k.who()).toBe("p:blockNumber");
     k.says.primary = silence;
-    k.says.secondary = isChain("0x1237");
+    k.says.secondary = isChain("0x2105");
     await k.ask();
     expect(k.who()).toBe("p:blockNumber s:chainId s:blockNumber");
-    k.says.primary = isChain("0x1237");
+    k.says.primary = isChain("0x2105");
     k.two.avoid(null);
     await k.ask();
     expect(k.who()).toBe("p:chainId p:blockNumber");
@@ -133,10 +133,10 @@ describe("twoRpcs: the chain id", () => {
   test("one of another chain is asked nothing else, and what the right one refuses is heard", async () => {
     const k = setup(
       {
-        primary: (m) => (m === "eth_chainId" ? "0x1237" : refusal("insufficient funds")),
+        primary: (m) => (m === "eth_chainId" ? "0x2105" : refusal("insufficient funds")),
         secondary: isChain("0x1"),
       },
-      4663,
+      8453,
     );
     await expect(k.ask()).rejects.toThrow("insufficient funds");
     expect(k.who()).toBe("p:chainId p:blockNumber s:chainId");
@@ -145,7 +145,7 @@ describe("twoRpcs: the chain id", () => {
   });
 
   test("one that has just named it is not asked again", async () => {
-    const k = setup({}, 4663);
+    const k = setup({}, 8453);
     k.two.proven("primary", true);
     await k.ask();
     expect(k.who()).toBe("p:blockNumber");

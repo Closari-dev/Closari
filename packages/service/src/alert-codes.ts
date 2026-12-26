@@ -27,9 +27,9 @@ export const ALERT_CODES = {
   i2: {
     severity: "critical",
     raisedBy: ["monitor"],
-    meaning: "A market's USDG balance does not cover its cash and fees (I2).",
+    meaning: "A market's USDC balance does not cover its cash and fees (I2).",
     action:
-      "Have the guardian pause listing, then compare the market's USDG balance with cash() and feeEscrow() on chain.",
+      "Have the guardian pause listing, then compare the market's USDC balance with cash() and feeEscrow() on chain.",
   },
   lateTrade: {
     severity: "critical",
@@ -42,7 +42,7 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["monitor"],
     meaning:
-      "The pool holds less USDG than its free cash plus the payouts it owes, or fewer LP shares than are queued.",
+      "The pool holds less USDC than its free cash plus the payouts it owes, or fewer LP shares than are queued.",
     action:
       "Have the guardian pause listing, then compare the pool's balances with freeCash, owedTotal and queuedShares on chain.",
   },
@@ -51,7 +51,7 @@ export const ALERT_CODES = {
     severity: "info",
     raisedBy: ["monitor"],
     meaning:
-      "The pool holds more USDG than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
+      "The pool holds more USDC than its books count, because somebody sent it by a plain transfer. No value moves until it is booked.",
     action:
       "If the team sent it, call bookTransfer() from the pool's depositor address; anything else can stay where it is.",
   },
@@ -250,6 +250,84 @@ export const ALERT_CODES = {
     action:
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the bell of the trading day before, and open it again with `--unskip` after the step has been applied.",
   },
+  multiplierChanged: {
+    severity: "critical",
+    raisedBy: ["monitor", "keeper"],
+    meaning:
+      "The multiplier of a stock token has changed since an unsettled day of the stock was listed. The issuer can do that at any time, in the middle of a session and without announcing it on the chain. Our contracts compare the multiplier with the one at the listing: trading in the day's markets stops, and the settlement treats the change as a corporate action. The alert ends when the day is settled.",
+    action:
+      "Look up on the stock token's page why the multiplier changed, tell the traders what happens to the day, and enter a payment or a split that was not on the list of days that are left out (packages/core/src/calendar/left-out.ts).",
+  },
+  multiplierStep: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The multiplier of a stock token has changed, and no unsettled day was listed before the change.",
+    action: "Do nothing: later days are listed with the new multiplier.",
+  },
+  daySkipNeeded: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A day of a listed stock is on the list of days that are left out (packages/core/src/calendar/left-out.ts): the company pays its dividend on it, or it is the eve or the day of a split. The keeper does not list it, but the factory still takes it from anybody, from the bell of the trading day before on. The alert comes every day, and every hour in the last day, until the factory shows the skip.",
+    action:
+      "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the time in the alert, or, if the day is listed already, tell the traders that it is expected to be void.",
+  },
+  leftOutOpen: {
+    severity: "info",
+    raisedBy: ["monitor"],
+    meaning:
+      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. The alert comes once a week.",
+    action:
+      "Look at the source in the alert whether the company has named the day, and enter it in packages/core/src/calendar/left-out.ts with its source.",
+  },
+  leftOutIncomplete: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "A stock token's multiplier changed, or its price was paused, on a day that is not on the list of days that are left out. So the list lacks something, and a day like this one could be listed again.",
+    action:
+      "Find out why it happened (the issuer's page and the company's news), enter such days in packages/core/src/calendar/left-out.ts, and deploy the keeper and the indexer with it.",
+  },
+  chainLate: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The newest block of the chain is more than 10 seconds behind real time. Base leaves no block out, so after a halt it can run on time that is over, and trading hours and the close go by the chain's time.",
+    action:
+      "Look at the chain's status page and at a block explorer, and be ready for chainVeryLate.",
+  },
+  chainVeryLate: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The newest block of the chain is a minute or more behind real time, or it is late over the end of trading (9:30 ET) or the close. While the chain is late at 9:30 ET people can still trade after the opening price is known. The API gives no quotes and no relays meanwhile, but anybody can trade on the chain.",
+    action:
+      'If it covers 9:30 ET, have the guardian void the open markets that the alert names (`bun run launch:batch --void <market>,<market> --reason "<text>"`), which works as long as the chain\'s time is before their halt.',
+  },
+  serverClock: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "This server's clock differs from real time, as the web servers of the RPCs name it, by more than 5 seconds. The chain itself may be on time.",
+    action: "Check the time service of the host (`timedatectl`).",
+  },
+  stockTwice: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The same stock token has markets under two addresses for one day, so a second view of it is on the allow-list. The pool then carries the stock's risk twice.",
+    action:
+      "Have the guardian pause listing, find out which address is the hub's view (`viewOf`), and take the other one off the allow-list through the timelock.",
+  },
+  stockMismatch: {
+    severity: "critical",
+    raisedBy: ["monitor", "keeper"],
+    meaning:
+      "An address on the allow-list does not stand for a stock that Closari knows, or for another one than its entry says, or it is not the view that Closari's own hub made: a look-alike can have the same code. The keeper does not list it.",
+    action:
+      "Compare the address with contracts/config/assets.8453.json and with core's LAUNCH_STOCKS, and have the guardian skip its days until it is clear what it is.",
+  },
   calendar: {
     severity: "critical",
     raisedBy: ["keeper"],
@@ -318,7 +396,7 @@ export const ALERT_CODES = {
     meaning:
       "A token's day was not listed in time and can no longer be listed: listing ends an hour before the open. The alert names the last refusal.",
     action:
-      "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDG from the pool's depositor address, or lower the budgets.",
+      "Clear the cause of the refusal before the next session's listing; for NoMarketsOpened the pool is too small, so add USDC from the pool's depositor address, or lower the budgets.",
   },
   stepListEnds: {
     severity: "warn",
@@ -340,7 +418,7 @@ export const ALERT_CODES = {
     severity: "warn",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come. It lists the day by itself after the step. Anybody else can list it before.",
+      "The keeper does not list a stock's next day yet, because a dividend or split step of the stock is still to come, or because the multiplier has just changed by more than half a percent and the price feed has written no round since (the detail then has `changedAt`). It lists the day by itself after that. Anybody else can list it before.",
     action:
       "If the day is not skipped yet, have the guardian skip it now (`bun run launch:batch --skip <ticker> <day>`), which works as long as nobody has listed it, and open it again with `--unskip` after the step has been applied.",
   },
@@ -428,7 +506,7 @@ export const ALERT_CODES = {
   headGap: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "The heads of the indexer's two RPCs are more than 20 blocks apart.",
+    meaning: "The heads of the indexer's two RPCs are more than 15 seconds apart.",
     action:
       "Compare both with a block explorer and replace the RPC that lags or follows another branch.",
   },
@@ -618,15 +696,15 @@ export const ALERT_CODES = {
   usdgProbeFailed: {
     severity: "warn",
     raisedBy: ["api"],
-    meaning: "The API could not tell whether USDG supports EIP-3009 and keeps the previous mode.",
+    meaning: "The API could not tell whether USDC supports EIP-3009 and keeps the previous mode.",
     action: "Check the API's RPC if the alert stays open.",
   },
   usdgModeChanged: {
     severity: "warn",
     raisedBy: ["api"],
-    meaning: "The way to sign USDG payments changed between EIP-3009 and Permit2.",
+    meaning: "The way to sign USDC payments changed between EIP-3009 and Permit2.",
     action:
-      "Check the USDG contract for an upgrade that explains the change and confirm the new mode fits it.",
+      "Check the USDC contract for an upgrade that explains the change and confirm the new mode fits it.",
   },
   streamListen: {
     severity: "warn",

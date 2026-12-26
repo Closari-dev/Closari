@@ -23,7 +23,7 @@ export type UsdgMode = "eip3009" | "permit2";
 export const PROBE_EVERY_MS = 600_000;
 const ZERO32 = `0x${"00".repeat(32)}` as Hex;
 
-/** USDG has no eip712Domain() or version(): match DOMAIN_SEPARATOR() against name() with versions "1" and "2". */
+/** USDC has no eip712Domain() or version(): match DOMAIN_SEPARATOR() against name() with versions "1" and "2". */
 export function matchDomain(
   sep: Hex,
   name: string,
@@ -105,7 +105,7 @@ export class UsdgService {
       this.o.override,
       this.o.log,
     ).catch((e) => {
-      this.o.log("warn", "USDG domain not read", { error: safeErrorText(e) });
+      this.o.log("warn", "USDC domain not read", { error: safeErrorText(e) });
       return null;
     });
     await this.refresh();
@@ -120,7 +120,7 @@ export class UsdgService {
       await this.o.alerts.raise(
         "usdgProbeFailed",
         "usdgProbeFailed",
-        "the USDG EIP-3009 probe failed; the previous mode stays",
+        "the USDC EIP-3009 probe failed; the previous mode stays",
       );
       await setApiState(this.o.sql, "usdg.mode", {
         mode: this.mode,
@@ -137,7 +137,7 @@ export class UsdgService {
       await this.o.alerts.raise(
         "usdgModeChanged",
         "usdgModeChanged",
-        "the USDG signing mode changed",
+        "the USDC signing mode changed",
         { from: this.mode, to: r },
       );
     this.mode = r;
@@ -156,7 +156,7 @@ export class UsdgService {
   start(): void {
     this.timer = setInterval(() => {
       this.refresh().catch((e) =>
-        this.o.log("warn", "USDG probe failed", { error: safeErrorText(e) }),
+        this.o.log("warn", "USDC probe failed", { error: safeErrorText(e) }),
       );
     }, PROBE_EVERY_MS);
     this.timer.unref?.();

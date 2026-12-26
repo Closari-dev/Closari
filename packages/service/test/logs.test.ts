@@ -189,7 +189,7 @@ describe("LogPager", () => {
 
   test("without a maxSpan the span grows to LOG_SPAN_MAX and stays there", async () => {
     const s = stub(() => []);
-    const p = new LogPager({ getLogs: s.getLogs, filters: [CORE], initialSpan: 60_000n });
+    const p = new LogPager({ getLogs: s.getLogs, filters: [CORE], initialSpan: 30_000n });
     let from = 1n;
     const spans: bigint[] = [];
     for (let i = 0; i < 9; i++) {
@@ -197,8 +197,8 @@ describe("LogPager", () => {
       spans.push(pg.to - pg.from + 1n);
       from = pg.to + 1n;
     }
-    expect(LOG_SPAN_MAX).toBe(100_000n);
-    expect(spans.slice(3)).toEqual([60_000n, ...Array(5).fill(LOG_SPAN_MAX)]);
+    expect(LOG_SPAN_MAX).toBe(50_000n);
+    expect(spans.slice(3)).toEqual([30_000n, ...Array(5).fill(LOG_SPAN_MAX)]);
     expect(p.span).toBe(LOG_SPAN_MAX);
   });
 

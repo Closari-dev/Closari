@@ -54,7 +54,7 @@ describe.skipIf(noPg())("api --check", () => {
   test("passes, opens no port, writes nothing, and shows no setting", async () => {
     // The port is taken, as it is by the devnet's API when the switch to mainnet asks.
     const busy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("x") });
-    const r = await check(env({ API_PORT: String(busy.port) }), "4663");
+    const r = await check(env({ API_PORT: String(busy.port) }), "8453");
     busy.stop(true);
     expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
     expect(r.out).toContain("api check passed");
@@ -65,9 +65,9 @@ describe.skipIf(noPg())("api --check", () => {
   }, 60_000);
 
   test("what must not be on the live chain, a relayer without money, one that is switched off", async () => {
-    const r = await check(env({ RELAY_PUBLIC_TEST_ACCOUNTS: "true", MAX_FEE_GWEI: "" }), "4663");
+    const r = await check(env({ RELAY_PUBLIC_TEST_ACCOUNTS: "true", MAX_FEE_GWEI: "" }), "8453");
     expect(r.missing[0]).toContain("RELAY_PUBLIC_TEST_ACCOUNTS must not be set on the live chain");
-    for (const args of [["4663"], []])
+    for (const args of [["8453"], []])
       for (const mode of ["header", "off"]) {
         const geo = await check(env({ GEOFENCE_MODE: mode }), ...args);
         expect([geo.code, geo.missing.length]).toEqual([1, 1]);
@@ -75,7 +75,7 @@ describe.skipIf(noPg())("api --check", () => {
       }
     expect(r.missing[0]).toContain("MAX_FEE_GWEI is not set");
     a.balance = 10n ** 16n;
-    expect((await check(env(), "4663")).missing[0]).toContain("needs 0.0200 ETH");
-    expect((await check(env({ RELAY_ENABLED: "false" }), "4663")).code).toBe(0);
+    expect((await check(env(), "8453")).missing[0]).toContain("needs 0.0200 ETH");
+    expect((await check(env({ RELAY_ENABLED: "false" }), "8453")).code).toBe(0);
   }, 60_000);
 });

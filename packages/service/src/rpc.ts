@@ -1,7 +1,7 @@
-// What the services need of an RPC beyond viem's http(): event logs that are whole, and old state from the one provider that
-// keeps it. Measured on chain 4663 in December 2026: the public RPC is a pool of nodes, some of them a few blocks behind. Asked
-// for logs up to a block that its node does not have yet, it answers for the blocks that it has and says nothing. It also
-// forgets state after some minutes.
+// What the services need of an RPC beyond viem's http(): event logs that are whole, old state from a provider that keeps it, and
+// patience with a limit of requests a second. Measured in December 2026. A public RPC is a pool of nodes, some of them a few blocks
+// behind; asked for logs up to a block that its node does not have yet, one of them answered for the blocks that it had and said
+// nothing. Base's own public RPC takes 25 requests a second, counts each one in a batch, and serves no event logs.
 import {
   type Address,
   BaseError,
@@ -58,13 +58,57 @@ const keepsErrors = (async (url: string, init: RequestInit) => {
   });
 }) as typeof fetch;
 
+/** The RPC takes no more requests at this moment. In a batch each refused request has an error of its own, and the HTTP status
+ *  says nothing. */
+export function isRateLimited(e: unknown): boolean {
+  return (
+    e instanceof BaseError &&
+    e.walk((x) => {
+      const { code, status } = x as { code?: unknown; status?: unknown };
+      if (status === 429 || code === 429 || code === -32007 || code === -32011) return true;
+      return (
+        x instanceof BaseError &&
+        /(request|rate) limit (reached|exceeded)|too many requests/i.test(x.details ?? "")
+      );
+    }) !== null
+  );
+}
+/** A refused request is asked again after this long, so many times; the requests of one batch come through second by second. */
+const LIMIT_PAUSE_MS = 1_000;
+const LIMIT_TRIES = 3;
+
 type Reply = { id: unknown; result?: unknown; error?: { code: number; message: string } };
 
 /** http() with batches, and with a proof for `eth_getLogs`: the request goes out in one HTTP request with
  *  `eth_blockNumber` before it, so the same node says how far it is. When that is below the range's end, the answer is
  *  refused (NodeBehindError) instead of taken for a range without events. */
-export function rpcHttp(url: string, o: { batchSize: number; retryCount: number }): Transport {
-  const plain = http(url, { batch: { batchSize: o.batchSize }, retryCount: 0 });
+export function rpcHttp(
+  url: string,
+  o: {
+    batchSize: number;
+    retryCount: number;
+    /** Do not wait when the RPC takes no more requests: the caller has a pace of its own. */
+    impatient?: boolean;
+    /** How long one request may take (default 10 s). */
+    timeoutMs?: number;
+    /** The pause after such a refusal. */
+    limitPauseMs?: number;
+  },
+): Transport {
+  const patient = async <T>(once: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    for (let tries = 1; ; tries++)
+      try {
+        return await once();
+      } catch (e) {
+        if (o.impatient || tries > LIMIT_TRIES || signal?.aborted || !isRateLimited(e)) throw e;
+        await Bun.sleep(o.limitPauseMs ?? LIMIT_PAUSE_MS);
+      }
+  };
+  const plain = http(url, {
+    batch: { batchSize: o.batchSize },
+    retryCount: 0,
+    timeout: o.timeoutMs,
+  });
   return (params) => {
     const inner = plain(params);
     const ask = inner.request as Ask;
@@ -97,9 +141,11 @@ export function rpcHttp(url: string, o: { batchSize: number; retryCount: number 
         retryCount: o.retryCount,
         timeout: inner.config.timeout,
         request: ((args: Args, options?: { signal?: AbortSignal }) =>
-          args.method === "eth_getLogs"
-            ? logs(args, options?.signal)
-            : ask(args, options)) as EIP1193RequestFn,
+          patient(
+            () =>
+              args.method === "eth_getLogs" ? logs(args, options?.signal) : ask(args, options),
+            options?.signal,
+          )) as EIP1193RequestFn,
       },
       inner.value,
     );
@@ -108,7 +154,7 @@ export function rpcHttp(url: string, o: { batchSize: number; retryCount: number 
 
 /** The node no longer keeps state that old. */
 const STATE_PRUNED =
-  /missing trie node|historical state|state (is )?not available|pruned|old data not available/i;
+  /missing trie node|historical state|state (is )?not available|pruned|old data not available|archive requests? requires?/i;
 /** anvil's one sentence for a block it holds no state for: a block below its height is gone (pruned, or not kept over a
  *  restart), a block above it has not been reached yet. */
 const OUT_OF_RANGE = /block height is (\d+) but requested was (\d+)/i;
@@ -126,44 +172,7 @@ export function isStateUnavailable(e: unknown): boolean {
   );
 }
 
-const STATE_METHODS = new Set(["eth_call", "eth_getBalance", "eth_getCode", "eth_getStorageAt"]);
-
-/** Everything goes to `now`. Only a read of state that it no longer has goes to `old`, whose quota may be small. `old` has to
- *  name the same chain before its earliest answer is used. */
-export function withOldState(now: Transport, old: Transport, chainId: number): Transport {
-  return (params) => {
-    const ask = now(params).request as Ask;
-    const askOld = old(params).request as Ask;
-    let proof: Promise<void> | undefined;
-    const prove = () => {
-      proof ??= askOld({ method: "eth_chainId" }).then((id) => {
-        if (Number(id) !== chainId) throw new Error("the second RPC serves another chain");
-      });
-      proof.catch(() => {
-        proof = undefined;
-      });
-      return proof;
-    };
-    return createTransport({
-      key: "withOldState",
-      name: "RPC with old state from another",
-      type: "withOldState",
-      // Each of the two has retries of its own.
-      retryCount: 0,
-      request: (async (args: Args, options?: { signal?: AbortSignal }) => {
-        try {
-          return await ask(args, options);
-        } catch (e) {
-          if (!STATE_METHODS.has(args.method) || !isStateUnavailable(e)) throw e;
-          await prove();
-          return askOld(args, options);
-        }
-      }) as EIP1193RequestFn,
-    });
-  };
-}
-
-/** About a day of chain 4663, which makes some six blocks a second. */
+/** Somewhat more than a day of Base, which makes five blocks a second. */
 const LONG_AGO = 500_000n;
 
 /** Does the client serve old state? A balance at START_BLOCK (block 1 at least), the oldest state that is read. When that
@@ -186,20 +195,27 @@ export async function probeArchive(client: PublicClient, startBlock: bigint): Pr
   }
 }
 
-export type BothHeads = { primary: bigint; secondary: bigint | null; secondaryDown: boolean };
+/** `apart`: seconds between the newest blocks of the two, as last compared; null: not known. */
+export type BothHeads = {
+  primary: bigint;
+  secondary: bigint | null;
+  secondaryDown: boolean;
+  apart?: number | null;
+};
 
-/** How often the second RPC is asked for its head. It is there for old state, and its quota may be small. */
+/** How often the second RPC is asked for its head: its quota may be small. */
 export const SECOND_HEAD_EVERY_MS = 60_000;
 
 /** The heads of both RPCs. They are compared at one moment, once a minute; in between the second head is the primary's plus
- *  the distance that was measured then. */
+ *  the distance that was measured then. `client` may go to the second RPC when the primary fails, so the comparison needs the
+ *  primary by itself (`alone`). */
 export function headsOf(
-  c: { client: PublicClient; client2?: PublicClient },
+  c: { client: PublicClient; client2?: PublicClient; alone?: PublicClient },
   o: { everyMs?: number; now?: () => number } = {},
 ): () => Promise<BothHeads> {
   const { everyMs = SECOND_HEAD_EVERY_MS, now = Date.now } = o;
-  const { client, client2 } = c;
-  let measured: { at: number; ahead: bigint | null } | undefined;
+  const { client, client2, alone = client } = c;
+  let measured: { at: number; ahead: bigint | null; apart: number | null } | undefined;
   return async () => {
     if (!client2)
       return {
@@ -209,19 +225,30 @@ export function headsOf(
       };
     if (!measured || now() - measured.at >= everyMs) {
       const at = now();
-      const [primary, secondary] = await Promise.all([
-        client.getBlockNumber({ cacheTime: 0 }),
-        client2.getBlockNumber({ cacheTime: 0 }).catch(() => null),
+      const [a, b] = await Promise.all([
+        alone.getBlock().catch(() => null),
+        client2.getBlock().catch(() => null),
       ]);
-      measured = { at, ahead: secondary === null ? null : secondary - primary };
-      return { primary, secondary, secondaryDown: secondary === null };
+      measured = {
+        at,
+        ahead: a && b ? b.number - a.number : b ? 0n : null,
+        apart: a && b ? Math.abs(Number(b.timestamp - a.timestamp)) : null,
+      };
+      if (a)
+        return {
+          primary: a.number,
+          secondary: b?.number ?? null,
+          secondaryDown: b === null,
+          apart: measured.apart,
+        };
     }
     const primary = await client.getBlockNumber({ cacheTime: 0 });
-    const { ahead } = measured;
+    const { ahead, apart } = measured;
     return {
       primary,
       secondary: ahead === null ? null : primary + ahead,
       secondaryDown: ahead === null,
+      apart,
     };
   };
 }

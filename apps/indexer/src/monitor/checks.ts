@@ -1,19 +1,19 @@
 import { calendar } from "@closari/core";
+import type { BothHeads } from "@closari/service";
 import { type Address, formatUnits } from "viem";
 import type { Finding } from "../context.ts";
 
-export const HEAD_GAP_BLOCKS = 20n;
+/** Seconds, for a block takes 0.2 s on Base and 0.1 s or 12 elsewhere. */
+export const HEAD_GAP_S = 15;
 export const LAG_HOLD_MS = 120_000;
 
-export function headGap(primary: bigint, secondary: bigint | null): Finding | null {
-  if (secondary === null) return null;
-  const gap = primary > secondary ? primary - secondary : secondary - primary;
-  return gap > HEAD_GAP_BLOCKS
+export function headGap(h: BothHeads): Finding | null {
+  return h.apart !== undefined && h.apart !== null && h.apart > HEAD_GAP_S
     ? {
         code: "headGap",
         key: "headGap",
-        msg: "the two RPC heads are more than 20 blocks apart",
-        detail: { primary, secondary },
+        msg: `the newest blocks of the two RPCs are more than ${HEAD_GAP_S} seconds apart`,
+        detail: { seconds: h.apart, primary: h.primary, secondary: h.secondary },
       }
     : null;
 }
@@ -116,7 +116,7 @@ export function poolSolvency(p: PoolLive): Finding[] {
     out.push({
       code: "poolSolvency",
       key: "poolSolvency:usdg",
-      msg: "pool USDG balance below free cash plus owed payouts",
+      msg: "pool USDC balance below free cash plus owed payouts",
       detail: { ...p },
     });
   if (p.lpHeld < p.queuedShares)
@@ -131,7 +131,7 @@ export function poolSolvency(p: PoolLive): Finding[] {
 
 /** Less than this is dust: anybody can send some, and nobody will book it. */
 export const UNBOOKED_MIN = 1_000_000n;
-/** USDG that came by a plain transfer does not count until the depositor books it (bookTransfer). */
+/** USDC that came by a plain transfer does not count until the depositor books it (bookTransfer). */
 export function poolUnbooked(
   p: Pick<PoolLive, "usdgBalance" | "freeCash" | "owedTotal">,
 ): Finding | null {
@@ -140,7 +140,7 @@ export function poolUnbooked(
     ? {
         code: "poolUnbooked",
         key: "poolUnbooked",
-        msg: "the pool holds USDG that its books do not count yet",
+        msg: "the pool holds USDC that its books do not count yet",
         detail: { amount },
       }
     : null;
@@ -188,7 +188,7 @@ export function marketInvariants(m: MarketLive): Finding[] {
     out.push({
       code: "i2",
       key: `i2:${m.address}`,
-      msg: "I2: market USDG balance does not cover cash and fees",
+      msg: "I2: market USDC balance does not cover cash and fees",
       detail: { market: m.address, balance: m.balance, cash: m.cash, feeEscrow: m.feeEscrow },
     });
   return out;
@@ -236,7 +236,7 @@ export function depositCapChanges(
         : {
             code: "depositCapSet",
             key: `depositCapSet:${c.tx}`,
-            msg: `Deposits into the pool are open to everybody, while the pool is worth up to ${formatUnits(c.cap, 6)} USDG with them.`,
+            msg: `Deposits into the pool are open to everybody, while the pool is worth up to ${formatUnits(c.cap, 6)} USDC with them.`,
             detail,
             once: true,
           };

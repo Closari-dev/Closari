@@ -115,6 +115,20 @@ describe("a transaction without a receipt", () => {
     expect(k.keeper.gasReport().settleClose?.count).toBe(1);
   }, 20_000);
 
+  test("a node that does not show what waits at the sequencer: the refused replacement is offered for more", async () => {
+    const k = await start();
+    k.chain.baseFee = GWEI;
+    k.chain.automine = false;
+    k.chain.hidesPending = true;
+    await k.keeper.tick();
+    const old = k.chain.mempool[0]?.maxFee as bigint;
+    for (let i = 0; i < 3; i++) {
+      await k.keeper.tick();
+      oneNonce(k.chain);
+    }
+    expect(k.chain.mempool[0]?.maxFee).toBeGreaterThan(old);
+  }, 20_000);
+
   test("when somebody else did the work, the nonce is used up by a transfer of nothing", async () => {
     const k = await start();
     k.chain.automine = false;

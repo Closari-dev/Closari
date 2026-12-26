@@ -37,8 +37,9 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
       "0001_timescale",
       "0002_chainlink",
       "0003_api_state",
+      "0004_stock_token",
     ]);
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(5);
   });
 
   test("three hypertables, their compression policies and the 1-minute aggregate", async () => {
@@ -375,7 +376,7 @@ describe.skipIf(noPg())("migrations (Postgres)", () => {
         await h.sql`insert into alerts (key, code, severity, source, msg, detail, first_seen, last_seen, count)
           values (${key}, 'c', 'warn', ${source}, 'm', '{"a":1}'::jsonb, now(), now(), 4)`;
 
-      expect(await migrate(ix.sql)).toBe(4);
+      expect(await migrate(ix.sql)).toBe(SCHEMA_VERSION);
 
       const rows = async (table: string, value: string) =>
         (await d.sql.unsafe(`select key, ${value} as v from ${table} order by key`)).map((r) => [

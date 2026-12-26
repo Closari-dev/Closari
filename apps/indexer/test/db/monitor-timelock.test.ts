@@ -313,10 +313,10 @@ describe.skipIf(noPg())("the timelock monitor (launch design §8.3)", () => {
     );
   });
 
-  test("on chain 4663: no delay after the setup is critical; a short one is a warning from the day after its deadline, or without one", async () => {
+  test("on chain 8453: no delay after the setup is critical; a short one is a warning from the day after its deadline, or without one", async () => {
     const day = (ts: number) => new Date(ts * 1_000).toISOString().slice(0, 10);
     const today = day(await now());
-    const s = await setup(0, { chainId: 4663, finalDelayBy: today });
+    const s = await setup(0, { chainId: 8453, finalDelayBy: today });
     await s.run();
     expect(await s.open()).toEqual([]); // the setup has not run yet
     const wrong = s.data([limits(200)]);
@@ -342,7 +342,7 @@ describe.skipIf(noPg())("the timelock monitor (launch design §8.3)", () => {
     await s.run();
     expect(await s.open()).toEqual([]);
 
-    const unset = await setup(HOUR, { chainId: 4663 });
+    const unset = await setup(HOUR, { chainId: 8453 });
     await unset.run();
     expect(await unset.open()).toEqual(["timelockDelayShort warn"]);
     expect((await unset.row("timelockDelayShort"))?.msg).toBe(

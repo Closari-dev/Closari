@@ -62,6 +62,18 @@ describe("how far the list was checked", () => {
     expect(tokens.length).toBeGreaterThan(0);
     for (const t of tokens) expect([t, steps.stepCheckOf(t) !== undefined]).toEqual([t, true]);
   });
+  test("every stock of the launch on Base has a check; none stands for a stock that is not launched", () => {
+    const base = steps.stepChecksOf(chain.BASE.id);
+    for (const s of chain.LAUNCH_STOCKS)
+      expect([s.ticker, base.some((c) => c.token === s.token)]).toEqual([s.ticker, true]);
+    expect(base).toHaveLength(chain.LAUNCH_STOCKS.length);
+    // Palantir's token on Base: its feed is too young, so it is not launched, and nothing here may find it.
+    const pltr = "0xb2000000000000000000007d16372840dF4dAbbe";
+    if (!chain.LAUNCH_STOCKS.some((s) => s.ticker === "PLTR")) {
+      expect(chain.stockOf(pltr)).toBeUndefined();
+      expect(steps.stepCheckOf(pltr)).toBeUndefined();
+    }
+  });
   test("each entry is well formed, once per token, and every ex-day belongs to a checked stock", () => {
     for (const c of steps.STEP_CHECKS) {
       expect(calendar.isoOf(calendar.dayIdOf(c.checkedUntil))).toBe(c.checkedUntil);

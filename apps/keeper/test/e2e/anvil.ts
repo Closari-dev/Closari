@@ -149,7 +149,7 @@ export async function deployLocal(
 /** Canonical Permit2 (same address on every chain); plain anvil has no code there (M5a spec D52). */
 export const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3" as Address;
 
-/** Places Permit2's runtime code from the committed 4663 fixture. */
+/** Places Permit2's runtime code from the committed 8453 fixture. */
 export async function placePermit2(test: TestClient): Promise<void> {
   const code = readFileSync(
     join(CONTRACTS, "test", "fixtures", "permit2.runtime.hex"),

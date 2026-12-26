@@ -2,7 +2,7 @@
 // be cancelled if the guardian's signers hear of it at once.
 import { calendar, marketFactoryAbi, timelock } from "@closari/core";
 import { getState, setState, toAddress } from "@closari/db";
-import { LogPager, rawGetLogs } from "@closari/service";
+import { LIVE_CHAIN_ID, LogPager, rawGetLogs } from "@closari/service";
 import { type Address, decodeEventLog, type Hex, type PublicClient } from "viem";
 import type { Finding, IndexerCtx, Job } from "../context.ts";
 import type { MonitorChain } from "./data.ts";
@@ -102,7 +102,7 @@ type Seen = {
 };
 /** Written by a completed run only. After a failed one the next run looks at the same blocks again. */
 export const STATE = "indexer.timelock";
-/** Blocks that are looked at again on every run, five minutes of chain 4663: a node behind a load balancer can lag, and
+/** Blocks that are looked at again on every run, ten minutes of Base: a node behind a load balancer can lag, and
  *  answers with no logs for blocks it does not have. */
 export const OVERLAP = 3_000n;
 const PAGES_PER_RUN = 20;
@@ -143,14 +143,14 @@ const unexecutedFinding = (p: Kept): Finding => ({
   detail: { operation: p.id, executableAt: iso(BigInt(p.ready)), calls: textsOf(p) },
 });
 
-/** The delay itself. Only on chain 4663: a local chain's timelock never has one. */
+/** The delay itself. Only on the live chain: a local chain's timelock never has one. */
 function delayFindings(
   ix: IndexerCtx,
   delay: bigint,
   executed: boolean,
   now: number,
 ): { none: Finding | null; short: Finding | null } {
-  if (ix.chainId !== 4663) return { none: null, short: null };
+  if (ix.chainId !== LIVE_CHAIN_ID) return { none: null, short: null };
   if (delay === 0n)
     return {
       none: executed

@@ -15,6 +15,7 @@ const NEWS: ReadonlySet<string> = new Set<AlertCode>([
   "guardianVoid",
   "depositsClosed",
   "stepListEnded",
+  "multiplierChanged",
 ]);
 
 /** "ok", or everything that is wrong, separated by commas: `headOld`, `indexOld`, `monitorStale` and the codes of the open

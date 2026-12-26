@@ -172,7 +172,7 @@ async function sellFromChain(deps: ToolDeps, i: TradeInput): Promise<ToolOutput>
       averagePrice: chance(quote.avgPriceWad),
       haltTime: isoTime(haltTs),
       limit: usdg(minNet),
-      limitMeaning: "least USDG received, after the fee",
+      limitMeaning: "least USDC received, after the fee",
       deadline: isoTime(deadline),
       gasLimit: gas.toString(),
     },
@@ -244,8 +244,8 @@ async function tradeFromApi({ api, cfg }: ToolDeps, i: TradeInput): Promise<Tool
       limit: usdg(b.intent.maxTotal),
       limitMeaning:
         b.quote.side === "buy"
-          ? "most USDG paid, fee included"
-          : "least USDG received, after the fee",
+          ? "most USDC paid, fee included"
+          : "least USDC received, after the fee",
       deadline: isoTime(Number(b.intent.deadline)),
       gasLimit: b.direct.gas,
     },

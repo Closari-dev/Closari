@@ -74,6 +74,9 @@ describe("ALERT_CODES", () => {
         "depositsClosed",
         "oraclePausedTrading",
         "stepListEnded",
+        "stockMismatch",
+        "stockTwice",
+        "chainVeryLate",
         "feedUnreadable",
         "feedAccessController",
         "feedPhaseChange",
@@ -99,9 +102,15 @@ describe("ALERT_CODES", () => {
         "logDecodeFailed",
         "reorgBeyondWindow",
         "monitorStale",
+        "multiplierChanged",
       ].sort() as AlertCode[],
     );
-    expect(of("info")).toEqual(["poolUnbooked", "proofLevelSameBlock"]);
+    expect(of("info")).toEqual([
+      "leftOutOpen",
+      "multiplierStep",
+      "poolUnbooked",
+      "proofLevelSameBlock",
+    ]);
   });
 
   test("meaning and action are filled in, and an action is one sentence", () => {

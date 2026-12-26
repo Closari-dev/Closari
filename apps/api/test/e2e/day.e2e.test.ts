@@ -55,7 +55,7 @@ const LP = acct(8);
 const RECEIVER = acct(9);
 const DEPOSITOR = acct(0); // the deployer: the only account the pool takes deposits from (M9 H3)
 const FUNDER = acct(3);
-const SIGNER = acct(12); // relayed buyer: holds USDG, no ETH
+const SIGNER = acct(12); // relayed buyer: holds USDC, no ETH
 /** The client the API sees behind its (loopback) proxy: a documentation address. */
 const CLIENT = { "x-real-ip": "198.51.100.7" };
 
@@ -397,7 +397,7 @@ describe.skipIf(noPg())("services on anvil over one trading day", () => {
     await runMonitor();
   }, 300_000);
 
-  test("USDG by a plain transfer is an info until the depositor books it, and the booking is indexed", async () => {
+  test("USDC by a plain transfer is an info until the depositor books it, and the booking is indexed", async () => {
     const infos = async () =>
       (
         await a.sql`select key, resolved_at is null as open from alerts where severity = 'info'`

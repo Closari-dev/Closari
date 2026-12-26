@@ -46,7 +46,7 @@ describe.skipIf(noPg())("API start-up never leaks the RPC URL (I1)", () => {
     expect(r.out.trim().split("\n")).toHaveLength(1);
   }, 60_000);
 
-  test("on chain 4663 it starts in no geofence mode but strict", async () => {
+  test("on chain 8453 it starts in no geofence mode but strict", async () => {
     const rpc = fakeRpc({ path: "/v2/k3y" });
     const start = (mode?: string) =>
       run({
@@ -60,7 +60,7 @@ describe.skipIf(noPg())("API start-up never leaks the RPC URL (I1)", () => {
         const r = await start(mode);
         expect(r.code).toBe(1);
         expect(r.out).toContain("api refused to start");
-        expect(r.out).toContain("GEOFENCE_MODE must be strict on chain 4663");
+        expect(r.out).toContain("GEOFENCE_MODE must be strict on chain 8453");
         expect(r.out).not.toContain("k3y");
       }
       const env = { DATABASE_URL: t.url, RPC_URL: rpc.url, FACTORY_ADDRESS: CONTRACTS.factory };

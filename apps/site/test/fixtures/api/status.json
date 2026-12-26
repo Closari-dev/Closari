@@ -34,6 +34,8 @@
     "settlement": [
       {
         "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+        "tokenIsView": false,
+        "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
         "ticker": "NVDA",
         "date": "2026-11-24",
         "final": true,

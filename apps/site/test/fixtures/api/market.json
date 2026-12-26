@@ -2,6 +2,8 @@
   "data": {
     "address": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
     "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+    "tokenIsView": false,
+    "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
     "ticker": "NVDA",
     "date": "2026-11-25",
     "dayId": 20782,

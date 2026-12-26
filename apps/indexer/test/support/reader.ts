@@ -27,6 +27,8 @@ export type StubState = {
   txs: Map<Hex, TxRead>;
   descriptions: Map<Address, string>;
   symbols: Map<Address, string>;
+  /** View → stock token; none: the address is the token itself. */
+  stockTokens: Map<Address, Address>;
   hashes: Map<number, Hex>;
   calls: string[];
 };
@@ -43,6 +45,7 @@ export function stubReader(over: Partial<StubState> = {}): Reader & { state: Stu
     txs: new Map(),
     descriptions: new Map(),
     symbols: new Map(),
+    stockTokens: new Map(),
     hashes: new Map(),
     calls: [],
     ...over,
@@ -60,6 +63,7 @@ export function stubReader(over: Partial<StubState> = {}): Reader & { state: Stu
     dayInfo: async (t, d) => need(s.dayInfos.get(`${t}|${d}`), `dayInfo ${t} ${d}`),
     marketConfig: async (m) => need(s.configs.get(m), `config ${m}`),
     symbol: async (t) => s.symbols.get(t) ?? null,
+    stockToken: async (t) => s.stockTokens.get(t) ?? null,
     request: async (id) => need(s.requests.get(id), `request ${id}`),
     builderClaimed: async (b, m) => s.flags.get(`${b}|${m}`) ?? false,
     claimable: async (m, a) => s.claimables.get(`${m}|${a}`) ?? 0n,

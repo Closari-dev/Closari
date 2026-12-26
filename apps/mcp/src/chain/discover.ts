@@ -13,6 +13,6 @@ export const portClient = (port: ChainPort): PublicClient =>
     getCode: async (q: { address: Address }) => ((await port.hasCode(q.address)) ? "0x00" : "0x"),
   }) as unknown as PublicClient;
 
-/** pool, oracle, router, calendar and allowList from the factory; staking, USDG and CLSR after them. */
+/** pool, oracle, router, calendar and allowList from the factory; staking, USDC and CLSR after them. */
 export const discoverFromPort = (port: ChainPort, factory: Address): Promise<ChainContracts> =>
   discoverAll(portClient(port), factory);

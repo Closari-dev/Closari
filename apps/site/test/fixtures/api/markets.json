@@ -3,6 +3,8 @@
     {
       "address": "0x779432c3009eE71165991f827cB915942D56Aee6",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -46,6 +48,8 @@
     {
       "address": "0x2EA981F6D00861AA4dDBc11995F30efbBC23EF81",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -89,6 +93,8 @@
     {
       "address": "0x437CbcbA16974fD274Ce6aA4869e030949622Ec8",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -132,6 +138,8 @@
     {
       "address": "0x9277f2e1AF9643D959bdB6a411d1AbcDef18DC74",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -175,6 +183,8 @@
     {
       "address": "0x2497F2Be4e29B9637dA04133876D3a0E8d88F230",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -218,6 +228,8 @@
     {
       "address": "0x494000C91eB9764461EA93c0F4B66f0B43727cAa",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -261,6 +273,8 @@
     {
       "address": "0x8c8b887F5671565f6AD117e707D63e49F4c417a8",
       "token": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
+      "tokenIsView": false,
+      "stockToken": "0x4118bD8e5aAc6B684E3817827AeAB0825a529541",
       "ticker": "NVDA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -304,6 +318,8 @@
     {
       "address": "0xf7E00F198344c1EdEaE36Ff352002B0Ac2a3F003",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -347,6 +363,8 @@
     {
       "address": "0xBe2cD114A1d4D9adde2156d080edD79b2617c72d",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -390,6 +408,8 @@
     {
       "address": "0xF8E5A14EBDD773EE703CB32C067677Ea7087eB5b",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -433,6 +453,8 @@
     {
       "address": "0xC12C691F3f6fe7163233F06D528756EB490CEF81",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -476,6 +498,8 @@
     {
       "address": "0x8c3AbC240c6e2957D2ABFd42Ce20b2a2B4BB0535",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -519,6 +543,8 @@
     {
       "address": "0x967A3557DFf17670537079074B534a86b3a61245",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,
@@ -562,6 +588,8 @@
     {
       "address": "0x5EFdc2737132c17a8Faa52C06298E6C612bDF4Cb",
       "token": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
+      "tokenIsView": false,
+      "stockToken": "0x28b998d9197Aae5195A6A82FbfDEB483e7177Fac",
       "ticker": "TSLA",
       "date": "2026-11-25",
       "dayId": 20782,

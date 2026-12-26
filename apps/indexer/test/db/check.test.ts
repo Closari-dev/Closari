@@ -55,7 +55,7 @@ describe.skipIf(noPg())("indexer --check", () => {
   });
 
   test("passes, writes nothing, and shows no setting", async () => {
-    const r = await check(env(), "4663");
+    const r = await check(env(), "8453");
     expect([r.missing, r.err, r.code]).toEqual([[], "", 0]);
     expect(r.out).toContain("indexer check passed");
     expect(r.out).toContain("level 3) (served by RPC_URL)");
@@ -66,20 +66,20 @@ describe.skipIf(noPg())("indexer --check", () => {
   }, 60_000);
 
   test("no heartbeat is a notice and no fault; one that is set is never shown", async () => {
-    const none = await check(env(), "4663");
+    const none = await check(env(), "8453");
     expect(none.out).toContain("  notice   no heartbeat: without HEARTBEAT_URL nobody outside");
     expect([none.missing, none.code]).toEqual([[], 0]);
-    const set = await check(env({ HEARTBEAT_URL: "https://beat.check.invalid/T0k3n" }), "4663");
+    const set = await check(env({ HEARTBEAT_URL: "https://beat.check.invalid/T0k3n" }), "8453");
     expect(set.out).toContain("  notice   HEARTBEAT_URL is set (nothing was sent)");
     expect([set.missing, set.code]).toEqual([[], 0]);
-    const bad = await check(env({ HEARTBEAT_URL: "http://beat.check.invalid/T0k3n" }), "4663");
+    const bad = await check(env({ HEARTBEAT_URL: "http://beat.check.invalid/T0k3n" }), "8453");
     expect(bad.missing[0]).toEndWith("HEARTBEAT_URL must be an https URL without a user");
     expect(set.out + bad.out + set.err + bad.err).not.toMatch(/T0k3n|check\.invalid/);
   }, 60_000);
 
   test("an RPC whose plan allows only a few blocks of event logs is refused, and its URL is not shown", async () => {
     a.logSpan = 10n;
-    const r = await check(env({ LOG_SPAN_INITIAL: "500" }), "4663");
+    const r = await check(env({ LOG_SPAN_INITIAL: "500" }), "8453");
     expect(r.missing).toEqual([
       expect.stringContaining("eth_getLogs over 500 blocks is refused (code -32600)"),
     ]);
@@ -87,24 +87,24 @@ describe.skipIf(noPg())("indexer --check", () => {
     // The second one is never asked for logs.
     Object.assign(a, { logSpan: null });
     b.logSpan = 10n;
-    expect((await check(env(), "4663")).code).toBe(0);
+    expect((await check(env(), "8453")).code).toBe(0);
   }, 60_000);
 
   test("RPC_ARCHIVE=true is not believed; the launch's days are needed on the live chain", async () => {
     a.archive = false;
-    const second = await check(env(), "4663");
+    const second = await check(env(), "8453");
     expect([second.missing, second.code]).toEqual([[], 0]);
     expect(second.out).toContain("level 3) (served by RPC_URL_SECONDARY)");
     b.archive = false;
-    const r = await check(env(), "4663");
+    const r = await check(env(), "8453");
     expect(r.missing).toEqual([
       expect.stringContaining("RPC_ARCHIVE is true, but no RPC serves old state"),
     ]);
     const { RPC_ARCHIVE: _, ...unset } = env();
-    expect((await check(unset, "4663")).missing[0]).toContain("does not serve historical state");
-    expect((await check(env({ RPC_ARCHIVE: "false" }), "4663")).code).toBe(0);
+    expect((await check(unset, "8453")).missing[0]).toContain("does not serve historical state");
+    expect((await check(env({ RPC_ARCHIVE: "false" }), "8453")).code).toBe(0);
     const { LAUNCH_DATE: _l, TIMELOCK_FINAL_DELAY_BY: _t, ...rest } = env();
-    expect((await check(rest, "4663")).missing[0]).toContain(
+    expect((await check(rest, "8453")).missing[0]).toContain(
       "LAUNCH_DATE is not set; TIMELOCK_FINAL_DELAY_BY is not set",
     );
   }, 60_000);

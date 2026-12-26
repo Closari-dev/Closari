@@ -1,4 +1,4 @@
-// What the keeper pays out for others: traders' claims and withdrawals that USDG refused. Anybody can make thousands of
+// What the keeper pays out for others: traders' claims and withdrawals that USDC refused. Anybody can make thousands of
 // tiny positions, so these are looked at only after the day is settled, swept and the next one listed, a limited number
 // in each tick, and the next tick goes on where this one stopped.
 import { type Contracts, type Logger, limiter, safeErrorText } from "@closari/service";

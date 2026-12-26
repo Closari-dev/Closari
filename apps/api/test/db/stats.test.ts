@@ -105,11 +105,11 @@ describe.skipIf(noPg())("stats against the kill-criteria table (D43)", () => {
     expect(s.value).toEqual({ uniqueWallets: 0, cumulativeVolume: "0", activeMarkets7dAvg: 0 });
   });
 
-  test("active: 10 trades or 1,000 USDG; 9 trades just under it are not", async () => {
+  test("active: 10 trades or 1,000 USDC; 9 trades just under it are not", async () => {
     await market(1, 0, "2000000000", null);
     await trades(1, 10, "1");
     await market(2, 0, "2000000000", null);
-    await trades(2, 9, "111111111"); // 999.999999 USDG
+    await trades(2, 9, "111111111"); // 999.999999 USDC
     await market(3, 0, "2000000000", null);
     await trades(3, 1, "1000000000");
     expect((await stats()).activeMarketsByDay).toEqual([{ date: "2026-12-07", active: 2 }]);

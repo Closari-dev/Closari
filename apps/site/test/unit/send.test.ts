@@ -11,6 +11,7 @@ import {
   InsufficientFundsError,
   type PublicClient,
   UserRejectedRequestError,
+  WaitForTransactionReceiptTimeoutError,
   type WalletClient,
 } from "viem";
 import {
@@ -18,11 +19,11 @@ import {
   decodeRevert,
   ERROR_TEXT,
   NO_GAS_TEXT,
+  SENT_TEXT,
   sendCall,
   TxError,
   type TxStep,
   toTxError,
-  UNKNOWN_TEXT,
   waitForHash,
 } from "../../src/live/tx/send.ts";
 
@@ -150,7 +151,7 @@ function stubs(
     waitForTransactionReceipt: async (a: { hash: Hex }) => {
       log.push("wait");
       expect(a.hash).toBe(HASH);
-      if (o.waitFails) throw new Error("timed out");
+      if (o.waitFails) throw new WaitForTransactionReceiptTimeoutError({ hash: a.hash });
       return { status: o.status ?? "success", blockNumber: 7n, transactionHash: HASH, to: MARKET };
     },
   } as unknown as PublicClient;
@@ -257,9 +258,9 @@ describe("waitForHash", () => {
     );
     expect(err).toBeInstanceOf(TxError);
     expect((err as TxError).hash).toBe(HASH);
-    expect((err as TxError).message).toBe(UNKNOWN_TEXT);
+    expect((err as TxError).message).toBe(SENT_TEXT);
     expect(steps.map((x) => x.status)).toEqual(["sent", "unknown"]);
-    expect(steps[1]).toMatchObject({ hash: HASH, error: UNKNOWN_TEXT });
+    expect(steps[1]).toMatchObject({ hash: HASH, error: SENT_TEXT });
   });
   test("sendCall shows a lost receipt as unknown", async () => {
     const s = stubs({ waitFails: true });

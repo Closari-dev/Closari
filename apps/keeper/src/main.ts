@@ -1,4 +1,4 @@
-import { createAlerts, jsonLogger, ServiceConfigError } from "@closari/service";
+import { createAlerts, jsonLogger, ServiceConfigError, StockMismatchError } from "@closari/service";
 import { checkKeeper } from "./check.ts";
 import { loadConfig } from "./config.ts";
 import { safeErrorText, tickHealth } from "./errors.ts";
@@ -12,7 +12,7 @@ const log = jsonLogger();
 /** A failed start ends the process with one line and exit code 1, never with the error itself: viem's full message
  *  holds the RPC URL, and with it a provider key. A ConfigError names settings, not their values: it says so in full. */
 function refuse(e: unknown): never {
-  const known = e instanceof ServiceConfigError;
+  const known = e instanceof ServiceConfigError || e instanceof StockMismatchError;
   log("error", known ? "keeper refused to start" : "keeper failed to start", {
     error: known ? e.message : safeErrorText(e),
   });

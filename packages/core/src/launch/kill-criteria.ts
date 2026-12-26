@@ -8,8 +8,8 @@ export type Threshold =
   | { metric: "cumulativeVolume"; offsetDays: number; threshold: string }
   | { metric: "activeMarkets7dAvg"; offsetDays: number; threshold: number };
 
-/** None for the small launch of 2026-12-28 (user decision, 2026-12-24): with three markets a day and a pool of 100 USDC the
- *  figures of the large launch say nothing. Those stay on record in the M8 spec, §10.3. */
+/** None for the small launch (user decision, 2026-12-24): with a few small markets a day and a pool of 100 USDC
+ *  the figures of the large launch say nothing. Those stay on record in the M8 spec, §10.3. */
 const thresholds: readonly Threshold[] = [];
 /** Shown while there are none. */
 export const THRESHOLDS_NOTE =
