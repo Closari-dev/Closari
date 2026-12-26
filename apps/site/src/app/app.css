@@ -234,6 +234,9 @@
   border-radius: 11px;
   box-shadow: var(--fine-bevel);
 }
+.live-waits {
+  margin: 10px var(--gutter);
+}
 /* Severity is a text label plus a shape: a hollow triangle for a notice. */
 .live-flag {
   display: flex;

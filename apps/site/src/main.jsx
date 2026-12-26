@@ -112,7 +112,7 @@ function App() {
         </>
       }
     >
-      <LiveRoot cfg={live} banner={bannerSlot}>
+      <LiveRoot cfg={live} banner={bannerSlot} path={path}>
         {desk &&
           headSlot &&
           createPortal(
