@@ -60,22 +60,24 @@ All commands are for **Git Bash**, on Windows too. In PowerShell `"$RPC_8453"` i
 
 4. **Three fresh accounts** on a hardware wallet that never sent a transaction: the deployer, a spare deployer, the staking deployer. Each is used once at most and then retired. The staking deployer needs nothing until $CLSR exists; if its key is lost, these contracts can never have staking.
 5. **Try the hardware wallet** with another account of the same device: turn on the setting for contract data ("blind signing") in its Ethereum app, and send 0 ETH to yourself on Base with `cast send <own address> 0x00 --chain 8453 --rpc-url "$RPC_8453" --ledger --hd-path "<path>"`. A fresh account on a used device always needs its `--hd-path`.
-6. **ETH on Base:** gas costs little there: 0.006 gwei on 2026-12-26. Posting a transaction's data to Ethereum is extra, and was under 1% of the deploy's cost. Measured in the rehearsal of that day with two stocks:
+6. **ETH on Base:** gas costs little there: 0.006 gwei on 2026-12-26. Posting a transaction's data to Ethereum is extra, and was under 1% of the deploy's cost. Measured in the rehearsal of that day with six stocks:
 
    | What | Transactions | Gas | ETH at that price |
    | --- | --- | --- | --- |
-   | Deploy and two views | 14 | 24.7 million | 0.00015 |
-   | The keeper's day, from the listing to the last payment | 12 | 3.7 million | 0.00002 |
+   | Deploy and six views | 18 | 26.3 million | 0.00016 |
+   | The keeper's day, from the listing to the last payment, and the listing of the next day | 41 | 16.1 million | 0.0001 |
    | One relayed trade | 1 | 0.28 million | 0.0000017 |
+
+   The largest single transaction is a part of the deploy with 4.7 million gas. The owner's setup used 3.1 million, of the 16.8 million that one may use on Base.
 
    The price can rise many times over within a day, so the accounts get much more than that:
 
    | Account | ETH |
    | --- | --- |
-   | Deployer | 0.002, about 13 times the cost. `launch:deploy` asks for twice what it expects to use, and says how much is missing |
+   | Deployer | 0.002, about 12 times the cost. `launch:deploy` asks for twice what it expects to use, and says how much is missing |
    | Spare deployer | Nothing. It gets the same only when it is needed |
    | Whoever executes for a multisig, one signer of each | 0.0005 |
-   | Keeper | 0.003, about 130 trading days at that price |
+   | Keeper | 0.003, for 30 trading days or more at that price. Look at it every week: the alert `balance` comes only when it is nearly empty |
    | Relayer | 0.001, about 580 trades at that price |
 7. **USDC on 8453:** 105.01 in all: 100 for the pool, 5 for the bounty fund (20 days of six stocks), and a cent for rounding. Only 20 USDC go to the treasury now. The other 85.01 follow after the test on the eve.
 
