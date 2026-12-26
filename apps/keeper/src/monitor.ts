@@ -1,10 +1,11 @@
 import { calendar, settlement } from "@closari/core";
 import type { AlertSink, RpcName } from "@closari/service";
+import { reserveAlertBps } from "@closari/service";
 import type { Address } from "viem";
 import type { KeeperConfig } from "./config.ts";
 import type { TradeSeen } from "./discovery.ts";
 import { type Action, queueFloor } from "./planner.ts";
-import { dayKey, type Snapshot } from "./snapshot.ts";
+import { type DaySnap, dayKey, type Snapshot } from "./snapshot.ts";
 import { adviceFor } from "./stuck.ts";
 import { isEarlyClose, VoidReason } from "./time.ts";
 
@@ -33,6 +34,10 @@ export type MonitorInput = {
   forced: Action[];
   /** Why the last listDay of a day (dayKey) was refused. */
   refusal: (key: string) => string | undefined;
+  /** By dayKey: why the last try to settle a day failed. */
+  closeRefusal: (key: string) => string | undefined;
+  /** What people call the stock of this address. */
+  nameOf: (token: Address) => string;
   /** When a token was put on the allow-list; undefined when no log says. */
   tokenSince: (token: Address) => Promise<number | undefined>;
   /** When an old day was found (old-days.ts); undefined for a recent one. */
@@ -52,8 +57,8 @@ export type MonitorInput = {
 const SWEPT_BY = settlement.SETTLE_WINDOW + 3_600;
 /** What paying out one queued request takes, with some room: 40,000 gas in our tests, and the real USDC's own checks on top. */
 const QUEUED_GAS = 60_000n;
-/** And the rest of an evening with three markets: settling, sweeping and listing. */
-const EVENING_GAS = 5_000_000n;
+/** And the rest of an evening, for each listed stock with its market: settling, paying out, sweeping and listing. */
+const EVENING_GAS = 2_000_000n;
 /** An old day is found and swept within a few ticks. */
 const OLD_SWEPT_BY = 600;
 
@@ -152,6 +157,15 @@ export function calendarMismatches(s: Snapshot): string[] {
   return out;
 }
 
+const isoTime = (ts: number) => new Date(ts * 1_000).toISOString();
+
+/** One day without a result holds up the listing of every stock: the factory takes no new day while a traded market of the last one
+ *  is open, and the keeper sweeps all of them before it lists. */
+function noResult(d: DaySnap, inp: Pick<MonitorInput, "nameOf" | "closeRefusal">): string {
+  const why = inp.closeRefusal(dayKey(d.token, d.dayId)) ?? "no transaction has settled it";
+  return `${inp.nameOf(d.token)} has no result for ${calendar.isoOf(d.dayId)} ${NO_FINAL_SEC / 60} minutes after the bell: ${why}. Until it has one, no stock's next day can be listed. If nobody can settle it, the keeper goes on by itself: at ${isoTime(d.closeTs + settlement.SETTLE_WINDOW)}, two hours after the bell, it voids the day (NO_PRICE), sweeps its markets and lists all stocks`;
+}
+
 /** The alert checks that send no transaction (M4 spec §6.2). */
 export async function runMonitor(
   inp: MonitorInput,
@@ -166,8 +180,13 @@ export async function runMonitor(
       alerts.raise(
         "noDayFinal",
         tag,
-        `no DayFinal by the bell + ${NO_FINAL_SEC} s (settlement opens at the bell + ${settlement.SETTLE_DELAY} s)`,
-        info,
+        noResult(d, inp),
+        {
+          ...info,
+          markets: d.markets.map((m) => m.address),
+          why: inp.closeRefusal(dayKey(d.token, d.dayId)),
+          voidFrom: isoTime(d.closeTs + settlement.SETTLE_WINDOW),
+        },
         { once: true },
       );
     if (d.close.final && d.close.dayVoid !== VoidReason.NONE)
@@ -255,7 +274,8 @@ export async function runMonitor(
 
   // Requests that were made today are worked off after the bell, before the next day can be listed. Told now, somebody has the time to
   // send gas money; told when the wallet is empty, it is the evening already.
-  const evening = (BigInt(s.pool.queued) * QUEUED_GAS + EVENING_GAS) * inp.gasPrice;
+  const stocks = BigInt(s.tokens.filter((t) => t.listed).length);
+  const evening = (BigInt(s.pool.queued) * QUEUED_GAS + stocks * EVENING_GAS) * inp.gasPrice;
   if (s.pool.queued > 0 && s.balance < queueFloor(cfg.reserveWei) + evening)
     alerts.raise(
       "balance",
@@ -272,7 +292,8 @@ export async function runMonitor(
   else alerts.resolve("balance", null);
   if (
     s.pool.navInstant > 0n &&
-    s.pool.reserved * 10_000n > BigInt(cfg.reservedAlertBps) * s.pool.navInstant
+    s.pool.reserved * 10_000n >
+      BigInt(reserveAlertBps(cfg.reservedAlertBps, s.pool.maxReservedBps)) * s.pool.navInstant
   )
     alerts.raise("reserved", null, "pool reserved above the alert level", {
       reserved: s.pool.reserved,

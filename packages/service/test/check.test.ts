@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createPublicClient, HttpRequestError } from "viem";
 import {
   CheckFailure,
   checkChain,
   checkWallet,
   checkWebhooks,
+  isUnknownHere,
+  rpcHttp,
   runCheck,
   type SelfCheck,
   ServiceConfigError,
+  servesReceipts,
   wantedChain,
 } from "../src/index.ts";
 import { contractAt, type FakeRpc, fakeRpc } from "../src/testing.ts";
@@ -225,4 +229,48 @@ test("a node that echoes its URL shows no part of it", async () => {
   );
   expect(r.code).toBe(1);
   expect(r.lines.join()).not.toContain("An0ther");
+});
+
+test("a node that asks for a token, instead of saying that it does not know a transaction, serves no receipts", async () => {
+  const x = rpc();
+  expect(await servesReceipts(x.url)).toBe(true);
+  x.receipts = false;
+  expect(await servesReceipts(x.url)).toBe(false);
+  // One that does not answer has not said so.
+  x.broken = true;
+  await expect(servesReceipts(x.url)).rejects.toThrow();
+});
+
+test("an HTTP 403 with an answer in it is an answer; one without is not", async () => {
+  let body: unknown = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      error: { code: -32602, message: "Archive requests require a personal token." },
+    },
+  ];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const [{ id }] = (await req.json()) as [{ id: number }];
+      return Response.json(Array.isArray(body) ? body.map((b) => ({ ...b, id })) : body, {
+        status: 403,
+      });
+    },
+  });
+  try {
+    const client = createPublicClient({
+      transport: rpcHttp(`http://127.0.0.1:${server.port}`, { batchSize: 10, retryCount: 0 }),
+    });
+    const ask = () =>
+      client.getTransactionReceipt({ hash: `0x${"ab".repeat(32)}` }).catch((e) => e);
+    const told = await ask();
+    expect(isUnknownHere(told)).toBe(true);
+    expect(told.walk((e: unknown) => e instanceof HttpRequestError)).toBeNull();
+    body = { message: "Forbidden" };
+    expect((await ask()).walk((e: unknown) => e instanceof HttpRequestError)).not.toBeNull();
+  } finally {
+    server.stop(true);
+  }
 });

@@ -50,8 +50,8 @@ export type Stack = {
   stop(): Promise<void>;
 };
 
-/** What the launch pool of 100 USDC allows: one market a stock, at the price of the listing, with 3 USDC. */
-export const SMALL = { strikeBps: [0], edgeBps: [], budget: 3_000_000n };
+/** What the launch pool of 100 USDC allows: one market a stock, at the price of the listing, with 2 USDC. */
+export const SMALL = { strikeBps: [0], edgeBps: [], budget: 2_000_000n };
 
 /** `template`: the markets of the listed day; without it those of DeployLocal's usual settings. */
 export async function startStack(

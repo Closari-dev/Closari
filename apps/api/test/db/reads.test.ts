@@ -101,7 +101,7 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     const zone = settlement.tieZoneBounds(18_800_000_000n, 50).map(String);
     expect(m.tieBand).toEqual({ bps: 50, zones8: [zone], zonesShare8: [zone] });
     expect((m.rule as { settlement: string }).settlement).toContain(
-      "the Chainlink price at the bell, accurate to ±0.5%",
+      "the Chainlink price at the bell, usually within 0.5% of that print",
     );
     expect((m.rule as { text: string }).text).toBe(settlement.CLOSE_RULE_TEXT);
   });
@@ -193,6 +193,8 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
     expect(status.settlement).toEqual([
       {
         token: S.token,
+        tokenIsView: false,
+        stockToken: S.token,
         ticker: "NVDA",
         date: "2026-11-25",
         final: true,

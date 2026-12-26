@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createAlerts, jsonLogger } from "@closari/service";
 import { loadConfig } from "../../src/config.ts";
 import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
-import { addr, CLOSE } from "./fixtures.ts";
+import { addr, CLOSE, T1 } from "./fixtures.ts";
 import { FACTORY, StubChain } from "./stub-chain.ts";
 
 type Rpc = { id: number; method: string; params: unknown[] };
@@ -12,28 +12,62 @@ afterEach(() => {
   for (const s of stops.splice(0)) s();
 });
 
+const TOKEN = {
+  code: -32602,
+  message: "Archive requests require a personal token. Get one at: https://rpc.example/token",
+};
 /** An RPC in front of the stub: its own delay, its own idea of the time, its own answer to some requests. */
 function front(
   chain: StubChain,
   o: {
     ms?: () => number;
     now?: () => number | undefined;
+    /** As Base's largest free RPC: for a transaction that it does not know it asks for a token, with HTTP 403 when that is all
+     *  that it was asked. */
+    asksForToken?: boolean;
+    /** So many requests a second, each one in a batch counted, as Base's own node. */
+    perSecond?: number;
+    /** It answers nothing but HTTP 503. */
+    down?: () => boolean;
     say?: (r: Rpc) => { result?: unknown; error?: { code: number; message: string } } | undefined;
   },
 ) {
+  let window = { second: 0, n: 0 };
+  const full = () => {
+    const second = Math.floor(Date.now() / 1_000);
+    if (second !== window.second) window = { second, n: 0 };
+    return o.perSecond !== undefined && ++window.n > o.perSecond;
+  };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 60,
     fetch: async (req) => {
       const body = (await req.json()) as Rpc | Rpc[];
+      if (o.down?.()) return new Response("down", { status: 503 });
       const ms = o.ms?.() ?? 0;
       if (ms) await Bun.sleep(ms);
       const one = (r: Rpc) => {
+        if (full())
+          return {
+            jsonrpc: "2.0",
+            id: r.id,
+            error: { code: -32007, message: "25/second request limit reached" },
+          };
         const own = o.say?.(r);
-        return own ? { jsonrpc: "2.0", id: r.id, ...own } : chain.answer(r, o.now?.());
+        const is = (own ? { jsonrpc: "2.0", id: r.id, ...own } : chain.answer(r, o.now?.())) as {
+          result?: unknown;
+          error?: unknown;
+        };
+        return o.asksForToken &&
+          /^eth_getTransaction(ByHash|Receipt)$/.test(r.method) &&
+          is.result === null
+          ? { jsonrpc: "2.0", id: r.id, error: TOKEN }
+          : is;
       };
-      return Response.json(Array.isArray(body) ? body.map(one) : one(body));
+      const all = [body].flat().map(one);
+      const status = all.every((x) => (x as { error?: unknown }).error === TOKEN) ? 403 : 200;
+      return Response.json(Array.isArray(body) ? all : all[0], { status });
     },
   });
   stops.push(() => server.stop(true));
@@ -319,3 +353,154 @@ describe("N4: the queue is worked off down to half the reserve", () => {
     expect((await run(25n)).calls()).toEqual(["settleClose", "settleMarkets", "sweep"]);
   }, 60_000);
 });
+
+describe("an RPC that asks for a token when it does not know a transaction", () => {
+  /** Past the bell, with a transaction timeout of a second. */
+  const start = async (
+    o: { second?: boolean; without?: "silent" | "refuses"; env?: Record<string, string> } = {},
+  ) => {
+    const c = new StubChain();
+    c.now = 600;
+    const asked = { primary: [] as string[], secondary: [] as string[] };
+    const heard = (who: keyof typeof asked) => (r: Rpc) => {
+      asked[who].push(r.method);
+      return undefined;
+    };
+    let gone = false;
+    const second = front(c, {
+      down: () => gone && o.without === "silent",
+      say: (r) => {
+        heard("secondary")(r);
+        return gone && o.without === "refuses"
+          ? { error: { code: -32000, message: "your plan has ended" } }
+          : undefined;
+      },
+    });
+    const k = await boot(
+      c,
+      {
+        RPC_URL: front(c, { asksForToken: true, say: heard("primary") }),
+        ...(o.second && { RPC_URL_SECONDARY: second }),
+        TX_TIMEOUT_SECONDS: "1",
+        ...o.env,
+      },
+      { tickBudgetMs: 700 },
+    );
+    gone = true;
+    return { c, asked, ...k };
+  };
+  const raised = (k: { keys(): string[] }) =>
+    k.keys().filter((x) => !/^(txPending|noDayFinal|headStale|noTokens)/.test(x));
+
+  test.each(["primary", "secondary"])(
+    "beside a good one the day is settled, each step once, and nobody is said to be down (TX_RPC %s)",
+    async (TX_RPC) => {
+      const k = await start({ second: true, env: { TX_RPC } });
+      for (let i = 0; i < 5; i++) {
+        await k.keeper.tick();
+        k.c.now += 60;
+      }
+      expect(k.calls()).toEqual(["settleClose", "settleMarkets", "sweep", "listDay"]);
+      expect(k.c.mined.map((t) => t.nonce)).toEqual([0, 1, 2, 3]);
+      expect(raised(k).filter((x) => x.startsWith("rpc"))).toEqual([]);
+      const sends = (who: string[]) => who.filter((m) => m === "eth_sendRawTransaction").length;
+      expect([sends(k.asked.primary), sends(k.asked.secondary)]).toEqual(
+        TX_RPC === "primary" ? [4, 0] : [0, 4],
+      );
+      // What is known about a transaction comes from the node that has it.
+      if (TX_RPC === "secondary")
+        expect(k.asked.primary.filter((m) => m.startsWith("eth_getTransaction"))).toEqual([]);
+    },
+    60_000,
+  );
+
+  test("by itself: a transaction that waits is sent once, and its receipt is taken when it is mined", async () => {
+    const k = await start({ env: { TX_TIMEOUT_SECONDS: "60" } });
+    k.c.automine = false;
+    expect((await k.keeper.tick()).results.map((x) => x.status)).toEqual(["pending"]);
+    expect((await k.keeper.tick()).results).toEqual([]);
+    expect(k.calls()).toEqual(["settleClose"]);
+    k.c.automine = true;
+    k.c.mine();
+    expect((await k.keeper.tick()).results[0]).toMatchObject({
+      status: "sent",
+      action: { kind: "settleClose" },
+    });
+    expect(k.c.mined.map((t) => t.nonce)).toEqual(k.c.mined.map((_, i) => i));
+  }, 30_000);
+
+  test("by itself: the older version is the one that was mined, and the step goes on", async () => {
+    const k = await start();
+    k.c.automine = false;
+    await k.keeper.tick();
+    const [old] = k.c.mempool;
+    await Bun.sleep(1_000);
+    await k.keeper.tick();
+    expect(k.c.mempool[0]?.hash).not.toBe(old?.hash as never);
+    k.c.mempool = old ? [old] : [];
+    k.c.automine = true;
+    k.c.mine();
+    expect((await k.keeper.tick()).results[0]).toMatchObject({ status: "sent", hash: old?.hash });
+  }, 30_000);
+
+  test("by itself: a send that it refuses is not waited for, and the next one has the same nonce", async () => {
+    const k = await start();
+    k.c.fail.eth_sendRawTransaction = { code: -32000, message: "insufficient funds for gas" };
+    expect((await k.keeper.tick()).results[0]?.status).toBe("alert");
+    k.c.fail.eth_sendRawTransaction = undefined;
+    k.c.now += 90;
+    await k.keeper.tick();
+    expect(k.c.mined[0]).toMatchObject({ nonce: 0, call: "settleClose" });
+  }, 30_000);
+
+  test.each(["silent", "refuses"] as const)(
+    "TX_RPC names one that is %s all evening: the other one sends and has the receipts, each step once",
+    async (without) => {
+      const k = await start({ second: true, without, env: { TX_RPC: "secondary" } });
+      // The opening transaction waits: nothing is sent behind it, and nothing twice.
+      k.c.automine = false;
+      expect((await k.keeper.tick()).results.map((x) => x.status)).toEqual(["pending"]);
+      await k.keeper.tick();
+      expect(new Set(k.c.mempool.map((t) => t.nonce))).toEqual(new Set([0]));
+      k.c.automine = true;
+      k.c.mine();
+      for (let i = 0; i < 6; i++) {
+        await k.keeper.tick();
+        k.c.now += 60;
+      }
+      expect(k.c.mined.map((t) => t.call)).toEqual([
+        "settleClose",
+        "settleMarkets",
+        "sweep",
+        "listDay",
+      ]);
+      expect(k.c.mined.map((t) => t.nonce)).toEqual([0, 1, 2, 3]);
+      expect(k.c.day(T1).close.final_).toBe(true);
+      expect(k.asked.primary).toContain("eth_getTransactionReceipt");
+      // The one that is silent is said to be down. The other one is not.
+      expect(raised(k)).not.toContain("rpcDown:primary");
+      if (without === "silent") expect(raised(k)).toContain("rpcDown:secondary");
+    },
+    60_000,
+  );
+});
+
+test("the only RPC that answers gives 25 requests a second: a keeper with six stocks still does its evening", async () => {
+  const six = Array.from({ length: 6 }, (_, i) => addr(0xa1 + i));
+  const c = new StubChain(six);
+  c.now = 600;
+  let gone = false;
+  const k = await boot(c, {
+    RPC_URL: front(c, { down: () => gone }),
+    RPC_URL_SECONDARY: front(c, { perSecond: 25 }),
+    TX_RPC: "secondary",
+  });
+  gone = true;
+  for (let i = 0; i < 6; i++) {
+    await k.keeper.tick();
+    c.now += 60;
+  }
+  const n = (call: string) => k.calls().filter((x) => x === call).length;
+  expect([n("settleClose"), n("settleMarkets"), n("sweep"), n("listDay")]).toEqual([6, 6, 6, 6]);
+  expect(k.keys()).toContain("rpcDown:primary");
+}, 240_000);

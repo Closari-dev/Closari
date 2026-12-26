@@ -85,9 +85,9 @@ export const ALERT_CODES = {
     severity: "critical",
     raisedBy: ["keeper"],
     meaning:
-      "The keeper sees no final close for a day 7 minutes after the bell, 2 minutes after settlement opened.",
+      "A day has no result 7 minutes after the bell, 2 minutes after settlement opened. That holds up every stock: while a traded market of the day is open, the factory takes no new day from anybody. If nobody can settle it, the keeper goes on by itself two hours after the bell (18:00 ET, 15:00 on an early close): it voids the day (NO_PRICE), sweeps it and lists all stocks.",
     action:
-      "Read the keeper's settleClose lines for the token, and if it cannot settle, call settleClose from any funded account within 2 hours of the bell.",
+      "Read in the alert why the day cannot be settled, and if it is the keeper's own fault, call settleClose from any funded account within 2 hours of the bell; if the price feed does not answer, tell the traders that the day will be void, and check after 18:05 ET that all stocks are listed.",
   },
   lateSettlement: {
     severity: "critical",
@@ -258,6 +258,14 @@ export const ALERT_CODES = {
     action:
       "Look up on the stock token's page why the multiplier changed, tell the traders what happens to the day, and enter a payment or a split that was not on the list of days that are left out (packages/core/src/calendar/left-out.ts).",
   },
+  stockTouched: {
+    severity: "critical",
+    raisedBy: ["monitor"],
+    meaning:
+      "The price of a listed stock was paused, or its multiplier was changed, after a day was listed and before it was settled; one alert for each such transaction, also for one that undoes another. The contracts read both only in the call that settles, so they do not see a change that was undone before, while the round with the closing price can carry it. The alert ends a day after the close, when the day is settled.",
+    action:
+      'Look up why it happened, and before 9:30 ET have the guardian void the day\'s markets (`bun run launch:batch --void <market>,<market> --reason "<text>"`) if the change was undone or will be before the settlement, for one that still stands then voids the day by itself; after 9:30 ET nobody can void, so compare the round with the closing price with other markets and tell the traders.',
+  },
   multiplierStep: {
     severity: "info",
     raisedBy: ["monitor"],
@@ -274,12 +282,12 @@ export const ALERT_CODES = {
       "Have the guardian skip the stock's day (`bun run launch:batch --skip <ticker> <day>`) before the time in the alert, or, if the day is listed already, tell the traders that it is expected to be void.",
   },
   leftOutOpen: {
-    severity: "info",
+    severity: "warn",
     raisedBy: ["monitor"],
     meaning:
-      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. The alert comes once a week.",
+      "The list of days that are left out has no date for something that will come, such as a company's next dividend payment. It is a reminder once a week for each stock, not a fault: companies name the day with their results. If it is missed, that day is listed, and it is void when the stock token takes the dividend in.",
     action:
-      "Look at the source in the alert whether the company has named the day, and enter it in packages/core/src/calendar/left-out.ts with its source.",
+      "Look at the company's newest results (the alert says where) whether it has named the day, enter it with its source in packages/core/src/calendar/left-out.ts, and deploy the keeper and the indexer.",
   },
   leftOutIncomplete: {
     severity: "warn",
@@ -482,16 +490,18 @@ export const ALERT_CODES = {
   reserved: {
     severity: "warn",
     raisedBy: ["keeper"],
-    meaning: "The keeper sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    meaning:
+      "The keeper sees the markets reserve so much of the pool that after one worst day it could no longer list all of the next day's: more than RESERVED_ALERT_BPS of its worth, or without that setting the share that follows from the pool's own limit (a sixth at 20%, so a pool below 72 USDC with six markets of 2).",
     action:
-      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+      "Check that finished markets are swept, and if they are, top up the pool with the amount that `bun run launch:pool` names.",
   },
   poolReserve: {
     severity: "warn",
     raisedBy: ["monitor"],
-    meaning: "The monitor sees the pool's reserved capital above RESERVED_ALERT_BPS of its NAV.",
+    meaning:
+      "The monitor sees the markets reserve so much of the pool that after one worst day it could no longer list all of the next day's: more than RESERVED_ALERT_BPS of its worth, or without that setting the share that follows from the pool's own limit (a sixth at 20%, so a pool below 72 USDC with six markets of 2).",
     action:
-      "Check that finished markets are swept, and list fewer or smaller markets if the share stays high.",
+      "Check that finished markets are swept, and if they are, top up the pool with the amount that `bun run launch:pool` names.",
   },
 
   // RPC nodes.

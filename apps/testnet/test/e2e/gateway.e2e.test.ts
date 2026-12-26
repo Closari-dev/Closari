@@ -247,18 +247,23 @@ describe("a hostile visitor", () => {
       args: [visitor.address, 1n],
     });
     await refusedSend(await sign({ to: c.usdg, data: mint }));
-    const multiplier = parseAbi(["function setMultiplier(uint256 m)"]);
+    // The stock token behind the view, which the contracts call the token.
+    const multiplier = parseAbi([
+      "function token() view returns (address)",
+      "function updateMultiplier(uint256 m)",
+    ]);
+    const stock = await read<Address>(feed, multiplier, "token");
     await chain.client.simulateContract({
-      address: feed,
+      address: stock,
       abi: multiplier,
-      functionName: "setMultiplier",
+      functionName: "updateMultiplier",
       args: [1n],
       account: visitor.address,
     });
     await refusedSend(
       await sign({
-        to: feed,
-        data: encodeFunctionData({ abi: multiplier, functionName: "setMultiplier", args: [1n] }),
+        to: stock,
+        data: encodeFunctionData({ abi: multiplier, functionName: "updateMultiplier", args: [1n] }),
       }),
     );
     expect(await read<boolean>(c.usdg, usdgAbi, "paused")).toBe(false);

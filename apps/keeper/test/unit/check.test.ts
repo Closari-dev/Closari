@@ -12,7 +12,14 @@ afterAll(() => {
 });
 beforeEach(() => {
   for (const r of [a, b]) {
-    Object.assign(r, { chainId: 8453, age: 1, balance: 10n ** 18n, deployed: true, broken: false });
+    Object.assign(r, {
+      chainId: 8453,
+      age: 1,
+      balance: 10n ** 18n,
+      deployed: true,
+      broken: false,
+      receipts: true,
+    });
     r.asked.clear();
   }
 });
@@ -52,11 +59,24 @@ describe("keeper --check", () => {
     expect((await check(env(), "8453")).out).toContain("(0.0600 ETH, better 0.1000 ETH)");
     expect(r.out).toMatch(/gas money of 0x[0-9a-fA-F]{40} \(1\.0000 ETH\)/);
     expect(r.out).not.toMatch(/Pr0vider|T0k3n|5e5e5e|check\.invalid/);
-    for (const x of [a, b])
-      expect([...x.asked].filter((m) => /send|Transaction/.test(m))).toEqual([]);
+    for (const x of [a, b]) expect([...x.asked].filter((m) => /send/.test(m))).toEqual([]);
     // Event logs are read from the primary only.
     expect([a, b].map((x) => x.asked.has("eth_getLogs"))).toEqual([true, false]);
   }, 30_000);
+
+  test("the node for transactions must know what it does not know; the other one need not", async () => {
+    a.receipts = false;
+    const r = await check(env(), "8453");
+    expect(r.code).toBe(1);
+    expect(r.missing).toHaveLength(1);
+    expect(r.missing[0]).toContain("receipts from RPC_URL: no receipts");
+    expect(r.missing[0]).toContain("Set TX_RPC=secondary");
+    expect((await check(env({ TX_RPC: "secondary" }), "8453")).missing).toEqual([]);
+    Object.assign(a, { receipts: true });
+    Object.assign(b, { receipts: false });
+    const other = await check(env({ TX_RPC: "secondary" }), "8453");
+    expect(other.missing[0]).toContain("receipts from RPC_URL_SECONDARY: no receipts");
+  }, 60_000);
 
   test("a stock without a date in the list of ex-days is a fault on the live chain", async () => {
     const nvda = `0x${"1f".repeat(20)}`;

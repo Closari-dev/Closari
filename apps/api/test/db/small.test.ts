@@ -1,4 +1,4 @@
-// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 3 USDC each, so b is about 4 shares.
+// A day as the pool of 100 USDC lists it: one ABOVE market a stock, 2 USDC each, so b is about 3 shares.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
@@ -14,7 +14,7 @@ const PORT = Number(process.env.API_TRADE_TEST_RPC_PORT ?? 18602);
 const DAILY_WEI = 500_000_000_000_000n;
 const GWEI_002 = 20_000_000n;
 const ENV = {
-  RELAY_MIN_GROSS: "250000",
+  RELAY_MIN_GROSS: "150000",
   RELAY_DAILY_GAS_WEI: DAILY_WEI.toString(),
   RELAY_MIN_BALANCE_WEI: "200000000000000",
   MAX_FEE_GWEI: "1",
@@ -39,7 +39,7 @@ const err = async (r: Response | Promise<Response>) => {
   return { status: res.status, ...error };
 };
 
-describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
+describe.skipIf(noPg())("one market of 2 USDC a stock", () => {
   let s: Stack;
   let m: Address;
   beforeAll(async () => {
@@ -88,11 +88,11 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     const r = await call(s.app, `/v1/markets?date=${calendar.isoOf(DAY)}`);
     const { data: list } = (await r.json()) as { data: Record<string, unknown>[] };
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ address: m, kind: "ABOVE", outcomes: 2, budget: "3000000" });
+    expect(list[0]).toMatchObject({ address: m, kind: "ABOVE", outcomes: 2, budget: "2000000" });
     const b = BigInt(list[0]?.bWad as string) / 10n ** 12n;
-    expect([b > 4_000_000n, b < 4_500_000n]).toEqual([true, true]);
+    expect([b > 2_600_000n, b < 3_000_000n]).toEqual([true, true]);
     const status = await data(call(s.app, "/v1/status"));
-    expect(status.relay).toMatchObject({ minGross: "250000" });
+    expect(status.relay).toMatchObject({ minGross: "150000" });
   });
 
   test("a quote is the contract's own down to a hundredth of a share, and its prices after the trade are right", async () => {
@@ -133,7 +133,7 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     }
     // The chain agrees on both sides of the figure.
     const most = BigInt((await err(quote(100_000_000n))).details?.maxShares as string);
-    expect([most > 25_000_000n, most < 35_000_000n]).toEqual([true, true]);
+    expect([most > 16_000_000n, most < 24_000_000n]).toEqual([true, true]);
     const simulate = (shares: bigint) =>
       s.chain.client
         .simulateContract({
@@ -152,15 +152,15 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     expect(await data(build(most, { mode: "direct" }))).toMatchObject({ mode: "direct" });
   });
 
-  test("a relayed order of a quarter of a USDC goes through, one below names the least from the setting", async () => {
-    const small = await err(post(s, "/v1/trades/relay", await signed(400_000n)));
+  test("a relayed order of the size with which the ticket opens goes through, one below names the least from the setting", async () => {
+    const small = await err(post(s, "/v1/trades/relay", await signed(200_000n)));
     expect(small).toMatchObject({
       status: 422,
       code: "RELAY_ORDER_TOO_SMALL",
-      details: { minGross: "250000" },
+      details: { minGross: "150000" },
     });
-    expect(Number(small.details?.gross)).toBeLessThan(250_000);
-    const r = await data(post(s, "/v1/trades/relay", await signed(600_000n)));
+    expect(Number(small.details?.gross)).toBeLessThan(150_000);
+    const r = await data(post(s, "/v1/trades/relay", await signed(320_000n)));
     expect(await waitMined(r.relayId as number)).toBe("mined");
   });
 
@@ -216,7 +216,7 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
     const a = await data(call(s.app, `/v1/accounts/${acct(9).address}`));
     const text = JSON.stringify(a);
     expect(text).toContain(m);
-    expect(text).toContain('"600000"');
+    expect(text).toContain('"320000"');
   });
 
   test("the relayer's 0.0005 ETH carry far more than 30 orders a day at the chain's price of gas", async () => {
@@ -238,6 +238,6 @@ describe.skipIf(noPg())("one market of 3 USDC a stock", () => {
 
   test("the pure figures agree with the market that is live", () => {
     const even = [5n * 10n ** 17n, 5n * 10n ** 17n];
-    expect(lmsr.maxTrade(even, 4_328_000_000_000_000_000n, 1, true)).toBeGreaterThan(29_000_000n);
+    expect(lmsr.maxTrade(even, 2_885_000_000_000_000_000n, 1, true)).toBeGreaterThan(19_000_000n);
   });
 });

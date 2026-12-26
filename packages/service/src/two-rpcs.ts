@@ -16,6 +16,14 @@ export type RpcName = "primary" | "secondary";
 const NAMES = ["primary", "secondary"] as const;
 type Ask = (args: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>;
 
+/** What a transaction needs. All of it goes to one node, for the nonce, the send and the receipt belong together. */
+const OF_TRANSACTIONS = new Set([
+  "eth_sendRawTransaction",
+  "eth_getTransactionCount",
+  "eth_getTransactionByHash",
+  "eth_getTransactionReceipt",
+]);
+
 /** How long the primary is left alone after it did not answer. */
 export const RPC_REST_MS = 30_000;
 
@@ -38,18 +46,24 @@ export type TwoRpcs = {
   avoid(which: RpcName | null): void;
 };
 
-/** Asks the primary, and the second one whatever the primary does not answer. After a silence the primary rests for `restMs`, so
+/** Asks the primary, and the second one whatever the primary does not answer; for transactions it can be the other way round
+ *  (`transactions`). After a silence the one that is asked before the other rests for `restMs`, so
  *  that one that hangs costs a timeout now and then instead of one for each read; it does not rest while it is the only one
  *  that may be asked. When both fail, the error is one that a node really gave: an RPC that was passed over has said nothing,
  *  and an answer says more than a silence. */
 export function twoRpcs(
   transports: Record<RpcName, Transport>,
-  opts: { restMs?: number; now?: () => number } = {},
+  opts: {
+    restMs?: number;
+    now?: () => number;
+    /** Which one is asked before the other for what a transaction needs (default: the primary, as for everything). */
+    transactions?: RpcName;
+  } = {},
 ): TwoRpcs {
-  const { restMs = RPC_REST_MS, now = Date.now } = opts;
+  const { restMs = RPC_REST_MS, now = Date.now, transactions = "primary" } = opts;
   let chainId: number | undefined;
   let avoided: RpcName | null = null;
-  let restUntil = 0;
+  const restUntil = { primary: 0, secondary: 0 };
   const proven = { primary: false, secondary: false };
 
   const transport: Transport = (o) => {
@@ -79,9 +93,14 @@ export function twoRpcs(
       retryCount: 2,
       request: (async (args: unknown, options?: { signal?: AbortSignal }) => {
         const heard: { error: unknown; weight: number }[] = [];
-        for (const n of NAMES) {
+        const { method } = args as { method: string };
+        const order =
+          transactions === "secondary" && OF_TRANSACTIONS.has(method)
+            ? ([...NAMES].reverse() as RpcName[])
+            : NAMES;
+        for (const n of order) {
           if (n === avoided) continue;
-          if (n === "primary" && avoided === null && now() < restUntil) continue;
+          if (n === order[0] && avoided === null && now() < restUntil[n]) continue;
           let asked = false;
           try {
             await prove(n);
@@ -94,7 +113,7 @@ export function twoRpcs(
             const silent = unanswered(error);
             if (silent) {
               proven[n] = false;
-              if (n === "primary") restUntil = now() + restMs;
+              restUntil[n] = now() + restMs;
             } else if (asked && shouldThrow(error as Error)) throw error;
             heard.push({ error, weight: silent ? 1 : asked ? 2 : 0 });
           }
@@ -114,8 +133,8 @@ export function twoRpcs(
     },
     avoid(which) {
       avoided = which;
-      // Whoever wants the primary asked knows better than its last failure.
-      if (which !== "primary") restUntil = 0;
+      // Whoever wants an RPC asked knows better than its last failure.
+      for (const n of NAMES) if (n !== which) restUntil[n] = 0;
     },
   };
 }

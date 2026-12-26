@@ -67,7 +67,7 @@ describe.skipIf(noPg())("API start-up never leaks the RPC URL (I1)", () => {
       const deps = await openApi(loadApiConfig({ ...env, GEOFENCE_MODE: "strict" }), {
         log: () => {},
       });
-      expect(deps.chainId).toBe(4_663);
+      expect(deps.chainId).toBe(8_453);
       deps.stop();
       await deps.sql.end({ timeout: 5 });
     } finally {

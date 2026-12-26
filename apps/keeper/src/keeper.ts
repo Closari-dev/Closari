@@ -1,4 +1,4 @@
-import { type leftOut, settlement, steps } from "@closari/core";
+import { chain as launch, type leftOut, settlement, steps } from "@closari/core";
 import {
   type AlertSink,
   byView,
@@ -136,6 +136,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
   const old = new OldDays();
   /** By dayKey: why the last listDay was refused. */
   const refusals = new Map<string, string>();
+  /** By dayKey: why the last try to settle the day failed. */
+  const closeRefusals = new Map<string, string>();
   /** Days whose single tie is in the log. They leave the snapshot after LOOKBACK_DAYS, so this grows by a few keys a month. */
   const oneTies = new Set<string>();
   /** Days that are left out for good, and were logged as such. */
@@ -277,6 +279,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
           reopens: new Date(reopens * 1_000).toISOString(),
         });
       }
+      if (a.kind === "settleClose" && r.status !== "sent" && r.status !== "pending")
+        closeRefusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
       if (a.kind === "listDay" && r.status !== "sent")
         refusals.set(dayKey(a.token, a.dayId), r.errorName ?? r.error ?? r.status);
     }
@@ -518,7 +522,7 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
         if (age <= LOOKBACK_DAYS || old.found.has(key)) return { traders: true, market: true };
         return { traders: false, market: deferred && age <= cfg.claimMaxAgeDays };
       });
-    for (const days of [doneDays, refusals])
+    for (const days of [doneDays, refusals, closeRefusals])
       for (const key of days.keys())
         if (today - Number(key.split(":")[1]) > LOOKBACK_DAYS) days.delete(key);
     old.forget(s);
@@ -618,6 +622,8 @@ export async function createKeeper(cfg: KeeperConfig, opts: KeeperOptions = {}):
             blockTime,
             forced,
             refusal: (key) => refusals.get(key),
+            closeRefusal: (key) => closeRefusals.get(key),
+            nameOf: (token) => launch.stockOf(stocks.known.get(token) ?? token)?.ticker ?? token,
             tokenSince: async (token) => {
               const block = discovery.tokens.get(token);
               return block === undefined ? undefined : blockTime(block);
