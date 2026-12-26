@@ -266,6 +266,9 @@ test("one stock cannot settle: the others are settled and swept at once, and lis
   const told = lines.filter((l) => l.alert?.startsWith(`noDayFinal:${bad}`));
   expect(told).toHaveLength(1);
   expect(told[0]).toMatchObject({ severity: "critical" });
+  expect(told[0]?.msg).toContain(
+    "its price feed has no round at or before the bell, or does not answer",
+  );
   expect(told[0]?.msg).toContain("no stock's next day can be listed");
   console.log(told[0]?.msg);
   // Two hours after the bell the day is void without its feed. That makes the way free, 14 hours before the open.
