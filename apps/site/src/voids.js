@@ -11,7 +11,7 @@ export const TIE_RULE =
 /** How often that would have happened with one strike at the price of the listing: docs/measurements/2026-12-25-base-feeds.md, for
  *  the launch's six stocks. 92 of 566 markets by Base's own feeds (16.3%), and 93 of 566 expected by five years of closes. */
 export const TIE_PAST =
-  "By the prices on Base since August, and by five years of closes, this would have happened to about one market in six.";
+  "About one market in six is likely to end this way, because its strike is close to the price at listing. On 95 trading days on Base it was 92 of 566 markets.";
 
 /** The other reasons, after TIE_RULE. */
 export const OTHER_VOIDS =

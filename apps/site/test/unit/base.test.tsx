@@ -252,12 +252,12 @@ describe("what the site says about the stock tokens and about Base", () => {
     }
   });
 
-  test("a figure from another chain's prices says so", () => {
+  test("the simulation says whose prices it used, and is the launch's: its stocks and its budget", () => {
     for (const pages of Object.values(builds)) {
       const all = Object.values(pages).join(" ").replace(/\s+/g, " ");
-      for (const m of all.matchAll(/simulation of 30 past.{0,220}/g))
-        expect(m[0]).toContain("another chain");
-      expect(all).toContain("simulation of 30 past");
+      for (const m of all.matchAll(/simulation of 95 past.{0,220}/g))
+        expect(m[0]).toContain("on Base (10 August to 23 December 2026)");
+      expect(all).toContain("simulation of 95 past");
     }
   });
 });

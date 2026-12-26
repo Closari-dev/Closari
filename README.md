@@ -80,7 +80,7 @@ day.
 
 **When the close is almost exactly at the strike.** If the settlement price lands within 0.5% of the strike, nobody
 wins: the market is void. Every share is paid at its opening price, about 0.50 USDC at launch, and the fees come back.
-Whoever paid more loses the difference. By the prices on Base since August, and by five years of closes, this would have happened to about one market in six.
+Whoever paid more loses the difference. About one market in six is likely to end this way, because its strike is close to the price at listing. On 95 trading days on Base it was 92 of 566 markets.
 
 **When a market voids.** A market voids if a strike or range edge lies within 0.5% of the settlement price, if a
 corporate action touches the token, if the token's oracle is paused, if the feed's round is older than about a day
@@ -105,8 +105,9 @@ The Closari team started the pool. While deposits are open, anybody outside the 
 the cap. **Read this before you do:**
 
 - You can lose money, up to all of it. The pool takes the other side of every trade.
-- In our simulation of 30 past trading days with one skilled trader, the pool lost money on 20 of the 30 days, and on
-  average 1.37 USDC a day. It used prices from another chain, not from Base.
+- In our simulation of 95 past trading days on Base (10 August to 23 December 2026) with NVDA, TSLA, AMZN, GOOGL, INTC
+  and MSTR, 2 USDC a market and one skilled trader, the pool lost money on 71 of the 95 days, and on average 2.18 USDC a
+  day.
 - The markets use up to 12 USDC a day of the pool, whatever its size. The rest lies unused in the contracts and brings
   in nothing.
 - The open markets together can use at most 20% of the pool.
