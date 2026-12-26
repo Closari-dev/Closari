@@ -2,8 +2,10 @@
 // strings; they never say "official close".
 import type { StateName, VoidReasonName } from "./enums.ts";
 
+/** Each of the MCP server's tool descriptions ends with this rule and has 2,048 characters at most: a longer sentence here breaks
+ *  apps/mcp/test/unit/catalogue.test.ts. The 0.76% is from docs/measurements/2026-12-25-base-feeds.md. */
 export const SETTLEMENT_RULE =
-  "Close means Closari's settlement price: the Chainlink price at the bell, accurate to ±0.5%. It is the last Chainlink round for the stock token written at or before 16:00 ET (13:00 on early-close days), in stock-token terms; it is not the exchange's closing print.";
+  "Close means Closari's settlement price, not the exchange's closing print: the Chainlink price at the bell, usually within 0.5% of that print (up to 0.76% off on Base so far). It is the last round at or before 16:00 ET (13:00 on early-close days), in token terms.";
 /** Said wherever a price could be taken for the share's. */
 export const TOKEN_PRICE =
   "A price here is the price of the stock token, not exactly of the share: Chainlink's feed gives the share's price times the token's multiplier. The multiplier grows on the day a dividend is paid, and a split changes it.";
