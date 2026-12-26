@@ -16,7 +16,7 @@ test("no character reaches the screen that a terminal obeys or that nobody sees"
   // Right to left, isolates, zero width, a line of its own, a mark at the start, a tag, half a character.
   for (const code of [0x202e, 0x2066, 0x200b, 0x2028, 0x2029, 0xfeff, 0xe0041, 0xd800])
     expect(clean(`a${char(code)}b`)).toBe("ab");
-  expect(clean("1. 5,000 USDG – 0,5 % é ✓\n\t- b")).toBe("1. 5,000 USDG – 0,5 % é ✓\n\t- b");
+  expect(clean("1. 5,000 USDC – 0,5 % é ✓\n\t- b")).toBe("1. 5,000 USDC – 0,5 % é ✓\n\t- b");
 });
 
 test("somebody else's text starts no line of its own", () => {

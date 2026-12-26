@@ -102,8 +102,8 @@ describe("the title of a file", () => {
     for (const title of ["constructor", "toString"])
       expect(messageOf(textOf(`Closari ${title}`, TREASURY, []))).toContain("title");
     expect([...TITLES.live]).toContain("Closari final-delay execute");
-    expect(TITLES.live.size).toBe(20 + 5 + 1);
-    expect(TITLES.local.size).toBe(20 + 5);
+    expect(TITLES.live.size).toBe(23 + 6 + 1);
+    expect(TITLES.local.size).toBe(23 + 6);
     for (const title of TITLES.local) expect(title).toStartWith("REHEARSAL Closari ");
   });
 });
@@ -113,7 +113,7 @@ describe("the Safe of a file", () => {
     const good = readBatchFile(textOf("Closari fund", TREASURY, [deposit(TREASURY)]), RECORD);
     expect(good.role).toBe("treasury");
     expect(good.words).toEqual([
-      `1. 4,990 USDG go into the pool. At least 0.000001 pool shares go to this Safe (${TREASURY}).`,
+      `1. 4,990 USDC go into the pool. At least 0.000001 pool shares go to this Safe (${TREASURY}).`,
     ]);
     const other = messageOf(textOf("Closari fund", STRANGER, [deposit(STRANGER)]));
     expect(other).toContain(`${STRANGER}, which is none of the three multisigs`);
@@ -342,7 +342,7 @@ describe("what waits in the app", () => {
 test("the command ends with an error while a check is missing (N5)", () => {
   const path = join(mkdtempSync(join(tmpdir(), "closari-read-")), "try.json");
   writeFileSync(path, textOf("Closari try", STRANGER, tryCalls(STRANGER)));
-  const { LAUNCH_MANIFEST: _, RPC_4663: __, ...env } = process.env;
+  const { LAUNCH_MANIFEST: _, RPC_8453: __, ...env } = process.env;
   const run = (...more: string[]) => {
     const command = [process.execPath, join(import.meta.dir, "read.ts"), path, ...more];
     const p = Bun.spawnSync(command, { env });

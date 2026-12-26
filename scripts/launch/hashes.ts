@@ -47,11 +47,11 @@ export type Script = keyof typeof DEPLOYED_BY;
 const isScript = (name: string): name is Script => name in DEPLOYED_BY;
 const NAMES = Object.entries(DEPLOYED_BY).flatMap(([script, names]) => [...names, script]);
 
-/** Reads an artefact of a forge build. `out` is the build folder. */
+/** Where a forge build has the artefact of a contract. `out` is the build folder. */
+export const artifactPath = (name: string, out = BUILD): string =>
+  join(out, `${name}${isScript(name) ? ".s" : ""}.sol`, `${name}.json`);
 export const readArtifact = (name: string, out = BUILD): Artifact =>
-  JSON.parse(
-    readFileSync(join(out, `${name}${isScript(name) ? ".s" : ""}.sol`, `${name}.json`), "utf8"),
-  ) as Artifact;
+  JSON.parse(readFileSync(artifactPath(name, out), "utf8")) as Artifact;
 
 export type CodeHashes = Record<string, { creation: Hex; runtime: Hex }>;
 /**

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import manifest from "../../../../infra/launch/manifest.example.json" with { type: "json" };
 import { Picker } from "../../src/app/Settlements.tsx";
 import type { StatusSettlement } from "../../src/live/api/types.ts";
-import { baseFeeBps, launch, universe } from "../../src/markets.js";
+import { baseFeeBps, dayBudget, joined, launch, universe } from "../../src/markets.js";
 
 type Pages = Record<string, string>;
 const env = (chainId: string) => ({
@@ -75,12 +75,12 @@ test("the launch's values on the site are the launch manifest's", () => {
 describe("the live site", () => {
   const live = () => [["mainnet", mainnet] as const, ["testnet", testnet] as const];
 
-  test("counts and shows the launch's three stocks, not the paper desk's twelve", () => {
+  test("counts and shows the launch's stocks, not the paper desk's twelve", () => {
     for (const [, pages] of live()) {
       const m = text(pages["/markets"]);
-      expect(m).toContain("Markets(03)");
+      expect(m).toContain(`Markets(0${launch.tickers.length})`);
       expect(m).toContain(
-        "One market a stock on each trading day, for NVDA, TSLA and PLTR: does the token close above its price at the listing?",
+        `One market a stock on each trading day, for ${joined(launch.tickers)}: does the token close above its price at the listing?`,
       );
       expect(m).not.toMatch(/\b84\b|\b12\b|twelve|daily markets on|\$\d/);
       const cards = [...(pages["/markets"] ?? "").matchAll(/class="market-card" href="([^"]*)"/g)];
@@ -88,7 +88,7 @@ describe("the live site", () => {
         launch.tickers.map((t) => `/terminal/${t.toLowerCase()}`),
       );
       expect(pages["/markets"]).not.toContain('aria-label="Market format"');
-      expect(pages.header).toContain("<sup>3</sup>");
+      expect(pages.header).toContain(`<sup>${launch.tickers.length}</sup>`);
       expect(pages.header).not.toContain("Paper session");
     }
   });
@@ -182,9 +182,9 @@ test("fees, limits and hours are the same on every build", () => {
     expect(fees).not.toContain("proposed");
     const pool = text(pages["/field/liquidity"]);
     expect(pool).toContain(
-      "20 of the 100 USDC with which the team starts the pool. The markets of a launch day take 9.",
+      `20 of the 100 USDC with which the team starts the pool. The markets of a launch day take ${dayBudget}.`,
     );
-    expect(pool).toContain("each market gets 3 USDC, for small trades only.");
+    expect(pool).toContain(`each market gets ${launch.budget} USDC, for small trades only.`);
     expect(pool).not.toMatch(/50 %|5,000|10,000 USDC pool/);
     expect(text(pages["/protocol"])).toContain("until the US market opens at 9:30 ET");
   }
@@ -197,11 +197,9 @@ test("the settlement form offers the launch's stocks, and any other that the API
         /<option value="([^"]*)"/g,
       ),
     ].map(([, t]) => t);
-  expect(options([])).toEqual(["NVDA", "TSLA", "PLTR"]);
+  expect(options([])).toEqual(launch.tickers);
   expect(options([{ ticker: "TSLA" }, { ticker: "SPY" }, { ticker: null }])).toEqual([
-    "NVDA",
-    "TSLA",
-    "PLTR",
+    ...launch.tickers,
     "SPY",
   ]);
 });

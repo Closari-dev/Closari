@@ -8,10 +8,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hideUrl, housePoolAbi, steps, strikes } from "@closari/core";
+import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
 import { createPublicClient, http, isAddressEqual, type PublicClient } from "viem";
+import { CHAIN_ID, CHAIN_NAME, SECOND_RPC } from "./chain.ts";
 import { checkCode, deployedContracts, deployValues, stakingContract } from "./code.ts";
 import { type Repository, readRepository } from "./deploy.ts";
+import { coreViewsProblem } from "./deployed-docs.ts";
 import {
   apiOf,
   capProblem,
@@ -21,8 +23,10 @@ import {
   openingCommand,
 } from "./deposit-cap.ts";
 import { buildFolder, buildPlain } from "./forge.ts";
-import type { CompleteManifest } from "./input.ts";
+import { type CompleteManifest, readManifest } from "./input.ts";
+import { leftOutAhead } from "./left-out-days.ts";
 import { licenceHeaders, licenceProblem, licenceText, readFrozen, sourcesHash } from "./licence.ts";
+import { liveProblem } from "./live.ts";
 import {
   depositorOf,
   isPlaceholder,
@@ -32,11 +36,14 @@ import {
   manifestProblems,
 } from "./manifest.ts";
 import { type Open, openDeployment, readState, runCommand } from "./open.ts";
-import { dayNeeds } from "./pool-level.ts";
+import { coinbaseProblem, outsideFindings } from "./outside.ts";
+import { paced } from "./pace.ts";
+import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
-import { CONTRACTS_DIR, predict, predictionsProblem, samePrediction } from "./predict.ts";
+import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
+import { viewFaults } from "./stock-views.ts";
 import { ask, complain, errorText, oneLine, say } from "./terminal.ts";
-import { usdg } from "./words.ts";
+import { usdc } from "./words.ts";
 
 const ROOT = join(CONTRACTS_DIR, "..");
 
@@ -49,6 +56,8 @@ export type Finding = {
   /** The launch goes without it, and somebody has accepted that. */
   notice?: string;
 };
+const withNotice = (finding: Finding, notice: string | null): Finding =>
+  notice && finding.problem === null ? { ...finding, notice } : finding;
 const item = (name: string, owner: Finding["owner"], problem: string | null): Finding => ({
   // Part of it can be what a service has answered.
   ...{ item: name, owner, problem: problem === null ? null : oneLine(problem) },
@@ -62,7 +71,14 @@ const PUBLIC_TIE_BAND_BPS = 50;
 const REPLAY_DAYS = 30;
 
 export type Report = { name: string; sha256: string; json: ReplayReport };
+/** Every rule that the report has to have measured and met. A report without one of them says nothing about it. */
+const REPLAY_GATES = [
+  ...["closed-from-a-round", "day-voids", "above-ties", "logic-mismatches", "fork-mismatches"],
+  "pool-loss-above-budget",
+] as const;
 export type ReplayReport = {
+  /** The reports of the time before Base name none. */
+  chain?: { id: number; name: string };
   window: { end: string; days: number };
   source: { contracts: { tree: string } };
   passed: { launch: boolean };
@@ -72,10 +88,15 @@ export type ReplayReport = {
     strikeBps: number[];
     edgeBps: number[];
     budget: string | number;
-    gates: { name: string; status: string }[];
+    gates: { id: string; name: string; status: string; basis?: string }[];
     byStock: { ticker: string; tokenDays: number }[];
   }[];
   unknownTokenDays: unknown[];
+  /** What a longer window gave, for information: the launch window is the one that is signed. */
+  longer?: {
+    window: { from: string; end: string; days: number };
+    aboveTies?: { name: string; status: string; value: number; limit: number };
+  };
 };
 const list = (x: readonly unknown[]) => [...x].map(String).sort().join();
 
@@ -91,6 +112,9 @@ export function replayProblem(
   if (!found)
     return `the signed report is not in replay/reports. There: ${reports.map((r) => `${r.name} sha256:${r.sha256}`).join(", ") || "none"}`;
   const { json } = found;
+  // Another chain has other feeds and other tokens, so nothing else in it counts.
+  if (json.chain?.id !== CHAIN_ID)
+    return `${found.name} is a replay of ${json.chain ? `${oneLine(json.chain.name)} (${json.chain.id})` : "the old chain: it names none"}, and the launch is on ${CHAIN_NAME} (${CHAIN_ID})`;
   const section = json.sections.find(({ profile }) => profile === "launch");
   if (!section) return `${found.name} has no section for the launch profile`;
   const wrong = [
@@ -99,7 +123,8 @@ export function replayProblem(
     json.window.days !== REPLAY_DAYS && `it covers ${json.window.days} days, not ${REPLAY_DAYS}`,
     !contractsTrees.includes(json.source.contracts.tree) &&
       "it ran on other contracts than this commit's",
-    list(section.stocks) !== list(Object.keys(m.assets)) && "it has other stocks",
+    list(section.stocks) !== list(Object.keys(m.assets)) &&
+      `it has the stocks ${section.stocks.join(", ")}, and the manifest has ${Object.keys(m.assets).join(", ")}`,
     list(section.strikeBps) !== list([m.template.strikeBps].flat()) && "it has other strikes",
     list(section.edgeBps) !== list([m.template.edgeBps].flat()) && "it has other range edges",
     String(section.budget) !== String(m.canary.budgetAbove) && "it has other budgets",
@@ -107,10 +132,26 @@ export function replayProblem(
     ...section.byStock
       .filter(({ ticker }) => ticker in m.assets)
       .map((s) => s.tokenDays !== REPLAY_DAYS && `${s.ticker} has ${s.tokenDays} days`),
+    ...REPLAY_GATES.map(
+      (id) => !section.gates.some((g) => g.id === id) && `the gate ${id} was not measured`,
+    ),
     ...section.gates.map((g) => g.status !== "pass" && `the gate "${g.name}" is not met`),
     !json.passed.launch && "it did not pass",
   ].filter((x) => typeof x === "string");
   return wrong.length ? `${found.name}: ${[...new Set(wrong)].join("; ")}` : null;
+}
+
+/** What the signed report says about a longer window that missed a limit: no fault of the signed one, and not to be hidden. */
+export function replayNotice(m: LaunchManifest, reports: readonly Report[]): string | null {
+  const { reportHash } = m.signoffs.replay;
+  const signed = reports.find(
+    ({ sha256 }) => !isPlaceholder(reportHash) && `sha256:${sha256}` === reportHash.toLowerCase(),
+  );
+  const longer = signed?.json.longer;
+  const ties = longer?.aboveTies;
+  if (!longer || !ties || ties.status === "pass") return null;
+  const share = (x: number) => `${(100 * x).toFixed(1)}%`;
+  return `over ${longer.window.days} trading days, from ${longer.window.from} to ${longer.window.end}, "${ties.name}" was ${share(ties.value)}, above the limit of ${share(ties.limit)}. The signed window of ${REPLAY_DAYS} days meets it`;
 }
 
 /** What is missing in the list of known ex-days (packages/core/src/calendar/steps.ts) for these stocks; null when nothing is.
@@ -124,6 +165,28 @@ export function exDaysProblem(m: LaunchManifest, now: number): string | null {
       : [];
   });
   return wrong.length ? `packages/core/src/calendar/steps.ts: ${wrong.join("; ")}` : null;
+}
+
+/**
+ * The days on which a stock must not be listed: the next known one with its source, or that somebody has to look it up. An open
+ * question holds nothing back, and it is never said to be "none".
+ */
+export function leftOutFindings(tickers: readonly string[], now: number): Finding[] {
+  const today = Math.floor(now / 86_400);
+  const open = leftOut.openQuestions(today);
+  return tickers.map((ticker): Finding => {
+    const [next] = leftOutAhead(ticker, today);
+    const questions = open.filter((q) => q.ticker === ticker);
+    const notice = [
+      ...(next
+        ? [
+            `the next one is ${next.day}, ${next.reason} (${next.source}). Is it left out on the chain? launch:batch --skip-next`,
+          ]
+        : []),
+      ...questions.map((q) => `OPEN, ${q.reason}: ${q.note} (${q.source})`),
+    ].join(". ");
+    return { ...item(`days to leave out, ${ticker}`, "team", null), ...(notice ? { notice } : {}) };
+  });
 }
 
 export type Offline = {
@@ -152,11 +215,14 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
   const isPredicted =
     !accounts.some(isPlaceholder) &&
     repository.predictions.some((p) =>
-      samePrediction(
+      sameAddresses(
         p,
         predict(m.deployer as `0x${string}`, m.clsr.stakingDeployer as `0x${string}`),
       ),
     );
+  const viewless = repository.predictions.some((p) =>
+    Object.keys(m.assets).some((ticker) => !p.views?.[ticker]),
+  );
   return [
     ...(problems.some(({ later }) => !later)
       ? problems
@@ -171,9 +237,13 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
     ...manifestNotices(m).map(
       ({ item: name, notice }): Finding => ({ ...item(name, "team", null), notice }),
     ),
-    item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
+    withNotice(
+      item("replay", "team", replayProblem(m, world.reports, world.contractsTrees)),
+      replayNotice(m, world.reports),
+    ),
     item("licence", "team", licenceOf(m, world)),
     item("ex-days", "tooling", exDaysProblem(m, world.now)),
+    ...leftOutFindings(Object.keys(m.assets), world.now),
     item(
       "external review",
       "team",
@@ -185,7 +255,9 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       "prediction",
       "tooling",
       predictionsProblem(repository.predictions) ??
-        (isPredicted ? null : "bun run launch:predict, review the addresses, commit them"),
+        (isPredicted && !viewless
+          ? null
+          : "bun run launch:predict, review the addresses, commit them"),
     ),
     item(
       "commit",
@@ -254,30 +326,39 @@ export async function chainFindings(
   const { client, manifest: m, deployment, mode, url } = open;
   const { addresses: a, staking } = deployment;
   let cap: bigint | null = null;
+  // Set by "money", whose finding is made first.
+  let fundNotice: string | null = null;
   return [
     await measure("contracts", "tooling", async () => {
       await buildPlain(mode, url, () => {});
-      const contracts = deployedContracts(a, deployValues(m));
+      const out = buildFolder(mode, "plain");
+      const contracts = deployedContracts(a, deployValues(m), out);
       if (staking) contracts.push(stakingContract(a.staking, staking.token, a.timelock));
-      const found = await checkCode(client, contracts, a, buildFolder(mode, "plain"));
+      const found = await checkCode(client, contracts, a, out);
       return found.length
         ? `${found.map((f) => f.contract).join(", ")} differ from this build`
         : null;
     }),
+    await measure("views", "tooling", async () => (await viewFaults(open)).join("; ") || null),
     await measure("settings", "team", async () =>
       (await postConfig(path, { budgets: "canary" }, print))
         ? null
         : "launch:post-config fails: see above",
     ),
-    await measure("money", "team", async () => {
-      const { pool, bountyFund, config } = await readState(open, true);
-      if (!config) throw new Error("the settings were not read");
-      const holds = pool.freeCash + pool.reserved - pool.queued;
-      const { needed } = dayNeeds(config);
-      if (holds < needed)
-        return `the pool holds ${usdg(holds)} without what waits in the queue, and the launch day needs ${usdg(needed)}`;
-      return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
-    }),
+    withNotice(
+      await measure("money", "team", async () => {
+        const { pool, bountyFund, config } = await readState(open, true);
+        if (!config) throw new Error("the settings were not read");
+        const { timestamp } = await open.client.getBlock({ blockNumber: open.block });
+        fundNotice = bountyLevel(bountyFund, config, Number(timestamp)).warning;
+        const holds = pool.freeCash + pool.reserved - pool.queued;
+        const { needed } = dayNeeds(config);
+        if (holds < needed)
+          return `the pool holds ${usdc(holds)} without what waits in the queue, and the launch day needs ${usdc(needed)}`;
+        return bountyFund === 0n ? "the bounty fund is empty: launch:batch --bounties" : null;
+      }),
+      fundNotice,
+    ),
     {
       ...(await measure("deposits", "team", async () => {
         const { pool } = await readState(open, false);
@@ -332,7 +413,7 @@ export async function secondRpcProblem(
   primary: Pick<PublicClient, "getBlock" | "getBlockNumber">,
   second: Pick<PublicClient, "getBlock" | "getChainId">,
 ): Promise<string | null> {
-  if ((await second.getChainId()) !== 4663) return "it is of another chain";
+  if ((await second.getChainId()) !== CHAIN_ID) return "it is of another chain";
   // Some minutes back, so that both have the block.
   const blockNumber = (await primary.getBlockNumber({ cacheTime: 0 })) - 1_000n;
   const [x, y] = await Promise.all([
@@ -369,7 +450,7 @@ export async function serviceFindings(
     }),
     await measure("API", "tooling", async () => {
       const { data, meta } = await answer("/status");
-      if (meta.chainId !== 4663) return `it serves chain ${meta.chainId}`;
+      if (meta.chainId !== CHAIN_ID) return `it serves chain ${meta.chainId}`;
       if (data.health !== "ok") return `its health is ${data.health}`;
       const caps = (data.relay as { caps?: Json } | undefined)?.caps ?? {};
       const wanted: Json = {
@@ -444,7 +525,7 @@ export const questionsOf = ({ service }: Pick<LaunchManifest, "service">): Quest
           "The spare keeper is ready on other infrastructure, with a key of its own and ETH",
         ] satisfies Question,
       ]),
-  ["wallets", "team", "The keeper and the relayer have their ETH on chain 4663"],
+  ["wallets", "team", "The keeper and the relayer have their ETH on Base, not on another chain"],
 ];
 export const personFindings = (
   m: Pick<LaunchManifest, "service">,
@@ -501,18 +582,35 @@ if (import.meta.main) {
       const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
       const findings = await offlineFindings(readOffline(loadManifest(path)));
+      if (!parsed.live)
+        findings.push(
+          await measure("Coinbase's list", "team", () => coinbaseProblem(loadManifest(path))),
+        );
       if (parsed.live) {
-        const second = process.env.RPC_4663_SECOND;
+        const second = process.env[SECOND_RPC];
         if (second) hideUrl(second);
         const open = await openDeployment(path, say);
         const { client, manifest, deployment } = open;
         const pool = { address: deployment.addresses.pool, abi: housePoolAbi } as const;
+        const { manifest: own } = readManifest(path);
         findings.push(
+          ...(await outsideFindings(client, own, { isUnused: false })).map(
+            ({ item: name, problem, notice }): Finding => ({
+              ...item(name, "team", problem),
+              ...(notice ? { notice } : {}),
+            }),
+          ),
           ...(await chainFindings(open, path, say)),
+          await measure("the contracts on the real chain", "tooling", () =>
+            liveProblem(open.url, own, buildFolder(open.mode, "plain")),
+          ),
+          await measure("core's list of stocks", "tooling", async () =>
+            coreViewsProblem(deployment.views),
+          ),
           await measure("second RPC", "team", async () =>
             second
-              ? secondRpcProblem(client, createPublicClient({ transport: http(second) }))
-              : "set RPC_4663_SECOND to the second provider's URL",
+              ? secondRpcProblem(client, createPublicClient({ transport: http(paced(second)) }))
+              : `set ${SECOND_RPC} to the second provider's URL`,
           ),
           ...(await serviceFindings(manifest, {
             freeCash: () => client.readContract({ ...pool, functionName: "freeCash" }),

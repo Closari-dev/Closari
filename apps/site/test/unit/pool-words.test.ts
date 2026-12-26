@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { poolCopy } from "@closari/core";
-import { launch, launchMarket } from "../../src/markets.js";
+import { launch } from "../../src/markets.js";
 import * as words from "../../src/pool-words.js";
 import { CHAIN_CLOCK, COINBASE_TRUST } from "../../src/site-words.js";
 
@@ -11,7 +11,7 @@ const README = readFileSync(join(import.meta.dir, "../../../../README.md"), "utf
   /\s+/g,
   " ",
 );
-const DAY_BUDGET = 9_000_000n;
+const DAY_BUDGET = BigInt(launch.budget * launch.tickers.length) * 1_000_000n;
 
 describe("the pool's words", () => {
   test("the site's copies are core's", () => {
@@ -34,11 +34,6 @@ describe("the pool's words", () => {
     );
     expect(words.SMALL_HOLDING).toBe(poolCopy.smallHolding(10_000_000n));
     expect(words.MINIMUMS).toBe(poolCopy.minimumsText(poolCopy.MIN_DEPOSIT, 10_000_000n, 25));
-  });
-
-  test("the day's figure is the launch's: three markets with their budget", () => {
-    expect(launchMarket()).toBeDefined();
-    expect(BigInt(3 * launch.budget) * 1_000_000n).toBe(DAY_BUDGET);
   });
 
   test("the README has every point in the same words", () => {

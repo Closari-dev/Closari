@@ -21,6 +21,7 @@ import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { exactUsdg, formatShares, formatUsdg } from "../../src/live/format.ts";
 import { entryOf } from "../../src/live/pool-state.ts";
+import { launch } from "../../src/markets.js";
 import { base, SIZE, SMALL } from "./template.ts";
 import { installCspListener, installWallet } from "./wallet-shim.ts";
 
@@ -201,16 +202,18 @@ test("1b. a live build's paper links open the paper terminal, whose own links st
   await expect(page.getByText("Paper", { exact: true }).first()).toBeVisible();
 });
 
-test("1c. the live market index lists the launch's three stocks, and each opens the live terminal", async ({
+test("1c. the live market index lists the launch's stocks, and each opens the live terminal", async ({
   page,
 }) => {
   await page.goto("/markets");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Markets(03)");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    `Markets(${String(launch.tickers.length).padStart(2, "0")})`,
+  );
   await expect(page.getByText(/^One market a stock on each trading day, for NVDA/)).toBeVisible();
   const cards = page.locator("a.market-card");
-  await expect(cards).toHaveCount(3);
-  for (const [i, ticker] of ["nvda", "tsla", "pltr"].entries())
-    await expect(cards.nth(i)).toHaveAttribute("href", `/terminal/${ticker}`);
+  await expect(cards).toHaveCount(launch.tickers.length);
+  for (const [i, ticker] of launch.tickers.entries())
+    await expect(cards.nth(i)).toHaveAttribute("href", `/terminal/${ticker.toLowerCase()}`);
   await expect(page.getByRole("button", { name: "Range" })).toHaveCount(0);
   await page.getByLabel("Find a stock token").fill("AMD");
   await expect(page.getByText("No token matches")).toBeVisible();

@@ -10,7 +10,7 @@
 //   the setup could be executed at once, by anybody, for good.
 // - So does one that was executed and that no file of launch:batch had. It may have changed something that no list of values
 //   covers, such as a stock token that this repository does not know. The ids of the files are kept beside the deploy's
-//   record, in deployments/4663-proposals.json, which is committed with it.
+//   record, in deployments/8453-proposals.json, which is committed with it.
 import { existsSync, readFileSync } from "node:fs";
 import { calendar, timelock } from "@closari/core";
 import type { Hex } from "viem";
@@ -20,9 +20,11 @@ import { notedPath } from "./files.ts";
 import { forgeTest } from "./forge.ts";
 import type { CompleteManifest } from "./input.ts";
 import { openDeployment, readState, runCommand } from "./open.ts";
+import { tokensProblem } from "./outside.ts";
 import { poolLines } from "./pool-level.ts";
 import { writeJson } from "./predict.ts";
 import { type Operation, operations, type Pending, stillPending } from "./proposals.ts";
+import { viewFaults } from "./stock-views.ts";
 import { complain, say } from "./terminal.ts";
 
 export const pendingLine = ({ id, ready }: Pending): string =>
@@ -90,10 +92,21 @@ export async function postConfig(
   };
   const [cap, wanted] = [state.pool.cap, BigInt(open.manifest.pool.depositCap)];
   const capFault = capProblem(cap, wanted);
+  const views = await viewFaults(open);
   const checked = await forgeTest("test/fork/PostConfig.t.sol", recordFile, url, env, print);
   print(delayLine(state.delay, open.manifest));
+  // A list that does not answer is no fault of the deployment, and this check has to work in an emergency.
+  const list =
+    open.mode === "live"
+      ? await tokensProblem(open.tokens).catch(() => {
+          print("NOTICE: Coinbase's list did not answer: the tokens were not compared with it");
+          return null;
+        })
+      : null;
+  if (list) print(`Coinbase's list: ${list}`);
   if (capFault) print(capFault);
-  const same = checked && !capFault;
+  for (const fault of views) print(fault);
+  const same = checked && !capFault && views.length === 0 && !list;
   if (pending.length === 0) for (const line of closedNotice(cap, wanted)) print(line);
   for (const line of await poolLines(open, state)) print(line);
   for (const line of verdict(same, made.executed.length, unknown.length, pending)) print(line);

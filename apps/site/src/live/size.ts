@@ -1,4 +1,4 @@
-// Order sizes that fit a market, from its depth b. A market of 3 USDC has b of about 4 shares and 100 shares are
+// Order sizes that fit a market, from its depth b. A market of 2 USDC has b of about 3 shares and 100 shares are
 // impossible there; one of 2,000 USDC has about 2,900. Estimates for the ticket: the API's quote and the contract decide.
 import { lmsr } from "@closari/core";
 import { formatShares, wadToCents } from "./format.ts";

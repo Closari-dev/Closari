@@ -1,4 +1,4 @@
-// The deploy as an operator runs it, against a local node with chain id 4663: launch:deploy in this process, forge scripts
+// The deploy as an operator runs it, against a local node with chain id 8453: launch:deploy in this process, forge scripts
 // unchanged, forge's own linking and broadcast. `live` runs go through a server that hides that the node is anvil, and are
 // signed with a public test key of anvil's. Needs `forge build`: the mocks, and the build to compare with.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -30,15 +30,17 @@ import { committedHashes } from "../../launch/hashes.ts";
 import { type CompleteManifest, PINNED, readManifest } from "../../launch/input.ts";
 import { CONTRACTS_DIR, type Prediction, predict } from "../../launch/predict.ts";
 import { SAFE_VERSIONS } from "../../launch/safe-tx.ts";
+import { makeViews, viewAddresses } from "../../launch/stock-views.ts";
 import { completeJson, type RawManifest, synthetic } from "../../launch/testing.ts";
 import {
   asLiveChain,
   built,
+  cutAfter,
   type Local,
   REAL_CODE,
   SAFE_CODE,
   safeAbi,
-  startLocal4663,
+  startLocalBase,
 } from "./chain.ts";
 
 const PORT = 18611;
@@ -83,7 +85,7 @@ let prediction: Prediction;
 let clean: Hex;
 const lines: string[] = [];
 const said = () => lines.join("\n");
-const REAL_RECORD = join(CONTRACTS_DIR, "deployments/4663.json");
+const REAL_RECORD = join(CONTRACTS_DIR, "deployments/8453.json");
 const realRecord = () => (existsSync(REAL_RECORD) ? readFileSync(REAL_RECORD, "utf8") : null);
 const recordBefore = realRecord();
 
@@ -131,6 +133,9 @@ function run(
     predictions: [prediction],
     codeHashes: committedHashes(),
     recordPath: record,
+    // The network's own parts are not on this node. scripts/launch/outside.test.ts has their check.
+    outside: async () => [],
+    probe: async () => null,
     ...world,
   };
   return deploy(options, { print: (l) => lines.push(l), ask }, repository);
@@ -175,10 +180,10 @@ async function reset(): Promise<void> {
 }
 /** The chain has the whole deploy, and the record says so. */
 async function expectDeployed(at = record, on = node): Promise<void> {
-  expect(await nonce(DEPLOYER, on)).toBe(11);
+  expect(await nonce(DEPLOYER, on)).toBe(12);
   const d = recorded(at);
   expect(d).toMatchObject(prediction);
-  expect(new Set(Object.values(d.transactions)).size).toBe(11);
+  expect(new Set(Object.values(d.transactions)).size).toBe(12);
   for (const [i, hash] of Object.values(d.transactions).entries()) {
     const tx = await on.client.getTransaction({ hash });
     expect(tx.nonce).toBe(i);
@@ -194,12 +199,13 @@ async function expectDeployed(at = record, on = node): Promise<void> {
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "closari-deploy-"));
   path = join(folder, "manifest.json");
-  record = join(folder, "4663.json");
-  node = await startLocal4663(PORT);
+  record = join(folder, "8453.json");
+  node = await startLocalBase(PORT);
   await makeSafes(node);
   writeManifest();
   manifest = readManifest(path).manifest;
-  prediction = predict(DEPLOYER, STAKER);
+  const main = predict(DEPLOYER, STAKER);
+  prediction = { ...main, views: viewAddresses(main.addresses.stockViews, manifest) };
   await node.prepare(manifest, PRICE8);
   clean = await node.test.snapshot();
 }, 2 * MINUTES);
@@ -210,7 +216,7 @@ afterAll(async () => {
 });
 
 test("the pinned code hashes are those of the recorded runtime code", () => {
-  const { safe, ...single } = PINNED;
+  const { safe, b20Factory: _, ...single } = PINNED;
   for (const [name, { codeHash }] of Object.entries(single))
     expect(keccak256(REAL_CODE[name as keyof typeof REAL_CODE])).toBe(codeHash);
   const hash = (name: string) => keccak256(SAFE_CODE[name] as Hex);
@@ -254,10 +260,11 @@ describe("before anything is sent", () => {
         return "yes";
       };
       await expect(live(SEND, undefined, {}, listen)).rejects.toThrow("not confirmed");
-      expect(question).toEndWith(`type: deploy to 4663 from ${DEPLOYER}`);
+      expect(question).toEndWith(`type: deploy to 8453 from ${DEPLOYER}`);
       expect(said()).toContain(`guardian       ${manifest.multisigs.guardian.address}`);
       expect(said()).toContain(`depositor      ${made.treasury} (the treasury)`);
-      expect(said()).toContain("behind USDG");
+      expect(said()).toContain("chain          Base (8453)");
+      expect(said()).toContain(`NVDA           the token ${manifest.assets.NVDA?.token}`);
       expect(await nonce()).toBe(0);
     },
     5 * MINUTES,
@@ -276,6 +283,20 @@ describe("before anything is sent", () => {
       const other = { codeHashes: { ...hashes, HousePool } };
       await expect(live(SEND, undefined, other)).rejects.toThrow("HousePool has other code");
       await expect(rehearse(SEND, node, other)).rejects.toThrow("HousePool has other code");
+      const outside = async () => [{ item: "NVDA's token", problem: "it is another one" }];
+      await expect(live({}, undefined, { outside })).rejects.toThrow(
+        "NVDA's token: it is another one",
+      );
+      // Right before the phrase: forge's simulation cannot see that the tokens' factory is another one.
+      const probe = async () => "NVDA: view: it fails with 0x";
+      await expect(live(SEND, undefined, { probe })).rejects.toThrow(
+        "does not go through on the chain as it is now: NVDA: view",
+      );
+      const views = { ...prediction.views, NVDA: HOLDER };
+      const changedViews = { predictions: [{ ...prediction, views }] };
+      await expect(live(SEND, undefined, changedViews)).rejects.toThrow(
+        "other views of the stocks",
+      );
       await node.test.setBalance({ address: DEPLOYER, value: 10n ** 15n });
       await expect(live(SEND)).rejects.toThrow("run dry");
       expect(await nonce()).toBe(0);
@@ -357,12 +378,12 @@ describe("before anything is sent", () => {
 
 describe("a broadcast that is cut off", () => {
   // Every number of transactions that can be on the chain when it stops, before the last one.
-  for (let n = 0; n < 11; n++)
+  for (let n = 0; n < 12; n++)
     test(
       `after ${n} transactions`,
       async () => {
         const upTo = (i: number) => (i < n ? "pass" : "refuse");
-        const stopped = n === 0 ? "nothing was sent" : `${n} of 11 transactions`;
+        const stopped = n === 0 ? "nothing was sent" : `${n} of 12 transactions`;
         await expect(live(SEND, upTo)).rejects.toThrow(stopped);
         expect(await nonce()).toBe(n);
         expect(existsSync(record)).toBe(false);
@@ -383,9 +404,9 @@ describe("a broadcast that is cut off", () => {
   test(
     "after the last answer was lost: everything is there, and --continue records it",
     async () => {
-      const last = (i: number) => (i < 10 ? "pass" : i === 10 ? "lose" : "refuse");
+      const last = (i: number) => (i < 11 ? "pass" : i === 11 ? "lose" : "refuse");
       await live(SEND, last).catch(() => {});
-      expect(await nonce()).toBe(11);
+      expect(await nonce()).toBe(12);
       await live({ goesOn: true });
       await expectDeployed();
       await reset();
@@ -397,7 +418,7 @@ describe("a broadcast that is cut off", () => {
     "after an answer in the middle was lost",
     async () => {
       const lost = (i: number) => (i < 4 ? "pass" : i === 4 ? "lose" : "refuse");
-      await expect(live(SEND, lost)).rejects.toThrow("5 of 11 transactions");
+      await expect(live(SEND, lost)).rejects.toThrow("5 of 12 transactions");
       await live(GO_ON);
       await expectDeployed();
       await reset();
@@ -408,7 +429,7 @@ describe("a broadcast that is cut off", () => {
   test(
     "a transaction that failed uses the deployer up",
     async () => {
-      await expect(live(SEND, (i) => (i < 2 ? "pass" : "refuse"))).rejects.toThrow("2 of 11");
+      await expect(live(SEND, (i) => (i < 2 ? "pass" : "refuse"))).rejects.toThrow("2 of 12");
       // The third one runs out of gas.
       const wallet = createWalletClient({ account: DEPLOYER, transport: http(node.rpc) });
       const hash = await wallet.sendTransaction({
@@ -470,9 +491,9 @@ describe("an RPC of several nodes, one of them behind", () => {
       const always = behind(() => Promise.resolve("0x"));
       const send = live(SEND, undefined, {}, agrees, always);
       await expect(send).rejects.toThrow(
-        "does not show the result of transaction 10 (factory) yet",
+        "does not show the result of transaction 11 (factory) yet",
       );
-      expect(await nonce()).toBe(11);
+      expect(await nonce()).toBe(12);
       await live({ goesOn: true });
       await expectDeployed();
       await reset();
@@ -515,7 +536,7 @@ describe("saved values are never sent", () => {
     "a manifest that changes in between is followed where it can be, and refused where the chain has the old values",
     async () => {
       // Three contracts know no guardian yet: the new one is taken.
-      await expect(live(SEND, (i) => (i < 3 ? "pass" : "refuse"))).rejects.toThrow("3 of 11");
+      await expect(live(SEND, (i) => (i < 3 ? "pass" : "refuse"))).rejects.toThrow("3 of 12");
       writeManifest(withOtherGuardian);
       await live(GO_ON);
       expect(await guardian()).toBe(OTHER_GUARDIAN.address);
@@ -523,7 +544,7 @@ describe("saved values are never sent", () => {
       await reset();
 
       // After six, the timelock has the old guardian.
-      await expect(live(SEND, (i) => (i < 6 ? "pass" : "refuse"))).rejects.toThrow("6 of 11");
+      await expect(live(SEND, (i) => (i < 6 ? "pass" : "refuse"))).rejects.toThrow("6 of 12");
       writeManifest(withOtherGuardian);
       await expect(live(GO_ON)).rejects.toThrow(
         /timelockInitialize: .* other values than this build/,
@@ -548,8 +569,8 @@ describe("saved values are never sent", () => {
   test(
     "a rehearsal on another node in between changes nothing",
     async () => {
-      await expect(live(SEND, (i) => (i < 5 ? "pass" : "refuse"))).rejects.toThrow("5 of 11");
-      const other = await startLocal4663(OTHER_PORT);
+      await expect(live(SEND, (i) => (i < 5 ? "pass" : "refuse"))).rejects.toThrow("5 of 12");
+      const other = await startLocalBase(OTHER_PORT);
       try {
         await makeSafes(other);
         await other.prepare(manifest, PRICE8);
@@ -561,7 +582,7 @@ describe("saved values are never sent", () => {
         expect(await live(GO_ON)).toBe(record);
         await expectDeployed();
         expect(await guardian()).toBe(manifest.multisigs.guardian.address);
-        expect(await nonce(DEPLOYER, other)).toBe(11);
+        expect(await nonce(DEPLOYER, other)).toBe(12);
       } finally {
         await other.stop();
       }
@@ -586,7 +607,7 @@ describe("after the deploy", () => {
       });
       for (const version of Object.values(recorded().safeVersions))
         expect(SAFE_VERSIONS).toContain(version);
-      await expect(live(SEND)).rejects.toThrow("11 of 11 transactions");
+      await expect(live(SEND)).rejects.toThrow("12 of 12 transactions");
       await live({ goesOn: true });
       expect(said()).toContain("recorded already");
       expect(readFileSync(record, "utf8")).toBe(written);
@@ -594,6 +615,55 @@ describe("after the deploy", () => {
       writeFileSync(record, JSON.stringify(older));
       await expect(live({ goesOn: true })).rejects.toThrow("the record of another deploy");
       writeFileSync(record, written);
+    },
+    5 * MINUTES,
+  );
+
+  test(
+    "each stock gets its view, once: a stop in between loses nothing, and the hub gives the predicted addresses",
+    async () => {
+      const values = Object.entries(manifest.assets).map(([ticker, { token }]) => ({
+        ...{ token, symbol: `${ticker}c`, uiMultiplier: 10n ** 18n },
+        ...{ newUIMultiplier: 10n ** 18n, effectiveAt: 0n },
+      }));
+      writeFileSync(LOCAL_DEPLOYED_PATH, readFileSync(record));
+      const views = (rpc: string, broadcast = true, ask = agrees, signer = ["--unlocked"]) => {
+        lines.length = 0;
+        process.env[manifest.chain.rpcEnv] = rpc;
+        const io = { print: (l: string) => lines.push(l), ask };
+        return makeViews({ manifest: path, broadcast, signer }, io, { tries: 2, waitMs: 50 });
+      };
+      const sentBefore = await nonce();
+      // Without a mock the token does not answer, and nothing is sent.
+      await expect(views(node.rpc)).rejects.toThrow("the chain refuses a view for NVDA");
+      await node.mockStocks(values);
+      expect(await views(node.rpc, false)).toBe(false);
+      const stocks = Object.keys(manifest.assets);
+      expect(said()).toContain(`${stocks.length} missing. Nothing was sent`);
+      await expect(views(node.rpc, true, agrees, ["--ledger"])).rejects.toThrow("use --unlocked");
+      let question = "";
+      const refuse = (q: string) => {
+        question = q;
+        return null;
+      };
+      await expect(views(node.rpc, true, refuse as never)).rejects.toThrow("not confirmed");
+      expect(question).toEndWith(
+        `type: rehearse: make the views of ${stocks.join(", ")} on 8453 from ${DEPLOYER}`,
+      );
+      expect(await nonce()).toBe(sentBefore);
+
+      const wire = cutAfter(node.rpc, 1);
+      await expect(views(wire.rpc)).rejects.toThrow(`the view of ${stocks[1]} is not there`);
+      wire.stop();
+      expect(await nonce()).toBe(sentBefore + 1);
+      expect(await views(node.rpc)).toBe(true);
+      expect(await nonce()).toBe(sentBefore + stocks.length);
+      for (const [ticker, view] of Object.entries(prediction.views ?? {}))
+        expect(said()).toContain(`${ticker.padEnd(15)} ${view} answers for the token`);
+      // Once more: nothing to send, and nobody is asked.
+      expect(await views(node.rpc, true, refuse as never)).toBe(true);
+      expect(await nonce()).toBe(sentBefore + stocks.length);
+      process.env[manifest.chain.rpcEnv] = node.rpc;
     },
     5 * MINUTES,
   );
@@ -632,14 +702,14 @@ describe("after the deploy", () => {
           cwd: CONTRACTS_DIR,
           env: {
             ...process.env,
-            RPC_4663: node.rpc,
-            DEPLOYMENT_FILE: "deployments/local/4663.json",
+            RPC_8453: node.rpc,
+            DEPLOYMENT_FILE: "deployments/local/8453.json",
             REQUIRE_DEPLOYMENT: "true",
           },
         },
       );
       // The reserved staking address is empty.
-      expect(p.stdout.toString()).toContain("8 passed; 0 failed; 1 skipped");
+      expect(p.stdout.toString()).toContain("9 passed; 0 failed; 1 skipped");
       expect(p.exitCode).toBe(0);
     },
     5 * MINUTES,

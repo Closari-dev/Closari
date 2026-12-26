@@ -7,7 +7,14 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Editorial from "../../src/Editorial.jsx";
 import { GUARDIAN_VOIDS } from "../../src/links.js";
-import { contract, dailyMarkets, marketPath, strikeLevels, universe } from "../../src/markets.js";
+import {
+  contract,
+  dailyMarkets,
+  launch,
+  marketPath,
+  strikeLevels,
+  universe,
+} from "../../src/markets.js";
 import { Footer } from "../../src/shared.jsx";
 import { articles, chapters, roadmap } from "../../src/stories.js";
 import { KEEPER_PAYS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../../src/voids.js";
@@ -69,7 +76,7 @@ describe("public pages", () => {
 
   test("the protocol page says what the launch lists and how small it is", () => {
     expect(page("/protocol")).toContain(
-      "Each market asks whether a token closes above its price at listing. The launch is small: one market a stock, 3 USDC each, for small trades only.",
+      `Each market asks whether a token closes above its price at listing. The launch is small: one market a stock, ${launch.budget} USDC each, for small trades only.`,
     );
   });
 

@@ -4,17 +4,25 @@ import { relative } from "node:path";
 import { feeRouterAbi, housePoolAbi, iUSDGAbi, timelock } from "@closari/core";
 import { createPublicClient, type Hex, http, type PublicClient } from "viem";
 import type { ChainState } from "./batch.ts";
+import { checkChain } from "./chain.ts";
 import { readConfig } from "./chain-config.ts";
 import { type Deployment, isAnvil, readDeployment } from "./deploy.ts";
 import { DEPLOYED_PATH, LOCAL_DEPLOYED_PATH } from "./files.ts";
 import type { Mode } from "./forge.ts";
 import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
 import { depositorOf } from "./manifest.ts";
-import { CONTRACTS_DIR, predict, samePrediction } from "./predict.ts";
+import { paced } from "./pace.ts";
+import { CONTRACTS_DIR, predict, sameAddresses, type Views } from "./predict.ts";
 import { complain, errorText } from "./terminal.ts";
 
 export type Open = {
+  /**
+   * The manifest as the contracts have it: the `token` of a stock is its VIEW, and `b20` is Coinbase's token. A stock whose view
+   * is in no record yet is left out, and `tokens` has it still.
+   */
   manifest: CompleteManifest;
+  /** Coinbase's token of every stock in the manifest, by ticker. */
+  tokens: Views;
   hash: Hex;
   client: PublicClient;
   url: string;
@@ -27,38 +35,59 @@ export type Open = {
   block: bigint;
 };
 
+/** The manifest with the views in place of the tokens: what every call to our contracts takes. */
+export const byViews = (m: CompleteManifest, views: Views): CompleteManifest => ({
+  ...m,
+  assets: Object.fromEntries(
+    Object.entries(m.assets).flatMap(([ticker, asset]) => {
+      const view = views[ticker];
+      return view ? [[ticker, { ...asset, token: view, b20: asset.token }]] : [];
+    }),
+  ),
+});
+
 /** Reads the manifest and the record of its deploy, and writes launch/input.json for the checks in Solidity. */
 export async function openDeployment(
   path: string | undefined,
   print: (line: string) => void = () => {},
 ): Promise<Open> {
-  const { manifest, hash } = readManifest(path);
-  const url = process.env[manifest.chain.rpcEnv];
-  if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
-  const client = createPublicClient({ transport: http(url, { batch: { batchSize: 50 } }) });
-  const chainId = await client.getChainId();
-  if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
+  const { manifest: raw, hash } = readManifest(path);
+  const asked = process.env[raw.chain.rpcEnv];
+  if (!asked) throw new Error(`${raw.chain.rpcEnv} is not set`);
+  const url = paced(asked);
+  const client = createPublicClient({
+    transport: http(url, { batch: { batchSize: 50 } }),
+  }) as PublicClient;
+  await checkChain(client);
   const mode: Mode = (await isAnvil(client)) ? "local" : "live";
   const recordPath = mode === "local" ? LOCAL_DEPLOYED_PATH : DEPLOYED_PATH;
   if (!existsSync(recordPath)) throw new Error(`${recordPath} is missing: nothing is deployed yet`);
   const deployment = readDeployment(recordPath);
-  if (!samePrediction(deployment, predict(manifest.deployer, manifest.clsr.stakingDeployer)))
+  // The views are compared with the hub on the chain, by the steps that depend on them (stock-views.ts).
+  if (!sameAddresses(deployment, predict(raw.deployer, raw.clsr.stakingDeployer)))
     throw new Error(`${recordPath} is the record of another deploy than this manifest's`);
   if (deployment.manifestHash !== hash)
     print(
       "NOTICE: the manifest was changed after the deploy. What follows compares the chain with the changed one.",
     );
-  writeInput(manifest, hash);
+  writeInput(raw, hash);
+  const manifest = byViews(raw, deployment.views);
+  const tokens = Object.fromEntries(Object.entries(raw.assets).map(([t, { token }]) => [t, token]));
+  for (const ticker of Object.keys(tokens).filter((t) => !(t in deployment.views)))
+    print(
+      `NOTICE: ${ticker} is new in the manifest and has no view yet, so it is left out here: bun run launch:views`,
+    );
   const block = await client.getBlockNumber({ cacheTime: 0 });
   const recordFile = relative(CONTRACTS_DIR, recordPath).replaceAll("\\", "/");
-  return { manifest, hash, client, url, mode, deployment, recordPath, recordFile, block };
+  return { manifest, tokens, hash, client, url, mode, deployment, recordPath, recordFile, block };
 }
 
 /** The timelock, the money and, unless a step has to work whatever they are, the settings. */
 export async function readState(
-  { client, manifest, deployment: { addresses: a }, block: blockNumber }: Open,
+  { client, manifest, deployment, block: blockNumber }: Open,
   withConfig: boolean,
 ): Promise<ChainState> {
+  const a = deployment.addresses;
   const code = await client.getCode({ address: a.staking, blockNumber });
   const stakingIsLive = (code ?? "0x") !== "0x";
   const pool = { address: a.pool, abi: housePoolAbi, blockNumber } as const;
@@ -82,7 +111,8 @@ export async function readState(
     }),
     client.readContract({
       ...{ address: a.router, abi: feeRouterAbi, blockNumber },
-      functionName: "bountyFund",
+      // Without what is owed already and only waits to be fetched.
+      functionName: "bountyBalance",
     }),
     client.readContract({ ...pool, functionName: "totalSupply" }),
     client.readContract({ ...pool, functionName: "navDeposit" }),
@@ -103,7 +133,9 @@ export async function readState(
   return {
     ...{ block: blockNumber, delay, stakingIsLive, bountyFund },
     pool: { supply, navDeposit, navInstant, freeCash, reserved, unbooked, shares, queued, cap },
-    config: withConfig ? await readConfig(client, manifest, a, blockNumber, stakingIsLive) : null,
+    config: withConfig
+      ? await readConfig(client, manifest, a, deployment, blockNumber, stakingIsLive)
+      : null,
   };
 }
 

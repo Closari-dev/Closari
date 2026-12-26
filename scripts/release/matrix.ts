@@ -24,7 +24,7 @@ export const FFI_SHARDS = 1;
 /** Suites left out of the matrix on purpose. Anything else with an invariant or a fuzz test must be in it. */
 export const EXCLUDED: Readonly<Record<string, string>> = {
   "test/fork/":
-    "fork suites need RPC_4663 and run in the fork job (contracts:test:fork); they skip without it",
+    "fork suites need RPC_8453 and run in the fork job (contracts:test:fork); they skip without it",
   "test/replay/":
     "logic replay of committed data: deterministic, no fuzz or invariant tests (runs in contracts:test)",
 };

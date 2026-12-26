@@ -51,8 +51,10 @@ const RUNNER = getAddress("0x000000000000000000000000000000C105A21000");
 /** The pool keeps 1,000 units of the opening deposit's shares for good. */
 const DEAD = 1_000n;
 const SHARE = 1_000_000n;
-/** ISettlementOracle.VoidReason.TIE_ZONE. */
-const TIE_ZONE = 3;
+/** ISettlementOracle.VoidReason: TIE_ZONE and STALE. */
+const VOIDS: Record<number, End> = { 3: "tie", 10: "stale" };
+/** Constants.CL_STALE_MAX: a close from an older round is void. */
+export const STALE_MAX = 87_300n;
 const MAX = 2n ** 256n - 1n;
 
 export type Settings = {
@@ -162,8 +164,10 @@ export function settingsOf({ pinned, timelock, assets: a, config: c }: InputFile
 }
 
 const artifacts = new Map<string, Artifact>();
+/** The folder of the build; `forge build`'s own when it is not named. */
+let folder: string | undefined;
 function artifact(name: string): Artifact {
-  const known = artifacts.get(name) ?? readArtifact(name);
+  const known = artifacts.get(name) ?? readArtifact(name, folder);
   artifacts.set(name, known);
   return known;
 }
@@ -253,8 +257,14 @@ export function depositFor({ stocks, strikeBps, edgeBps, limits }: Settings): bi
 /** One market for each strike, and one for all the edges together. */
 const marketsADay = (strikes: readonly number[], edges: readonly number[]) =>
   strikes.length + (edges.length ? 1 : 0);
-/** How the market of a strike ends when the price is where it was at the listing: YES above it, NO below, or a tie. */
-export function expectedEnd(strikeBps: number, tieBandBps: number): "YES" | "NO" | "tie" {
+type End = "YES" | "NO" | "tie" | "stale";
+/**
+ * How the market of a strike ends when the price is where it was at the listing: YES above it, NO below, or a tie. `age` is
+ * how old the feed's newest round is at the made-up bell. Around a weekend or a holiday, a quiet stock's can be too old for a
+ * price, and then the day has to be void for that.
+ */
+export function expectedEnd(strikeBps: number, tieBandBps: number, age = 0n): End {
+  if (age > STALE_MAX) return "stale";
   if (Math.abs(strikeBps) <= tieBandBps) return "tie";
   return strikeBps < 0 ? "YES" : "NO";
 }
@@ -293,7 +303,11 @@ type SimulatedCall = {
 export async function probe(
   settings: Settings,
   rpc = process.env.BASE_RPC ?? "https://mainnet.base.org",
+  /** launch:deploy names the build that it is about to send. */
+  out?: string,
 ) {
+  if (out !== folder) artifacts.clear();
+  folder = out;
   const client = createPublicClient({ transport: http(rpc, { timeout: 120_000 }) });
   const { usdc, registry, stocks } = settings;
   const rounds = await Promise.all(
@@ -469,7 +483,8 @@ export async function probe(
       `${ticker}: settleMarkets`,
       callOf(oracle, "SettlementOracle", "settleMarkets", [...args, 0n, 7n]),
     );
-    const end = expectedEnd(strikeBps[0] ?? 0, tieBandBps);
+    const age = day.closeTs - (rounds[i]?.[3] ?? 0n);
+    const end = expectedEnd(strikeBps[0] ?? 0, tieBandBps, age);
     ask(`${ticker}: ends as ${end}`, callOf(market, "LMSRMarket", "finalInfo", []), (ret) => {
       if (ret === "0x") return "there is no market";
       const [winner, reason] = decodeAbiParameters(
@@ -477,17 +492,17 @@ export async function probe(
         ret,
       );
       const result = winner === 1 ? "YES" : "NO";
-      const is = reason === 0 ? result : reason === TIE_ZONE ? "tie" : "another void";
+      const is = reason === 0 ? result : (VOIDS[reason] ?? "another void");
       return is === end ? null : `ends as ${is}, void reason ${reason}`;
     });
-    // One share of each side is worth one USDC, whatever the result. A tie rounds each side down.
+    // One share of each side is worth one USDC, whatever the result. A void rounds each side down.
     send(`${ticker}: claim`, callOf(market, "LMSRMarket", "claim", [RUNNER]));
     ask(
       `${ticker}: nothing is left to claim`,
       callOf(market, "LMSRMarket", "claimable", [RUNNER]),
       is(0n),
     );
-    if (end !== "tie")
+    if (end === "YES" || end === "NO")
       send(`${ticker}: distribute the fees`, callOf(router, "FeeRouter", "distribute", [market]));
     markets.forEach((at, k) => {
       send(`${ticker}: sweep market ${k}`, callOf(at, "LMSRMarket", "sweep", []));

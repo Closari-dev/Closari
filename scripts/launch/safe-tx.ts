@@ -26,6 +26,8 @@ import {
   size,
   zeroAddress,
 } from "viem";
+import { CHAIN_ID, checkChain } from "./chain.ts";
+import { paced } from "./pace.ts";
 import type { Transaction } from "./words.ts";
 
 /** MultiSendCallOnly by the Safe's version, from safe-deployments. The way of the app comes first. */
@@ -119,7 +121,7 @@ export function safeHashes(
   { to, data, operation }: SafeTx,
   nonce: bigint,
 ): SafeHashes {
-  const domain = { chainId: 4663n, verifyingContract: safe };
+  const domain = { chainId: BigInt(CHAIN_ID), verifyingContract: safe };
   const message = {
     ...{ to, value: 0n, data, operation, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n },
     ...{ gasToken: zeroAddress, refundReceiver: zeroAddress, nonce },
@@ -170,8 +172,7 @@ export async function readSafe(
 }
 /** The same through an RPC. */
 export async function askSafe(url: string, safe: Address): ReturnType<typeof readSafe> {
-  const client = createPublicClient({ transport: http(url) });
-  const chainId = await client.getChainId();
-  if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
+  const client = createPublicClient({ transport: http(paced(url)) });
+  await checkChain(client);
   return readSafe(client, safe);
 }

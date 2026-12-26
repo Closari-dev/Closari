@@ -1,14 +1,26 @@
 // The texts of the day of the deploy: made from a record, the same on a second run, and never out of step with the record that
 // is in the repository.
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chain } from "@closari/core";
 import { type Address, getAddress } from "viem";
-import { addressTable, agents, changelog, FIRST_DAY, readme, sourceOf } from "./deployed-docs.ts";
+import {
+  addressTable,
+  agents,
+  changelog,
+  coreViews,
+  coreViewsProblem,
+  FIRST_DAY,
+  readme,
+  sourceOf,
+} from "./deployed-docs.ts";
 import { DEPLOYED_PATH } from "./files.ts";
 import { predict } from "./predict.ts";
 import { synthetic } from "./testing.ts";
 
+type Stock = chain.LaunchStock;
 const ROOT = join(import.meta.dir, "../..");
 const file = (f: string) => readFileSync(join(ROOT, f), "utf8");
 const { addresses } = predict(synthetic(0x11) as Address, synthetic(0x12) as Address);
@@ -40,14 +52,14 @@ describe("the texts of the deploy", () => {
 
   test("the README says when, names the review, and nothing says any more that it is not deployed", () => {
     expect(next).toContain(
-      `**Deployed on Robinhood Chain on 2026-12-25, first trading day ${FIRST_DAY}.** The contracts have not had an external`,
+      `**Deployed on Base on 2026-12-25, first trading day ${FIRST_DAY}.** The contracts have not had an external`,
     );
     expect(next).toContain('badge/deployed-2026--12--25-2e8b57" alt="Deployed on 2026-12-25"');
     expect(next).toMatch(/^\| \*\*M8\*\* \|[^\n]*\| ✅ deployed on 2026-12-25 \|$/m);
     expect(next).not.toMatch(
       /not deployed|preparing(%20| )the|No Closari contract|public test\s*>? *network/i,
     );
-    expect(next).toContain('alt="Robinhood Chain 4663">');
+    expect(next).toContain('alt="Base 8453">');
   });
 
   test("a second run changes nothing, and another record or day takes the place of the one before", () => {
@@ -67,6 +79,57 @@ describe("the texts of the deploy", () => {
     expect(agents(file("AGENTS.md"))).not.toContain("undeployed");
   });
 
+  const VIEWS: Record<string, Address> = Object.fromEntries(
+    chain.LAUNCH_STOCKS.map(({ ticker }, i) => [ticker, getAddress(synthetic(0xe1 + i))]),
+  );
+  const [FIRST, SECOND, LAST] = [0, 1, -1].map((i) => chain.LAUNCH_STOCKS.at(i)) as [
+    Stock,
+    Stock,
+    Stock,
+  ];
+  test("the table says which of Coinbase's tokens each view answers for", () => {
+    const rows = addressTable(addresses, false, VIEWS).split("\n");
+    const row = rows.find((r) => r.startsWith(`| \`StockView\` of ${FIRST.ticker}`));
+    expect(row).toContain(VIEWS[FIRST.ticker] as string);
+    expect(row).toContain(FIRST.token);
+  });
+
+  test("core's list gets the views, each at its own stock, and a second run changes nothing", async () => {
+    const before = file("packages/core/src/chain.ts");
+    const after = coreViews(before, VIEWS);
+    expect(coreViews(after, VIEWS)).toBe(after);
+    const path = join(mkdtempSync(join(tmpdir(), "closari-core-")), "chain.ts");
+    writeFileSync(path, after);
+    const { LAUNCH_STOCKS } = (await import(path)) as typeof chain;
+    expect(Object.fromEntries(LAUNCH_STOCKS.map(({ ticker, view }) => [ticker, view]))).toEqual(
+      VIEWS,
+    );
+    // Nothing else is touched.
+    const without = (s: string) => s.replace(/view: (null|"0x\w{40}"),/g, "");
+    expect(without(after)).toBe(without(before));
+    expect(coreViewsProblem(VIEWS, LAUNCH_STOCKS)).toBeNull();
+    const own = VIEWS[FIRST.ticker] as Address;
+    expect(coreViewsProblem({ ...VIEWS, [SECOND.ticker]: own }, LAUNCH_STOCKS)).toContain(
+      `of ${SECOND.ticker}:`,
+    );
+    // A stock that is not deployed yet has no view, and the check says that the site must not show it.
+    const { [LAST.ticker]: _, ...fewer } = VIEWS;
+    const shown = LAUNCH_STOCKS.slice(0, -1);
+    expect(coreViews(after, fewer)).toMatch(
+      new RegExp(`ticker: "${LAST.ticker}",[^}]*view: null,`),
+    );
+    expect(coreViewsProblem(fewer, [...shown, { ...LAST, view: null }])).toContain(
+      `the site shows ${LAST.ticker}, which this deploy does not list`,
+    );
+    expect(coreViewsProblem(fewer, shown)).toBeNull();
+    expect(() => coreViews(before, { ...VIEWS, NONE: own })).toThrow("has no NONE");
+    expect(() => coreViews("export {};", VIEWS)).toThrow("is not found");
+  });
+
+  test("core's list in this repository has the views of the record, once there is one", () => {
+    if (existsSync(DEPLOYED_PATH)) expect(coreViewsProblem(sourceOf(false).views)).toBeNull();
+  });
+
   test("a README without the places is refused", () => {
     expect(() => readme("# Another text\n", addresses, "2026-12-25")).toThrow("is not found");
   });
@@ -76,7 +139,7 @@ test("the README in this repository names the contracts of the record; before th
   const text = file("README.md");
   const got = addressesIn(text).map(([shown]) => shown as string);
   if (got.length === 0) {
-    expect(text).toContain("**No Closari contract is on Robinhood Chain yet.**");
+    expect(text).toContain("**No Closari contract is on Base yet.**");
     return;
   }
   const source = sourceOf(!existsSync(DEPLOYED_PATH));
@@ -85,5 +148,5 @@ test("the README in this repository names the contracts of the record; before th
       .map((a) => getAddress(a))
       .sort(),
   );
-  expect(text).not.toContain("No Closari contract is on Robinhood Chain yet");
+  expect(text).not.toContain("No Closari contract is on Base yet");
 });

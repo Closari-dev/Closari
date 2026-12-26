@@ -1,4 +1,4 @@
-// The mainnet deploy, from the launch manifest to contracts/deployments/4663.json (M8 spec §8.2). Without --broadcast it only
+// The mainnet deploy, from the launch manifest to contracts/deployments/8453.json (M8 spec §8.2). Without --broadcast it only
 // simulates: every refusal and check of contracts/script/DeployMainnet.s.sol runs, and nothing is sent.
 //
 // How far a deploy has come is read from the chain, every time. A run that goes on after a stop (--continue) makes every
@@ -13,16 +13,12 @@ import {
   type Address,
   createPublicClient,
   formatEther,
-  getAddress,
   type Hex,
   http,
-  isAddressEqual,
   keccak256,
   type PublicClient,
-  parseAbi,
-  slice,
 } from "viem";
-import chainPins from "../../contracts/config/chain.4663.json";
+import { CHAIN_ID, CHAIN_NAME, checkChain, dataFee, TRANSACTION_GAS } from "./chain.ts";
 import { ciProblem } from "./ci.ts";
 import { checkCode, deployValues, type Mismatch, stakingCodeHash } from "./code.ts";
 import { DEPLOYED_PATH, FILES, LOCAL_DEPLOYED_PATH, misplacedFiles, notedPath } from "./files.ts";
@@ -44,9 +40,12 @@ import {
   linkedCreation,
   readArtifact,
 } from "./hashes.ts";
-import { type CompleteManifest, PINNED, readManifest, writeInput } from "./input.ts";
+import { type CompleteManifest, readManifest, writeInput } from "./input.ts";
+import { liveProblem as runOnChain } from "./live.ts";
 import { depositorOf } from "./manifest.ts";
-import { usdg } from "./pool.ts";
+import { type Outside, outsideFindings, outsideLines, outsideProblem } from "./outside.ts";
+import { paced } from "./pace.ts";
+import { usdc } from "./pool.ts";
 import {
   CONTRACTS_DIR,
   PREDICTED_PATH,
@@ -55,11 +54,14 @@ import {
   predictionsProblem,
   readPredictions,
   type Step,
+  sameAddresses,
   samePrediction,
+  type Views,
   writeJson,
 } from "./predict.ts";
 import {
   checkHistory,
+  checkWaiting,
   type DeployStep,
   findTransactions,
   mainSteps,
@@ -70,6 +72,7 @@ import {
 } from "./progress.ts";
 import { checkCreation } from "./safe.ts";
 import { readSafe, type SafeVersion } from "./safe-tx.ts";
+import { viewAddresses } from "./stock-views.ts";
 import { ask, complain, errorText, say } from "./terminal.ts";
 
 const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest <path>]
@@ -91,9 +94,17 @@ export type StakingRecord = {
   commit: string;
   manifestHash: Hex;
 };
+const TOKEN_IN_EVENTS =
+  "the address in `views`, not Coinbase's token; StockView.token() at that address names it";
 /** Whoever signs a file of launch:batch. */
 export type Role = "owner" | "guardian" | "treasury";
 export type Deployment = Prediction & {
+  /** Where launch:views makes the view of each stock, after the deploy and before the setup. */
+  views: Views;
+  /** For whoever reads the record without this repository: what our events and calls name "token". */
+  tokenInEvents: typeof TOKEN_IN_EVENTS;
+  /** Views that another one has replaced, by ticker, the oldest first: days that were listed with them keep them. */
+  formerViews?: Readonly<Record<string, readonly Address[]>>;
   /** launch:read takes a file for one of these and for no other Safe. */
   multisigs: Record<Role, Address>;
   /** It decides through which contract Safe's app makes several calls, and so what the signers see. */
@@ -171,6 +182,10 @@ export type Repository = {
   codeHashes: CodeHashes;
   /** Where a live deploy is recorded. */
   recordPath: string;
+  /** What the contracts build on, as the chain has it now. */
+  outside: (client: PublicClient, m: CompleteManifest) => Promise<Outside[]>;
+  /** The whole launch on the real chain's state, without a transaction: null when it goes through. */
+  probe: typeof runOnChain;
 };
 export function git(...args: string[]): string {
   const p = Bun.spawnSync(["git", ...args], { cwd: join(CONTRACTS_DIR, "..") });
@@ -186,6 +201,8 @@ export function readRepository(): Repository {
     predictions: existsSync(PREDICTED_PATH) ? readPredictions() : [],
     codeHashes: committedHashes(),
     recordPath: DEPLOYED_PATH,
+    outside: outsideFindings,
+    probe: runOnChain,
   };
 }
 
@@ -199,7 +216,7 @@ export function confirmation(run: {
 }): string {
   const what = run.token ? `deploy staking for the token ${run.token}` : "deploy";
   const start = run.sent ? `, go on at step ${run.sent}` : "";
-  return `${run.local ? "rehearse: " : ""}${what} to 4663 from ${run.sender}${start}`;
+  return `${run.local ? "rehearse: " : ""}${what} to ${CHAIN_ID} from ${run.sender}${start}`;
 }
 
 export function confirm(phrase: string, ask: Io["ask"], why = "This cannot be undone."): void {
@@ -218,23 +235,36 @@ export async function isAnvil(client: Pick<PublicClient, "request">): Promise<bo
 }
 
 const ONLY_UNLOCKED = "--unlocked works only on a local anvil node";
+/**
+ * A transaction signed for a local node with this chain id is valid on the live chain too, with the rehearsal's values. So a
+ * rehearsal takes no real account, and the live chain takes nothing else.
+ */
+export function signerProblem(mode: Mode, signer: readonly string[]): string | null {
+  if (mode === "live") return signer.includes("--unlocked") ? ONLY_UNLOCKED : null;
+  return signer.join() === "--unlocked"
+    ? null
+    : "a rehearsal is never signed with a real account: use --unlocked";
+}
 /** What stops a broadcast to the live chain before anybody is asked: it could not be traced or was not reviewed. */
 export function liveProblem(
   signer: readonly string[],
   prediction: Prediction,
   repository: Pick<Repository, "changed" | "predictions">,
 ): string | null {
-  if (signer.includes("--unlocked")) return ONLY_UNLOCKED;
+  const refused = signerProblem("live", signer);
+  if (refused) return refused;
   if (repository.predictions.length === 0)
-    return "no contracts/deployments/4663.predicted.json: run bun run launch:predict, review it and commit it";
+    return "no contracts/deployments/8453.predicted.json: run bun run launch:predict, review it and commit it";
   const madeUp = predictionsProblem(repository.predictions);
   if (madeUp) return madeUp;
   if (!repository.predictions.some((reviewed) => samePrediction(reviewed, prediction)))
-    return "contracts/deployments/4663.predicted.json is of other deployers than the manifest's";
+    return repository.predictions.some((reviewed) => sameAddresses(reviewed, prediction))
+      ? "contracts/deployments/8453.predicted.json has other views of the stocks than this build and manifest give: run bun run launch:predict, review it and commit it"
+      : "contracts/deployments/8453.predicted.json is of other deployers than the manifest's";
   // The record of the main deploy may still wait for its commit when staking follows.
   const open = repository.changed
     .split("\n")
-    .filter((line) => line && !/contracts\/deployments\/4663(-proposals)?\.json$/.test(line));
+    .filter((line) => line && !/contracts\/deployments\/8453(-proposals)?\.json$/.test(line));
   return open.length
     ? `commit this before a broadcast, so that it can be traced:\n${open.join("\n")}`
     : null;
@@ -261,59 +291,50 @@ export function linkedProblems(
   });
 }
 
-/** Twice the gas of the simulation at today's price: posting the code to the parent chain costs more than forge sees. */
+/** The gas price can double within minutes, and so can the price of posting to Ethereum. */
 const FUNDS_MARGIN = 2n;
-/** Refuses an account that would run dry on the way. */
+/** Refuses an account that would run dry on the way: the gas, and what Base takes for posting the data to Ethereum. */
 export async function checkFunds(
-  client: Pick<PublicClient, "getGasPrice" | "getBalance">,
+  client: Pick<PublicClient, "getGasPrice" | "getBalance" | "getCode" | "readContract">,
   sender: Address,
-  gas: bigint,
+  { gas, data }: Pick<Simulated, "gas" | "data">,
 ): Promise<void> {
-  const [price, balance] = await Promise.all([
+  const [price, balance, posting] = await Promise.all([
     client.getGasPrice(),
     client.getBalance({ address: sender }),
+    dataFee(client, data),
   ]);
-  const needed = gas * price * FUNDS_MARGIN;
+  const needed = (gas * price + posting) * FUNDS_MARGIN;
   if (balance < needed)
     throw new Error(
       `${sender} has ${formatEther(balance)} ETH; send it ${formatEther(needed - balance)} more, so that it does not run dry on the way`,
     );
 }
-/** The gas of the simulation that has just run, from forge's record of it. */
-function simulatedGas(mode: Mode, script: ScriptRun["script"]): bigint {
-  const path = join(broadcastFolder(mode), `${script}.s.sol/4663/dry-run/run-latest.json`);
+type Simulated = {
+  gas: bigint;
+  /** The gas of the largest transaction. */
+  most: bigint;
+  data: Hex[];
+};
+/** The transactions of the simulation that has just run, from forge's record of it. */
+function simulatedCost(mode: Mode, script: ScriptRun["script"]): Simulated {
+  const path = join(broadcastFolder(mode), `${script}.s.sol/${CHAIN_ID}/dry-run/run-latest.json`);
   const { transactions } = JSON.parse(readFileSync(path, "utf8")) as {
-    transactions: { transaction: { gas: Hex } }[];
+    transactions: { transaction: { gas: Hex; input: Hex } }[];
   };
-  return transactions.reduce((sum, { transaction }) => sum + BigInt(transaction.gas), 0n);
-}
-
-/** ERC-1967: where the USDG proxy keeps the address of its implementation. */
-const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
-/** The issuers can change what is behind these two at any time, so it is shown and not refused. */
-async function outsideLines(client: PublicClient): Promise<string[]> {
-  const word = await client.getStorageAt({
-    address: PINNED.usdg.address,
-    slot: IMPLEMENTATION_SLOT,
-  });
-  const usdg = getAddress(slice(word ?? "0x", 12, 32));
-  const stock = await client.readContract({
-    address: PINNED.beacon.address,
-    abi: parseAbi(["function implementation() view returns (address)"]),
-    functionName: "implementation",
-  });
-  const line = (what: string, now: Address, recorded: string) =>
-    `${what}  ${now} ${isAddressEqual(now, recorded as Address) ? "(as recorded)" : `(CHANGED: ${recorded} was recorded)`}`;
-  return [
-    line("behind USDG  ", usdg, chainPins.usdg.implementation),
-    line("behind stocks", stock, chainPins.beacon.implementation),
-  ];
+  const each = transactions.map(({ transaction }) => BigInt(transaction.gas));
+  return {
+    gas: each.reduce((sum, gas) => sum + gas, 0n),
+    most: each.reduce((most, gas) => (gas > most ? gas : most), 0n),
+    data: transactions.map(({ transaction }) => transaction.input),
+  };
 }
 
 /** What the person who confirms must see: every value that cannot be changed afterwards. */
 function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, commit: string) {
   const { addresses: a } = prediction;
   const lines = [
+    `chain          ${CHAIN_NAME} (${CHAIN_ID})`,
     `commit         ${commit}`,
     `manifest       sha256 ${run.manifestHash.slice(2)}`,
     `sender         ${run.sender}`,
@@ -326,10 +347,13 @@ function summary(m: CompleteManifest, run: ScriptRun, prediction: Prediction, co
     `guardian       ${m.multisigs.guardian.address}`,
     `treasury       ${m.multisigs.treasury.address}`,
     `depositor      ${depositorOf(m)}${m.pool.depositor ? "" : " (the treasury)"}`,
-    `deposits       closed for everybody else${m.pool.depositCap === "0" ? "" : `, until the owner opens them up to ${usdg(BigInt(m.pool.depositCap))}`}`,
+    `deposits       closed for everybody else${m.pool.depositCap === "0" ? "" : `, until the owner opens them up to ${usdc(BigInt(m.pool.depositCap))}`}`,
     `staking from   ${m.clsr.stakingDeployer}`,
     `factory        ${a.factory}`,
     `timelock       ${a.timelock}`,
+    ...Object.entries(m.assets).map(
+      ([ticker, { token }]) => `${ticker.padEnd(14)} the token ${token}`,
+    ),
   ];
 }
 
@@ -352,46 +376,19 @@ export async function deploy(
       `delete ${misplaced.join(", ")} from contracts/${FILES.live}: they come from a rehearsal or not from launch:batch, and somebody could sign them`,
     );
   const { manifest, hash } = readManifest(options.manifest);
-  const url = process.env[manifest.chain.rpcEnv];
-  if (!url) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  const asked = process.env[manifest.chain.rpcEnv];
+  if (!asked) throw new Error(`${manifest.chain.rpcEnv} is not set`);
+  // Forge gets the same address: one pace for the whole command.
+  const url = paced(asked);
   const { deployer } = manifest;
   const { stakingDeployer, token } = manifest.clsr;
   if (staking && !token) throw new Error("clsr.token is null: $CLSR is not launched yet");
 
-  const client = createPublicClient({ transport: http(url) });
-  const chainId = await client.getChainId();
-  if (chainId !== 4663) throw new Error(`the RPC is of chain ${chainId}, not 4663`);
+  const client = createPublicClient({ transport: http(url) }) as PublicClient;
+  await checkChain(client);
   const mode: Mode = (await isAnvil(client)) ? "local" : "live";
-  const prediction = predict(deployer, stakingDeployer);
-  const { addresses } = prediction;
-  const steps: DeployStep[] = staking
-    ? stakingSteps(addresses, token as Address)
-    : mainSteps(addresses, deployValues(manifest));
-  const run: ScriptRun = {
-    mode,
-    script: staking ? "DeployStaking" : "DeployMainnet",
-    sender: staking ? stakingDeployer : deployer,
-    libraries: { PriorMath: addresses.priorMath, MarketSettlement: addresses.marketSettlement },
-    manifestHash: hash,
-    url,
-  };
-
-  // A transaction signed for a local node with this chain id is valid on the live chain too, with the rehearsal's values.
-  if (broadcast && mode === "local" && signer.join() !== "--unlocked")
-    throw new Error("a rehearsal is never signed with a real account: use --unlocked");
-  const progress = await readProgress(client, run.sender, steps);
-  const next = nextAction(progress, steps, { goesOn, staking });
-  if (next || progress.state !== "sent") throw new Error(next ?? progress.state);
-  const sent = progress.steps;
-  const recordPath = mode === "local" ? LOCAL_DEPLOYED_PATH : repository.recordPath;
-  // A rehearsal that starts anew has no use for the record of the one before.
-  if (mode === "local" && !staking && sent === 0)
-    for (const path of [recordPath, notedPath(recordPath)]) rmSync(path, { force: true });
-  const recorded = existsSync(recordPath) ? readDeployment(recordPath) : null;
-  if (recorded && !samePrediction(recorded, prediction))
-    throw new Error(`${recordPath} is the record of another deploy: move it away`);
-  if (staking && !recorded && (broadcast || goesOn))
-    throw new Error(`${recordPath} is missing: the main deploy comes before the staking contract`);
+  const refused = broadcast ? signerProblem(mode, signer) : null;
+  if (refused) throw new Error(refused);
 
   // This build must be the one that CI makes from the lockfile.
   const plain = buildFolder(mode, "plain");
@@ -402,6 +399,35 @@ export async function deploy(
       `this build is not the one of contracts/deployments/code-hashes.json, which CI checks: ${other.join(", ")}. ` +
         "Run bun install --frozen-lockfile",
     );
+  const { addresses, ...accounts } = predict(deployer, stakingDeployer);
+  const views = viewAddresses(addresses.stockViews, manifest, plain);
+  const prediction = { ...accounts, addresses, views };
+  const steps: DeployStep[] = staking
+    ? stakingSteps(addresses, token as Address)
+    : mainSteps(addresses, deployValues(manifest), plain);
+  const run: ScriptRun = {
+    mode,
+    script: staking ? "DeployStaking" : "DeployMainnet",
+    sender: staking ? stakingDeployer : deployer,
+    libraries: { PriorMath: addresses.priorMath, MarketSettlement: addresses.marketSettlement },
+    manifestHash: hash,
+    url,
+  };
+
+  const progress = await readProgress(client, run.sender, steps);
+  const next = nextAction(progress, steps, { goesOn, staking });
+  if (next || progress.state !== "sent") throw new Error(next ?? progress.state);
+  const sent = progress.steps;
+  const recordPath = mode === "local" ? LOCAL_DEPLOYED_PATH : repository.recordPath;
+  // A rehearsal that starts anew has no use for the record of the one before.
+  if (mode === "local" && !staking && sent === 0)
+    for (const path of [recordPath, notedPath(recordPath)]) rmSync(path, { force: true });
+  const recorded = existsSync(recordPath) ? readDeployment(recordPath) : null;
+  if (recorded && !sameAddresses(recorded, prediction))
+    throw new Error(`${recordPath} is the record of another deploy: move it away`);
+  if (staking && !recorded && (broadcast || goesOn))
+    throw new Error(`${recordPath} is missing: the main deploy comes before the staking contract`);
+
   /**
    * Compares the opening `count` steps with what this build and manifest give, at one block: the code on the chain, and
    * the input of each transaction, which also holds the values that no getter shows.
@@ -418,12 +444,26 @@ export async function deploy(
 
   // A rehearsal's own transactions are always at hand, also on a copy of a chain whose node has no history.
   if (mode === "live") await checkHistory(client, run.sender);
+  if (broadcast) await checkWaiting(client);
   let transactions = await compare(sent, progress.block);
   if (!staking && sent < steps.length)
     for (const [role, { address }] of Object.entries(manifest.multisigs)) {
       const fault = await checkCreation(client, address);
       if (fault) throw new Error(`the ${role} multisig ${address}: ${fault}. Make a new one`);
     }
+  if (!staking && sent < steps.length) {
+    // The stock tokens and their factory are software of the chain: a copy of it on this computer has none of them.
+    if (mode === "live") {
+      const found = await repository.outside(client, manifest);
+      for (const line of outsideLines(found)) io.print(line);
+      const problem = outsideProblem(found);
+      if (problem)
+        throw new Error(`what the contracts build on is not as it was reviewed: ${problem}`);
+    } else
+      io.print(
+        "not checked on a local node: the stock tokens, their factory and Coinbase's registry (launch:outside does it on the real chain)",
+      );
+  }
   writeInput(manifest, hash);
   // Every refusal, and every check on the result that these steps would have.
   if (!(await runScript(run, sent, null, io.print)))
@@ -442,9 +482,21 @@ export async function deploy(
         ? (liveProblem(signer, prediction, repository) ?? (await repository.ci()))
         : null;
     if (problem) throw new Error(problem);
-    await checkFunds(client, run.sender, simulatedGas(mode, run.script));
+    if (mode === "live" && !staking) {
+      const fault = await repository.probe(url, manifest, plain);
+      if (fault)
+        throw new Error(`the launch does not go through on the chain as it is now: ${fault}`);
+      io.print(
+        "the whole launch went through on the real chain's state, in a call that sends nothing",
+      );
+    }
+    const cost = simulatedCost(mode, run.script);
+    if (cost.most > TRANSACTION_GAS)
+      throw new Error(
+        `a transaction needs ${cost.most} gas, and Base takes ${TRANSACTION_GAS} at most`,
+      );
+    await checkFunds(client, run.sender, cost);
     for (const line of summary(manifest, run, prediction, repository.commit)) io.print(line);
-    for (const line of await outsideLines(client)) io.print(line);
     const { sender } = run;
     const phrase = { local: mode === "local", sender, token: staking ? token : null, sent };
     confirm(confirmation(phrase), io.ask);
@@ -493,6 +545,7 @@ export async function deploy(
       (await readSafe(client, address)).version;
     const record: Deployment = {
       ...prediction,
+      tokenInEvents: TOKEN_IN_EVENTS,
       multisigs: { owner: owner.address, guardian: guardian.address, treasury: treasury.address },
       safeVersions: {
         owner: await versionOf(owner),
@@ -507,7 +560,10 @@ export async function deploy(
     };
     writeJson(recordPath, record);
     io.print("deployed at the predicted addresses, with the code of this build");
-    io.print("the record is written: the multisigs may be used now, the setup batch at once");
+    io.print("the record is written: the multisigs may be used now");
+    io.print(
+      "next: bun run launch:views --broadcast, from the same deployer. Then the setup batch",
+    );
     if (token)
       io.print("next: bun run launch:deploy --staking --broadcast, from the staking deployer");
   }

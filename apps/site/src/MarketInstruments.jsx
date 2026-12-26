@@ -212,8 +212,8 @@ export function SettlementStatus() {
       <p>
         The closing record names the last Chainlink round written at or
         before the bell and the round after it. The price is the Chainlink
-        price at the bell, accurate to ±0.5%; a strike or edge within 0.5% of
-        it voids the market. Trading ends at 9:30 ET and the result comes after
+        price at the bell, usually within 0.5% of the exchange’s closing price;
+        a strike or edge within 0.5% of the settlement price voids the market. Trading ends at 9:30 ET and the result comes after
         the close, so at this moment of the sample day both are pending.
       </p>
       <a href="/docs/settlement">Read the settlement rules ↗</a>

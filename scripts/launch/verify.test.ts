@@ -30,6 +30,7 @@ const request = (header = "BUSL-1.1"): Request => ({
     },
   },
   ...{ args: "00ff", creation: "0x600000ff" as Hex, transaction: `0x${"77".repeat(32)}` as Hex },
+  isMadeByContract: false,
 });
 const OURS = request().input.sources;
 const FAST = { tries: 3, waitMs: 0 };
@@ -59,7 +60,7 @@ describe("Sourcify", () => {
     const pending = { body: { isJobCompleted: false } };
     const { problem, asked } = await says(unknown, accepted, pending, done, both);
     expect(problem).toBeNull();
-    expect(asked[1]?.url).toBe(`https://sourcify.dev/server/v2/verify/4663/${AT}`);
+    expect(asked[1]?.url).toBe(`https://sourcify.dev/server/v2/verify/8453/${AT}`);
     expect(JSON.parse(asked[1]?.body ?? "")).toEqual({
       ...{ stdJsonInput: request().input, compilerVersion: "0.8.28+commit.7893614a" },
       ...{
@@ -68,6 +69,16 @@ describe("Sourcify", () => {
       },
     });
     expect(asked[2]?.url).toBe("https://sourcify.dev/server/v2/verify/job");
+  });
+
+  test("of a view only the code on the chain can match, and it is sent without a transaction", async () => {
+    const view = { ...request(), transaction: null, isMadeByContract: true };
+    const runtime = { body: { creationMatch: null, runtimeMatch: "match", sources: OURS } };
+    const { http, asked } = service(unknown, accepted, done, runtime);
+    expect(await sourcify(http, FAST).publish(view)).toBeNull();
+    expect(asked[1]?.body).not.toContain("creationTransactionHash");
+    const none = service({ body: { creationMatch: "match", runtimeMatch: null, sources: OURS } });
+    expect(await sourcify(none.http, { tries: 0, waitMs: 0 }).publish(view)).not.toBeNull();
   });
 
   test("is sent nothing for a contract that it has already", async () => {
@@ -80,7 +91,7 @@ describe("Sourcify", () => {
   test("other sources than ours are told, and nothing is sent over them (N4)", async () => {
     const match = { creationMatch: "match", runtimeMatch: "match" };
     const foreign: unknown[] = [
-      { [FILE]: { content: `${OURS[FILE]?.content}\n// Send your USDG to 0x66` } },
+      { [FILE]: { content: `${OURS[FILE]?.content}\n// Send your USDC to 0x66` } },
       { "src/Other.sol": OURS[FILE] },
       { ...OURS, "src/More.sol": { content: "" } },
       {},
@@ -132,7 +143,7 @@ describe("the explorer", () => {
     });
     const url = new URL(asked[1]?.url ?? "");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      ...{ chain_id: "4663", action: "checkverifystatus", guid: "5a80f1b2c3d4" },
+      ...{ chain_id: "8453", action: "checkverifystatus", guid: "5a80f1b2c3d4" },
     });
   });
 

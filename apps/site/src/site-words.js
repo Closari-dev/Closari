@@ -1,10 +1,9 @@
 // Sentences that are not the same in the paper build, on the test network and on Base, the mainnet: what is listed, and what
 // kind of money it is. `SITE` says which build this is; a test renders the pages of each.
 import { BASE } from "@closari/core/chain";
-import { dailyMarkets, launch, launchAssets, paperTemplate, universe } from "./markets.js";
+import { dailyMarkets, joined, launch, launchAssets, paperTemplate, universe } from "./markets.js";
 
-const list = (names) => names.slice(0, -1).join(", ") + " and " + names.at(-1);
-const names = list(launch.tickers);
+const names = joined(launch.tickers);
 
 /** The same words as core's settlement.TOKEN_PRICE, for the pages that do not load core. */
 export const TOKEN_PRICE =
@@ -23,7 +22,7 @@ export const LEFT_OUT_DAYS =
 /** Whose tokens the markets follow, and what Closari has to do with them. */
 export const stockTokens = (site) =>
   (site === "mainnet"
-    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${list(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; if such a change or pause is there when a day is settled, its markets void. `
+    ? `The markets follow the prices of tokenized stocks that Coinbase issues on ${BASE.name}: ${joined(launch.symbols)}. Coinbase offers them only outside the United States, to people in the places that it allows. It can change a token's multiplier and pause its price at any time; if such a change or pause is there when a day is settled, its markets void. `
     : "The markets follow the prices of tokenized stocks. ") +
   "Closari reads their price and their multiplier and nothing else: it does not sell, hold or hand out stock tokens. For each stock it has a small reader contract that passes these values on; that contract is not a token, and there is nothing in it to buy. A share of a market is not a share of a company.";
 
