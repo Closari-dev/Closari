@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   calendar,
+  exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
   iUSDGAbi,
@@ -195,10 +196,59 @@ describe("the setup batch", () => {
     expect(execute).toEqual(propose?.slice(0, 2) as never);
   });
 
+  test("with every session an hour late no signer can read it as good (review of 2026-12-26)", () => {
+    const [propose, execute] = setup.transactions as [Transaction, Transaction];
+    const calls = timelock.callsOf(
+      decodeFunctionData({ abi: timelock.timelockAbi, data: propose.data }).args?.[1] as Hex,
+    ) as timelock.TimelockCall[];
+    const [first, ...others] = calls as [timelock.TimelockCall, ...timelock.TimelockCall[]];
+    const { args } = decodeFunctionData({ abi: exchangeCalendarAbi, data: first.data });
+    const [days, sessions] = args as unknown as [number[], { openTs: bigint; closeTs: bigint }[]];
+    const file = (shift: bigint) => {
+      const moved = sessions.map((s) => ({ openTs: s.openTs + shift, closeTs: s.closeTs + shift }));
+      const data = encodeFunctionData({
+        ...{ abi: exchangeCalendarAbi, functionName: "setSessions", args: [days, moved] },
+      });
+      const { executionData } = proposal([{ to: first.to, data }, ...others], "setup", HASH);
+      const again = [
+        { to: propose.to, name: "propose", args: [MODE, executionData, 0n] },
+        { to: execute.to, name: "execute", args: [MODE, executionData] },
+      ].map(({ to, name, args: own }) => ({
+        ...{
+          to,
+          data: encodeFunctionData({
+            abi: timelock.timelockAbi as Abi,
+            functionName: name,
+            args: own,
+          }),
+        },
+      }));
+      return fileText(fileOf(titleOf("setup"), owner.address, again, a, 0, VIEWS));
+    };
+    expect(readBatchFile(file(0n), RECORD).words.join()).toContain(
+      "all as this checkout's calendar has them",
+    );
+    const refused = () => readBatchFile(file(3_600n), RECORD);
+    expect(refused).toThrow(
+      "the trading hours in this file are not those of this checkout's calendar: do not sign it",
+    );
+    // Every day is named, once.
+    let said = "";
+    try {
+      refused();
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said.split("\n")).toHaveLength(1 + days.length);
+    expect(said).toContain(
+      "2027-02-10: trading ends and the session opens at 10:30 ET, close at 17:00 ET",
+    );
+  });
+
   test("holds every setting in the order of the design, and the delay comes last", () => {
     const words = [
       new RegExp(`^1\\. Proposal ${setup.ids[0]}, which anybody can execute at once:$`),
-      /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed\.$/,
+      /Trading calendar: 34 days from 2027-02-10 to 2027-03-31, 0 of them closed, all as this checkout's calendar has them\.$/,
       /NVDA: price feed .* \(unchanged\), tie band 0\.5%, volatility 3%, .* 140 USDC \(above\) and 140 USDC \(range\), listed\.$/,
       /TSLA: .*volatility 3\.8%/,
       /PLTR: .*volatility 4\.1%/,
@@ -370,12 +420,12 @@ describe("a correction", () => {
     const early = { ...(sessions.get(day) as { openTs: bigint; closeTs: bigint }) };
     early.closeTs -= 10_800n;
     expect(correct(configured(m, { sessions: new Map([...sessions, [day, early]]) }))).toEqual([
-      "Trading calendar: 1 days from 2027-03-10 to 2027-03-10, 0 of them closed.",
+      "Trading calendar: 1 days from 2027-03-10 to 2027-03-10, 0 of them closed, all as this checkout's calendar has them.",
     ]);
     const saturday = calendar.dayIdOf("2027-03-13");
     const extra = new Map([...sessions, [saturday, early]]);
     expect(correct(configured(m, { sessions: extra }))).toEqual([
-      "Trading calendar: 1 days from 2027-03-13 to 2027-03-13, 1 of them closed.",
+      "Trading calendar: 1 days from 2027-03-13 to 2027-03-13, 1 of them closed, all as this checkout's calendar has them.",
     ]);
     // A day outside the manifest that is closed is as it should be.
     const closed = new Map([...sessions, [saturday, { openTs: 0n, closeTs: 0n }]]);
@@ -410,7 +460,7 @@ describe("a correction", () => {
       expect(new Set(batch.ids).size).toBe(2);
       expect(batch.words).toEqual([
         `1. Proposal ${batch.ids[0]}, which anybody can execute 1 h later:`,
-        "   - Trading calendar: 1 days from 2027-03-11 to 2027-03-11, 0 of them closed.",
+        "   - Trading calendar: 1 days from 2027-03-11 to 2027-03-11, 0 of them closed, all as this checkout's calendar has them.",
         `2. Proposal ${batch.ids[1]}, which anybody can execute 1 h later:`,
         expect.stringMatching(/^ {3}- Trading fee: 0\.25%/),
       ]);

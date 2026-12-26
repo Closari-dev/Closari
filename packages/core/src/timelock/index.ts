@@ -22,7 +22,7 @@ import {
   settlementOracleAbi,
   stockTokenAllowListAbi,
 } from "../abi/index.ts";
-import { isoOf } from "../calendar/nyse.ts";
+import { isoOf, sessionFor, sessionsBetween } from "../calendar/nyse.ts";
 
 /** The delay once the launch period is over. A shorter one is meant for the launch only. */
 export const FINAL_DELAY_S = 172_800;
@@ -101,6 +101,71 @@ const ROLES = [
   "to execute the timelock's proposals",
   "to cancel the timelock's proposals",
 ];
+
+type Times = { openTs: bigint; closeTs: bigint };
+const ET = new Intl.DateTimeFormat("sv-SE", {
+  ...{ timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" },
+  ...{ hour: "2-digit", minute: "2-digit", second: "2-digit" },
+});
+/** "09:30 ET", with the seconds if there are any, and with the date if it is another one than `iso`. */
+function clock(ts: bigint, iso: string): string {
+  const [date, time = ""] = ET.format(new Date(Number(ts) * 1_000)).split(" ");
+  return `${date === iso ? "" : `${date} `}${time.replace(/:00$/, "")} ET`;
+}
+/** What the calendar of this code has for a day; null when its tables do not reach it. */
+function ownTimes(iso: string): Times | null {
+  try {
+    const own = sessionFor(iso);
+    return own
+      ? { openTs: BigInt(own.openTs), closeTs: BigInt(own.closeTs) }
+      : { openTs: 0n, closeTs: 0n };
+  } catch {
+    return null;
+  }
+}
+/**
+ * The days of a `setSessions` whose times are not those of this code's calendar, each with both. Trading ends when the session
+ * opens, so a wrong hour lets people trade with prices that others know already.
+ */
+export function sessionFaults(days: readonly number[], sessions: readonly Times[]): string[] {
+  if (days.length !== sessions.length)
+    return [`${days.length} days and ${sessions.length} sessions, which do not belong together`];
+  return days.flatMap((day, i) => {
+    const [iso, is] = [isoOf(day), sessions[i] as Times];
+    const own = ownTimes(iso);
+    if (own && own.openTs === is.openTs && own.closeTs === is.closeTs) return [];
+    const has = own
+      ? own.closeTs === 0n
+        ? "a closed day"
+        : `${clock(own.openTs, iso)} and ${clock(own.closeTs, iso)}`
+      : null;
+    const now =
+      is.closeTs === 0n && is.openTs === 0n
+        ? "closed"
+        : `trading ends and the session opens at ${clock(is.openTs, iso)}, close at ${clock(is.closeTs, iso)}`;
+    return [`${iso}: ${now}; the calendar ${has ? `has ${has}` : "does not reach that day"}`];
+  });
+}
+/** So many of them stand in a sentence. launch:read names all. */
+const FAULTS_SHOWN = 3;
+function calendarWords([days, sessions]: [number[], Times[]]): string {
+  const closed = sessions.filter((s) => s.closeTs === 0n).length;
+  const [from, to] = [isoOf(Math.min(...days)), isoOf(Math.max(...days))];
+  const faults = sessionFaults(days, sessions);
+  const shown = faults.slice(0, FAULTS_SHOWN).join("; ");
+  const more = faults.length > FAULTS_SHOWN ? `; and ${faults.length - FAULTS_SHOWN} more` : "";
+  const right = faults.length
+    ? `${faults.length} OF THEM NOT AS THIS CHECKOUT'S CALENDAR HAS THEM: ${shown}${more}`
+    : "all as this checkout's calendar has them";
+  let left = 0;
+  try {
+    left = sessionsBetween(from, to).filter(({ dayId }) => !days.includes(dayId)).length;
+  } catch {}
+  const gap = left
+    ? ` ${left} trading day${left === 1 ? "" : "s"} in between ${left === 1 ? "is" : "are"} not in it.`
+    : "";
+  return `Trading calendar: ${days.length} days from ${from} to ${to}, ${closed} of them closed, ${right}.${gap}`;
+}
 
 type Asset = {
   clFeed: Address;
@@ -196,12 +261,8 @@ export const SENTENCES: ReadonlyMap<string, (args: never, c: TimelockContracts) 
     ],
     [
       "ExchangeCalendar.setSessions",
-      ([days, sessions]: [number[], { closeTs: bigint }[]]) => {
-        const closed = sessions.filter((s) => s.closeTs === 0n).length;
-        const [from, to] = [Math.min(...days), Math.max(...days)];
-        const span = days.length ? ` from ${isoOf(from)} to ${isoOf(to)}` : "";
-        return `Trading calendar: ${days.length} days${span}, ${closed} of them closed.`;
-      },
+      ([days, sessions]: [number[], Times[]]) =>
+        days.length ? calendarWords([days, sessions]) : "Trading calendar: no day changes.",
     ],
   ] as [string, (args: never, c: TimelockContracts) => string][]);
 

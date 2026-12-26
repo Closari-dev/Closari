@@ -181,9 +181,81 @@ describe("a call of a proposal in words", () => {
     const days = ["2026-12-24", "2026-12-25", "2026-12-28"].map(calendar.dayIdOf);
     const open = { openTs: 1n, closeTs: 2n };
     const closed = { openTs: 0n, closeTs: 0n };
-    expect(of(C.calendar, exchangeCalendarAbi, "setSessions", [days, [open, closed, open]])).toBe(
-      "Trading calendar: 3 days from 2026-12-24 to 2026-12-28, 1 of them closed.",
+    expect(
+      of(C.calendar, exchangeCalendarAbi, "setSessions", [days, [open, closed, open]]),
+    ).toStartWith(
+      "Trading calendar: 3 days from 2026-12-24 to 2026-12-28, 1 of them closed, 2 OF THEM NOT AS THIS CHECKOUT'S CALENDAR HAS THEM: 2026-12-24: ",
     );
+  });
+
+  describe("the trading hours", () => {
+    const isos = ["2026-12-24", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"];
+    const days = isos.map(calendar.dayIdOf);
+    const own = isos.map((iso) => {
+      const s = calendar.sessionFor(iso) as calendar.Session;
+      return { openTs: BigInt(s.openTs), closeTs: BigInt(s.closeTs) };
+    });
+    const says = (d: number[], sessions: { openTs: bigint; closeTs: bigint }[]) =>
+      of(C.calendar, exchangeCalendarAbi, "setSessions", [d, sessions]);
+
+    test("that are the calendar's are said to be", () => {
+      expect(timelock.sessionFaults(days, own)).toEqual([]);
+      expect(says(days, own)).toBe(
+        "Trading calendar: 5 days from 2026-12-24 to 2026-12-31, 0 of them closed, all as this checkout's calendar has them.",
+      );
+      // A closed Saturday, and a holiday.
+      const closed = { openTs: 0n, closeTs: 0n };
+      const free = ["2026-12-25", "2026-12-26"].map(calendar.dayIdOf);
+      expect(timelock.sessionFaults(free, [closed, closed])).toEqual([]);
+    });
+
+    test("that are an hour late are named, each with both times, and never pass for the usual ones", () => {
+      const late = own.map((s) => ({ openTs: s.openTs + 3_600n, closeTs: s.closeTs + 3_600n }));
+      const faults = timelock.sessionFaults(days, late);
+      expect(faults).toHaveLength(5);
+      expect(faults[0]).toBe(
+        "2026-12-24: trading ends and the session opens at 10:30 ET, close at 14:00 ET; the calendar has 09:30 ET and 13:00 ET",
+      );
+      expect(says(days, late)).toContain(
+        "5 OF THEM NOT AS THIS CHECKOUT'S CALENDAR HAS THEM: 2026-12-24: ",
+      );
+      expect(says(days, late)).toEndWith("; and 2 more.");
+      // One second, on one day, is a difference as well.
+      const almost = own.with(3, {
+        ...(own[3] as (typeof own)[0]),
+        openTs: (own[3]?.openTs ?? 0n) + 1n,
+      });
+      expect(timelock.sessionFaults(days, almost)).toEqual([
+        "2026-12-30: trading ends and the session opens at 09:30:01 ET, close at 16:00 ET; the calendar has 09:30 ET and 16:00 ET",
+      ]);
+    });
+
+    test("of another date, a day too many, a day too few and lists that do not fit are faults", () => {
+      const [monday, tuesday] = [days[1] as number, own[2] as (typeof own)[0]];
+      expect(timelock.sessionFaults([monday], [tuesday])).toEqual([
+        "2026-12-28: trading ends and the session opens at 2026-12-29 09:30 ET, close at 2026-12-29 16:00 ET; the calendar has 09:30 ET and 16:00 ET",
+      ]);
+      expect(timelock.sessionFaults([monday], [{ openTs: 0n, closeTs: 0n }])).toEqual([
+        "2026-12-28: closed; the calendar has 09:30 ET and 16:00 ET",
+      ]);
+      expect(timelock.sessionFaults([calendar.dayIdOf("2026-12-26")], [tuesday])[0]).toEndWith(
+        "; the calendar has a closed day",
+      );
+      expect(timelock.sessionFaults(days, own.slice(1))).toEqual([
+        "5 days and 4 sessions, which do not belong together",
+      ]);
+      // Beyond the tables nobody can say, and that is no yes.
+      expect(timelock.sessionFaults([calendar.dayIdOf("2028-01-03")], [tuesday])[0]).toEndWith(
+        "; the calendar does not reach that day",
+      );
+    });
+
+    test("trading days that a list leaves out in between are counted", () => {
+      const without = <T>(list: T[]) => list.filter((_, i) => i !== 2);
+      expect(says(without(days), without(own))).toBe(
+        "Trading calendar: 4 days from 2026-12-24 to 2026-12-31, 0 of them closed, all as this checkout's calendar has them. 1 trading day in between is not in it.",
+      );
+    });
   });
 
   test("a call it does not know is never left out: address, function and value are given", () => {

@@ -3,6 +3,7 @@
 import {
   calendar,
   clsrStakingAbi,
+  exchangeCalendarAbi,
   feeRouterAbi,
   housePoolAbi,
   iUSDGAbi,
@@ -176,6 +177,33 @@ function registryIn({ to, data }: timelock.TimelockCall, a: Addresses): string |
   } catch {
     return null;
   }
+}
+/** Every call that a multisig's transactions make, those inside a proposal included. */
+export function allCalls(transactions: readonly Transaction[]): timelock.TimelockCall[] {
+  return transactions.flatMap(({ to, data }) => {
+    try {
+      const { functionName, args = [] } = decodeFunctionData({ abi: timelock.timelockAbi, data });
+      if (functionName === "propose" || functionName === "execute")
+        return timelock.callsOf(args[1] as Hex) ?? [];
+    } catch {}
+    return [{ to, value: 0n, data }];
+  });
+}
+/** The days on which a file sets other trading hours than the calendar of this checkout has. */
+export function calendarFaults(
+  transactions: readonly Transaction[],
+  { calendar: at }: Pick<Addresses, "calendar">,
+): string[] {
+  const found = allCalls(transactions).flatMap(({ to, data }) => {
+    if (!isAddressEqual(to, at)) return [];
+    try {
+      const { functionName, args } = decodeFunctionData({ abi: exchangeCalendarAbi, data });
+      return functionName === "setSessions" ? timelock.sessionFaults(...args) : [];
+    } catch {
+      return ["a call to the calendar that cannot be read"];
+    }
+  });
+  return [...new Set(found)];
 }
 function callsIn(
   executionData: Hex,

@@ -39,7 +39,7 @@ import { askSafe, hashLines, type SafeVersion } from "./safe-tx.ts";
 import { madeByHub } from "./stock-views.ts";
 import { complain, errorText, oneLine, say } from "./terminal.ts";
 import { tryCalls } from "./try-safe.ts";
-import { abiOf, inWords, type Known, type Transaction } from "./words.ts";
+import { abiOf, calendarFaults, inWords, type Known, type Transaction } from "./words.ts";
 
 /** The stocks as they are pinned in contracts/config/assets.8453.json, by the views in the record of the deploy. */
 export const pinnedStocks = (views: Views = {}): Known["stocks"] => {
@@ -146,6 +146,12 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
   // have changed the ends of the lines.
   if (!written || text.replaceAll("\r\n", "\n").trim() !== written.trim())
     throw new Error(`the file holds something that launch:batch does not write: ${DONT}`);
+  // The calls hash comes from the computer that made the file. Only this checkout can say whether the hours are right.
+  const hours = addresses ? calendarFaults(calls, addresses) : [];
+  if (hours.length)
+    throw new Error(
+      `the trading hours in this file are not those of this checkout's calendar: ${DONT}. If this checkout is not the newest commit, pull and read the file again\n${hours.join("\n")}`,
+    );
   const words = inWords(calls, safe, { addresses, stocks: pinnedStocks(record?.views) });
 
   const hash = callsHash(safe, calls);
