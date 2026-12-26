@@ -260,6 +260,12 @@ export function liveProblem(
     return repository.predictions.some((reviewed) => sameAddresses(reviewed, prediction))
       ? "contracts/deployments/8453.predicted.json has other views of the stocks than this build and manifest give: run bun run launch:predict, review it and commit it"
       : "contracts/deployments/8453.predicted.json is of other deployers than the manifest's";
+  const hashes = repository.predictions
+    .filter((reviewed) => samePrediction(reviewed, prediction))
+    .map((reviewed) => reviewed.manifestSha256);
+  const { manifestSha256: own } = prediction;
+  if (own && !hashes.includes(own))
+    return `this is not the manifest that was reviewed with the addresses. Its sha256 is ${own}, and contracts/deployments/8453.predicted.json has ${hashes[0] ?? "none"}. Take that file, or run bun run launch:predict, review it and commit it`;
   // The record of the main deploy may still wait for its commit when staking follows.
   const open = repository.changed
     .split("\n")
@@ -472,13 +478,19 @@ export async function deploy(
     const names = [...DEPLOYED_BY[run.script], run.script];
     const changed = linkedProblems(names, run.libraries, plain, buildFolder(mode, "linked"));
     if (changed.length) throw new Error(`forge would send other code for ${changed.join(", ")}`);
+    const shown = summary(manifest, run, prediction, repository.commit);
     if (!broadcast) {
+      // The last quiet moment to compare what can never be changed again.
+      for (const line of shown) io.print(line);
       io.print("simulated only: nothing was sent");
       return null;
     }
+    // The staking contract comes later, with a manifest that has $CLSR.
+    const reviewed = { ...prediction, manifestSha256: hash.slice(2) };
     const problem =
       mode === "live"
-        ? (liveProblem(signer, prediction, repository) ?? (await repository.ci()))
+        ? (liveProblem(signer, staking ? prediction : reviewed, repository) ??
+          (await repository.ci()))
         : null;
     if (problem) throw new Error(problem);
     if (mode === "live" && !staking) {
@@ -495,7 +507,7 @@ export async function deploy(
         `a transaction needs ${cost.most} gas, and Base takes ${TRANSACTION_GAS} at most`,
       );
     await checkFunds(client, run.sender, cost);
-    for (const line of summary(manifest, run, prediction, repository.commit)) io.print(line);
+    for (const line of shown) io.print(line);
     const { sender } = run;
     const phrase = { local: mode === "local", sender, token: staking ? token : null, sent };
     confirm(confirmation(phrase), io.ask);

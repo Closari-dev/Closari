@@ -26,6 +26,7 @@ import {
   usdc,
 } from "./pool.ts";
 import { secretIn } from "./secrets.ts";
+import { sha256Of } from "./sha256.ts";
 import { say } from "./terminal.ts";
 
 const {
@@ -1270,6 +1271,7 @@ function check(path: string, print: (line: string) => void): number {
     print((e as Error).message);
     return 1;
   }
+  print(`manifest       sha256 ${sha256Of(readFileSync(path))}`);
   print("amounts in whole units:");
   for (const line of [...amountLines(manifest), ...poolLines(manifest)]) print(line);
   const all = manifestProblems(manifest);

@@ -494,7 +494,10 @@ export async function dryRun(options: DryRun): Promise<void> {
         }
         writeFileSync(manifestPath, JSON.stringify(raw, null, 2));
       });
-    const { manifest } = readManifest(manifestPath);
+    const { manifest, hash: manifestHash } = readManifest(manifestPath);
+    print(
+      `manifest       sha256 ${manifestHash.slice(2)}${makes ? ", made for this rehearsal" : ""}`,
+    );
     let m: CompleteManifest = manifest;
     const session = calendar.sessionFor(m.launchDate) as calendar.Session;
     const { addresses: a } = predict(m.deployer, m.clsr.stakingDeployer);

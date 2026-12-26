@@ -5,7 +5,6 @@
 //
 // It prints every item with what is missing and who supplies it, and ends with 0 only when nothing is. What it cannot read is
 // a failure, never a pass. A few things show on the host or on a phone only: it asks a person for each, and takes only "yes".
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hideUrl, housePoolAbi, leftOut, steps, strikes } from "@closari/core";
@@ -43,6 +42,7 @@ import { LEAST_STEPS } from "./pool.ts";
 import { bountyLevel, dayNeeds } from "./pool-level.ts";
 import { postConfig } from "./post-config.ts";
 import { CONTRACTS_DIR, predict, predictionsProblem, sameAddresses } from "./predict.ts";
+import { sha256Of } from "./sha256.ts";
 import { viewFaults } from "./stock-views.ts";
 import { ask, complain, errorText, oneLine, say } from "./terminal.ts";
 import { usdc } from "./words.ts";
@@ -228,6 +228,8 @@ export type Offline = {
   /** Unix seconds. */
   now: number;
   manifest: LaunchManifest;
+  /** The sha256 of its file; null when it comes from no file. */
+  manifestSha256: string | null;
   reports: readonly Report[];
   /** Git's names for contracts/src as this commit has it: with the licence, and as it was reviewed (licence.ts). */
   contractsTrees: readonly string[];
@@ -240,6 +242,7 @@ const licenceOf = (m: LaunchManifest, { headers, licenceText }: Offline): string
   const { spdx } = m.signoffs.licence;
   return isPlaceholder(spdx) ? "no licence is chosen" : licenceProblem(spdx, headers, licenceText);
 };
+const sameAccount = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
 export async function offlineFindings(world: Offline): Promise<Finding[]> {
   const { manifest: m, repository } = world;
   const problems = manifestProblems(m).map(
@@ -256,6 +259,9 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
         predict(m.deployer as `0x${string}`, m.clsr.stakingDeployer as `0x${string}`),
       ),
     );
+  const reviewed = repository.predictions.find((p) => sameAccount(p.deployer, m.deployer));
+  const isOther =
+    world.manifestSha256 !== null && reviewed?.manifestSha256 !== world.manifestSha256;
   const viewless = repository.predictions.some((p) =>
     Object.keys(m.assets).some((ticker) => !p.views?.[ticker]),
   );
@@ -292,7 +298,9 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
       "tooling",
       predictionsProblem(repository.predictions) ??
         (isPredicted && !viewless
-          ? null
+          ? isOther
+            ? `it was made with another manifest, sha256 ${reviewed?.manifestSha256 ?? "unknown"}, and this one is ${world.manifestSha256}: take that file, or bun run launch:predict again`
+            : null
           : "bun run launch:predict, review the addresses, commit them"),
     ),
     item(
@@ -303,8 +311,7 @@ export async function offlineFindings(world: Offline): Promise<Finding[]> {
   ];
 }
 
-const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
-export function readOffline(manifest: LaunchManifest): Offline {
+export function readOffline(manifest: LaunchManifest, path?: string): Offline {
   const reports = join(ROOT, "replay/reports");
   const git = Bun.spawnSync(["git", "rev-parse", "HEAD:contracts/src"], { cwd: ROOT });
   const tree = git.exitCode === 0 ? git.stdout.toString().trim() : "unknown";
@@ -314,12 +321,13 @@ export function readOffline(manifest: LaunchManifest): Offline {
   return {
     now: Math.floor(Date.now() / 1_000),
     manifest,
+    manifestSha256: path ? sha256Of(readFileSync(path)) : null,
     reports: (existsSync(reports) ? readdirSync(reports) : [])
       .filter((name) => name.endsWith(".json"))
       .map((name) => {
         // Git may have changed the line ends of a text file on this computer: the hash is the one of the committed file.
         const text = readFileSync(join(reports, name), "utf8").replaceAll("\r\n", "\n");
-        return { name, sha256: sha256(text), json: JSON.parse(text) as ReplayReport };
+        return { name, sha256: sha256Of(text), json: JSON.parse(text) as ReplayReport };
       }),
     contractsTrees: same ? [tree, frozen.reviewedTree] : [tree],
     headers: licenceHeaders(),
@@ -623,7 +631,8 @@ if (import.meta.main) {
     await runCommand(async () => {
       const path = parsed.manifest ?? process.env.LAUNCH_MANIFEST;
       if (!path) throw new Error("no launch manifest: give its path, or set LAUNCH_MANIFEST");
-      const findings = await offlineFindings(readOffline(loadManifest(path)));
+      const findings = await offlineFindings(readOffline(loadManifest(path), path));
+      say(`manifest       sha256 ${sha256Of(readFileSync(path))}`);
       if (!parsed.live)
         findings.push(
           await measure("Coinbase's list", "team", () => coinbaseProblem(loadManifest(path))),
