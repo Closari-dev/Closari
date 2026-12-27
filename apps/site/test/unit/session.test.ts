@@ -5,6 +5,7 @@ import type { Discovered, Eip1193, WalletDiscovery } from "../../src/live/wallet
 import {
   askingAgain,
   createSession,
+  NOT_SWITCHED,
   STORAGE_KEY,
   walletErrorText,
 } from "../../src/live/wallet/session.ts";
@@ -157,6 +158,25 @@ describe("session", () => {
     refuse = true;
     expect(await s.addChain()).toBe(false);
     expect(s.state().error).toBe("Cancelled in the wallet");
+  });
+  test("a switch that the wallet does not announce is seen, and one that did not happen is said", async () => {
+    let chain = "0x1";
+    let isObeying = false;
+    const f = fakeProvider({
+      ...happy(),
+      eth_chainId: () => chain,
+      wallet_switchEthereumChain: () => {
+        if (isObeying) chain = "0x7a69";
+        return null;
+      },
+    });
+    const s = createSession(cfg, fakeDiscovery([wallet(f.provider)]), memStore());
+    await s.connect("io.test");
+    await s.switchChain();
+    expect(s.state()).toMatchObject({ chainId: 1, error: NOT_SWITCHED });
+    isObeying = true;
+    await s.switchChain();
+    expect(s.state()).toMatchObject({ chainId: 31337, error: null });
   });
   test("a rejected connect sets the error", async () => {
     const f = fakeProvider({

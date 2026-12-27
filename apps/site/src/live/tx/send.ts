@@ -22,6 +22,7 @@ import {
   WaitForTransactionReceiptTimeoutError,
   type WalletClient,
 } from "viem";
+import { isPutOff } from "../chain/patience.ts";
 import { walletErrorText } from "../wallet/session.ts";
 
 export type TxStep = {
@@ -171,6 +172,8 @@ export const UNKNOWN_TEXT = "Not confirmed yet. Check the transaction before try
 export const SENT_TEXT =
   "Sent, waiting for confirmation. Open the transaction to see whether it went through before you try again.";
 export const NO_GAS_TEXT = "Not enough ETH for the network fee.";
+/** The nodes gave no answer, however often they were asked. */
+export const NO_ANSWER_TEXT = "The network could not be reached. Try again.";
 
 function isInsufficientFunds(e: unknown): boolean {
   let cur: unknown = e;
@@ -202,10 +205,10 @@ export function toTxError(e: unknown, stage: "prepare" | "wallet" | "network"): 
     return new TxError("wallet", null, walletErrorText({ code: (walletCoded as Coded).code }));
   }
   if (isInsufficientFunds(e)) return new TxError("wallet", null, NO_GAS_TEXT);
-  if (stage === "prepare")
+  if (stage === "prepare" && !isPutOff(e))
     return new TxError("network", null, "The transaction could not be prepared.");
   if (stage === "wallet") return new TxError("wallet", null, walletErrorText(e));
-  return new TxError("network", null, "The network could not be reached. Try again.");
+  return new TxError("network", null, NO_ANSWER_TEXT);
 }
 
 let seq = 0;

@@ -16,6 +16,10 @@ export type Live = {
   api: ApiClient;
   stream: Stream;
   reader: PublicClient;
+  /** The reader of the actions: it asks again while the nodes put a call off. */
+  patient: PublicClient;
+  /** An action is waiting for a node, or the API, that puts it off. */
+  isPutOff: boolean;
   contracts: Contracts | null;
   contractsError: boolean;
   session: Session;

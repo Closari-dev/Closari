@@ -54,7 +54,7 @@ function Withdraw({
   held: bigint | null;
   reload(): void;
 }) {
-  const { contracts, geo } = useLive();
+  const { geo } = useLive();
   const [instantRaw, setInstantRaw] = useState("");
   const [queuedRaw, setQueuedRaw] = useState("");
   const instant = useAction(reload, instantError);
@@ -64,7 +64,6 @@ function Withdraw({
   const fill = held !== null && held > 0n ? { label: "All", value: plainUnits(held, 6) } : null;
 
   const reasonFor = (shares: bigint | null, raw: string): string | null => {
-    if (!contracts) return "Reading contract addresses from the network…";
     if (shares === null)
       return raw === "" ? null : "Enter a number of pool shares, up to 6 decimals.";
     if (held === null) return "Reading your pool shares…";
@@ -340,7 +339,7 @@ function Holder({
 }
 
 export default function Pool(_props: { route: string }) {
-  const { api, reader, contracts, wallet, reorgEpoch } = useLive();
+  const { api, reader, contracts, contractsError, wallet, reorgEpoch } = useLive();
   const account = wallet.status === "connected" ? wallet.account : null;
   const pool = useApi(async () => (await api.pool()).data, [api, reorgEpoch], {
     refreshMs: REFRESH_MS,
@@ -396,7 +395,12 @@ export default function Pool(_props: { route: string }) {
         />
       )}
       <div className="live-pool-deposit">
-        <Deposit state={state} failed={!!chain.error} pool={p} reload={reloadAll} />
+        <Deposit
+          state={state}
+          failed={!!chain.error || contractsError}
+          pool={p}
+          reload={reloadAll}
+        />
       </div>
       {p ? (
         <PoolInfo pool={p} />

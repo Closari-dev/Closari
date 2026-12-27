@@ -368,7 +368,7 @@ function ApiKeys() {
                     keyHash,
                     issuedAt,
                   );
-                  const res = await api.linkKey(key.key, {
+                  const res = await d.api.linkKey(key.key, {
                     account: d.account,
                     issuedAt,
                     signature,

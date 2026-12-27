@@ -1,20 +1,20 @@
 import { type FormEvent, type ReactNode, useCallback, useRef, useState } from "react";
-import { flowErrorText } from "../live/desk.ts";
+import { flowErrorText, NODE_BUSY, notReadyText } from "../live/desk.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
 import type { TxStep } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 
 export type Outcome = { ok: boolean; text: string };
-export const NOT_READY = "Connect a wallet on the right network first.";
 
 /**
  * One write action at a time: hands the work the flow deps and a step callback (every step goes to
  * the tracker), then reports a sentence. `done` runs after success and after failure, so the page
- * re-reads what the chain now holds.
+ * re-reads what the chain now holds. While a node or the API puts the work off, the outcome says so and the work goes on
+ * by itself after that (chain/patience.ts).
  */
 export function useAction(done?: () => void, explain: (e: unknown) => string = flowErrorText) {
-  const { flowDeps, pushStep } = useLive();
+  const { flowDeps, pushStep, onRightChain, contracts, contractsError, isPutOff } = useLive();
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const running = useRef(false);
@@ -28,7 +28,8 @@ export function useAction(done?: () => void, explain: (e: unknown) => string = f
       if (running.current) return;
       const deps = flowDeps();
       if (!deps) {
-        setOutcome({ ok: false, text: NOT_READY });
+        const text = notReadyText({ onRightChain, contracts, contractsError });
+        setOutcome({ ok: false, text });
         return;
       }
       running.current = true;
@@ -44,10 +45,11 @@ export function useAction(done?: () => void, explain: (e: unknown) => string = f
         doneRef.current?.();
       }
     },
-    [flowDeps, pushStep],
+    [flowDeps, pushStep, onRightChain, contracts, contractsError],
   );
   const clear = useCallback(() => setOutcome(null), []);
-  return { busy, outcome, run, clear };
+  const shown = busy && isPutOff ? { ok: true, text: NODE_BUSY } : outcome;
+  return { busy, outcome: shown, run, clear };
 }
 
 export function OutcomeLine({ outcome }: { outcome: Outcome | null }) {
@@ -101,6 +103,7 @@ export default function AmountForm({
   onSubmit(): void;
   outcome: Outcome | null;
 }) {
+  const { contracts } = useLive();
   const reasonId = `${id}-reason`;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -152,7 +155,8 @@ export default function AmountForm({
         </p>
       ) : (
         <NetworkGuard>
-          {reason ? (
+          {/* Without the contracts NetworkGuard gives the reason, and disables the button. */}
+          {reason && contracts ? (
             <p id={reasonId} className="ticket-error" role="status">
               {reason}
             </p>

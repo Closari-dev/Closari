@@ -11,6 +11,8 @@ import {
   INTENT_POLL_MS,
   type IntentAnswer,
   intentAnswer,
+  NODE_BUSY,
+  notReadyText,
   PAST_LIMIT,
   pastLimit,
   priceAfter,
@@ -120,7 +122,8 @@ export default function ReviewDialog({
   /** Fetch a new quote. */
   onStale(): void;
 }) {
-  const { api, cfg, contracts, flowDeps, geo, pushStep, reader, status, wallet } = useLive();
+  const live = useLive();
+  const { api, cfg, contracts, flowDeps, geo, patient, pushStep, reader, status, wallet } = live;
   const modal = useRef<HTMLDialogElement | null>(null);
   const inFlight = useRef(false);
   const [running, setRunning] = useState(false);
@@ -264,10 +267,11 @@ export default function ReviewDialog({
       pushStep(s);
       setStep(s);
     };
-    void proveRelayFill({ reader, contracts }, current.signed, hash, report).then((result) =>
-      setProof((p) => (p && p.phase === current && p.hash === hash ? { ...p, result } : p)),
+    void proveRelayFill({ reader: patient, contracts }, current.signed, hash, report).then(
+      (result) =>
+        setProof((p) => (p && p.phase === current && p.hash === hash ? { ...p, result } : p)),
     );
-  }, [phase, toProve, contracts, reader, pushStep]);
+  }, [phase, toProve, contracts, patient, pushStep]);
 
   // Terminal answers act once per signed phase.
   const acted = useRef<Phase | null>(null);
@@ -346,7 +350,7 @@ export default function ReviewDialog({
   function confirm() {
     const deps = flowDeps();
     if (!deps) {
-      setError("Connect a wallet on the right network first.");
+      setError(notReadyText(live));
       return;
     }
     void run(async () => {
@@ -367,7 +371,7 @@ export default function ReviewDialog({
   function sendSigned(signed: SignedBuy) {
     const deps = flowDeps();
     if (!deps) {
-      setError("Connect a wallet on the right network first.");
+      setError(notReadyText(live));
       return;
     }
     void run(async () => {
@@ -525,6 +529,11 @@ export default function ReviewDialog({
       {step && (
         <p className="live-desk-step" role="status">
           {step.label}: {stepText(step)}
+        </p>
+      )}
+      {running && live.isPutOff && (
+        <p className="live-ok" role="status">
+          {NODE_BUSY}
         </p>
       )}
       {error && (

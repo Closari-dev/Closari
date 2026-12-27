@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
 import { CHAIN_NAMES } from "../live/chains.ts";
+import { notReadyText } from "../live/desk.ts";
 import { useLive } from "./context.ts";
 
-/** Wraps every write control: connect first, then the configured chain, then the children. */
+/**
+ * Wraps every write control: connect first, then the configured chain, then the children. Until the contracts are known (they
+ * are read once, and again by itself after a failure) a click could send nothing: the children wait, disabled, and the
+ * reason stands under them.
+ */
 export default function NetworkGuard({ children }: { children: ReactNode }) {
-  const { wallet, onRightChain, openConnect, session, cfg } = useLive();
+  const { wallet, onRightChain, openConnect, session, cfg, contracts, contractsError } = useLive();
   if (wallet.status !== "connected") {
     const connecting = wallet.status === "connecting";
     return (
@@ -34,6 +39,18 @@ export default function NetworkGuard({ children }: { children: ReactNode }) {
           </p>
         )}
       </div>
+    );
+  }
+  if (!contracts) {
+    return (
+      <>
+        <fieldset className="live-guard-waits" disabled>
+          {children}
+        </fieldset>
+        <p className="live-note" role="status">
+          {notReadyText({ onRightChain, contracts, contractsError })}
+        </p>
+      </>
     );
   }
   return <>{children}</>;

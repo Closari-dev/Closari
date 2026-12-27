@@ -1,15 +1,23 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Address } from "viem";
 import { createApiClient } from "../live/api/client.ts";
 import { createStream, reopenWatch, type StreamStatus } from "../live/api/stream.ts";
 import type { Status } from "../live/api/types.ts";
-import { createReader } from "../live/chain/client.ts";
+import { createPatientReader, createReader } from "../live/chain/client.ts";
 import {
   type Contracts,
   createMarketCheck,
   discover,
   discoveryRetryMs,
 } from "../live/chain/discover.ts";
+import {
+  API_PATIENCE,
+  askAgain,
+  isApiPutOff,
+  isPutOff as isNodePutOff,
+  NODE_PATIENCE,
+} from "../live/chain/patience.ts";
 import { createSettingsReader } from "../live/chain/settings.ts";
 import type { LiveConfig } from "../live/config.ts";
 import { type GeoState, geoState } from "../live/geo.ts";
@@ -40,16 +48,23 @@ export default function LiveRoot({
   path: string;
   children: ReactNode;
 }) {
+  const [isPutOff, setIsPutOff] = useState(false);
   const core = useMemo(() => {
+    let waiting = 0;
+    const onWait = (isWaiting: boolean) => {
+      waiting += isWaiting ? 1 : -1;
+      setIsPutOff(waiting > 0);
+    };
     const api = createApiClient(cfg.apiUrl);
     const stream = createStream(cfg.apiUrl);
     const reader = createReader(cfg);
+    const patient = createPatientReader(cfg, onWait);
     const discovery = createWalletDiscovery();
     const session = createSession(cfg, discovery);
     const isMarket = createMarketCheck(reader, cfg.factory);
-    return { api, stream, reader, discovery, session, isMarket };
+    return { api, stream, reader, patient, discovery, session, isMarket, onWait };
   }, [cfg]);
-  const { api, stream, reader, discovery, session, isMarket } = core;
+  const { api, stream, reader, patient, discovery, session, isMarket, onWait } = core;
 
   const [contracts, setContracts] = useState<Contracts | null>(null);
   const [contractsError, setContractsError] = useState(false);
@@ -67,6 +82,23 @@ export default function LiveRoot({
   // Forgotten on a reorg: the day can be listed again at the same addresses with other strikes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reorgEpoch` starts a new cache
   const settings = useMemo(() => createSettingsReader(reader, cfg), [reader, cfg, reorgEpoch]);
+
+  // The same for the actions, which wait for an answer. What the pages have read already is not read again. Of the API only
+  // what may be asked for twice: a signed order goes to the relay once.
+  const patience = useMemo(() => {
+    const node = { isLater: isNodePutOff, onWait, patience: NODE_PATIENCE };
+    const late = { isLater: isApiPutOff, onWait, patience: API_PATIENCE };
+    return {
+      reader: patient,
+      isMarket: (m: Address) => askAgain(() => isMarket(m), node),
+      settings: (m: Address) => askAgain(() => settings(m), node),
+      api: {
+        ...api,
+        build: (...a: Parameters<typeof api.build>) => askAgain(() => api.build(...a), late),
+        linkKey: (...a: Parameters<typeof api.linkKey>) => askAgain(() => api.linkKey(...a), late),
+      },
+    };
+  }, [api, patient, isMarket, settings, onWait]);
 
   // Contract discovery runs once per session (discover itself does not cache). A failure is shown
   // and retried with backoff (2 s doubling to 30 s) until it succeeds, which clears the error.
@@ -103,24 +135,33 @@ export default function LiveRoot({
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Without an answer nothing can be bought, deposited or staked: a failed read is repeated soon.
+    let failures = 0;
+    const again = (ms: number) => {
+      timer = setTimeout(read, ms);
+    };
     const read = () =>
-      api.geo().then(
+      void api.geo().then(
         (r) => {
           if (!alive) return;
           setGeo(geoState(r.data, false));
           setGeoChecked(true);
+          failures = 0;
+          again(GEO_MS);
         },
         () => {
           if (!alive) return;
           setGeo(geoState(null, true));
           setGeoChecked(true);
+          again(discoveryRetryMs(failures));
+          failures += 1;
         },
       );
-    void read();
-    const timer = setInterval(read, GEO_MS);
+    read();
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [api]);
 
@@ -197,13 +238,15 @@ export default function LiveRoot({
       const wc = session.walletClient();
       if (!wc) return null;
       const { account } = wallet;
-      return { reader, wallet: wc, account, api, contracts, cfg, isMarket, settings };
+      return { ...patience, wallet: wc, account, contracts, cfg };
     };
     return {
       cfg,
       api,
       stream,
       reader,
+      patient,
+      isPutOff,
       contracts,
       contractsError,
       session,
@@ -230,6 +273,9 @@ export default function LiveRoot({
     api,
     stream,
     reader,
+    patient,
+    isPutOff,
+    patience,
     contracts,
     contractsError,
     session,

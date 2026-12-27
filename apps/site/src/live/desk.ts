@@ -12,6 +12,7 @@ import {
   type Quote,
   type StreamMessage,
 } from "./api/types.ts";
+import { isPutOff } from "./chain/patience.ts";
 import { CHECKING, DIFFERS, type MarketCheck, UNREAD } from "./chain/settings.ts";
 import { tradingEnded } from "./clock.ts";
 import { formatShares, formatUsdg, MINUS, price8ToUsd, WAD } from "./format.ts";
@@ -30,7 +31,7 @@ import { tooLargeText } from "./size.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, maxTotalFor, minNetFor, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
-import { TxError, UNKNOWN_TEXT } from "./tx/send.ts";
+import { NO_ANSWER_TEXT, TxError, UNKNOWN_TEXT } from "./tx/send.ts";
 
 export const FORMATS: readonly Format[] = ["Strike", "Range"];
 export const DEFAULT_TICKER = "NVDA";
@@ -291,7 +292,21 @@ export const NOT_TRADING = "This market is not trading.";
 export const HALTED = "Trading has ended for this market.";
 export const BAD_SHARES = "Enter a number of shares above 0, at most 1,000,000.";
 export const CONTRACTS_LOADING = "Reading contract addresses from the network…";
-export const CONTRACTS_ERROR = "Contract addresses could not be read from the network.";
+export const CONTRACTS_ERROR =
+  "Contract addresses could not be read from the network. This page asks again by itself.";
+/** While an action waits for a node or the API that puts it off. */
+export const NODE_BUSY = "The network does not answer yet. This page asks again by itself.";
+export const NOT_CONNECTED = "Connect a wallet on the right network first.";
+
+/** Why an action cannot start: only a wallet that is really missing is called missing. */
+export function notReadyText(i: {
+  onRightChain: boolean;
+  contracts: unknown;
+  contractsError: boolean;
+}): string {
+  if (!i.onRightChain || i.contracts) return NOT_CONNECTED;
+  return i.contractsError ? CONTRACTS_ERROR : CONTRACTS_LOADING;
+}
 export const POSITIONS_LOADING = "Reading your positions…";
 /** Beside a list from the API that may not hold the user's last transaction yet. */
 export const SETTLING = "Your last transaction is on the chain. This list follows in a moment.";
@@ -569,6 +584,7 @@ export function flowErrorText(e: unknown): string {
   if (e instanceof GuardError) return guardText(e);
   if (e instanceof TxError) return e.kind === "cancelled" ? "Cancelled in the wallet" : e.message;
   if (e instanceof ApiError) return errorText(e);
+  if (isPutOff(e)) return NO_ANSWER_TEXT;
   return "The request could not be completed.";
 }
 

@@ -30,6 +30,9 @@ export type Session = {
 };
 export const STORAGE_KEY = "closari.wallet.rdns";
 
+export const NOT_SWITCHED =
+  "The wallet is still on another network. Try again, or choose the network in the wallet.";
+
 type Coded = { code?: unknown; cause?: unknown; data?: { originalError?: { code?: unknown } } };
 
 function codesOf(e: unknown): unknown[] {
@@ -220,6 +223,17 @@ export function createSession(
     }
   }
 
+  /** A wallet can switch without telling the page, or say yes and stay where it is: after its yes it is asked. */
+  async function checkChain(provider: Eip1193): Promise<void> {
+    try {
+      const chainId = Number(BigInt((await provider.request({ method: "eth_chainId" })) as string));
+      if (active?.provider !== provider) return;
+      set({ chainId, error: chainId === cfg.chainId ? null : NOT_SWITCHED });
+    } catch {
+      // the wallet's own message about the change is still to come
+    }
+  }
+
   const find = (rdns: string) => discovery.list().find((w) => w.info.rdns === rdns);
 
   return {
@@ -281,8 +295,9 @@ export function createSession(
         await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
       } catch (e) {
         if (!codesOf(e).includes(4902)) return set({ error: walletErrorText(e) });
-        await addTo(provider);
+        if (!(await addTo(provider))) return;
       }
+      await checkChain(provider);
     },
     async addChain() {
       return active ? addTo(active.provider) : false;
