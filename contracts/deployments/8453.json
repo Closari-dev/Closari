@@ -1,0 +1,56 @@
+{
+  "chainId": 8453,
+  "deployer": "0xa574d33546892b4DDdb114d389F5424243DA0f49",
+  "stakingDeployer": "0x77FffcF2C90c45af39E16455f38C668204CF056E",
+  "addresses": {
+    "priorMath": "0x612d2b0995Cf8365DD01e68b75Fe0b5417EE6a06",
+    "marketSettlement": "0x3dA626A11b1550B63da6fF2d08336580f11f06Eb",
+    "marketImpl": "0x6465f32B4F23aCC78C339B99b1ff4cF5A3764B2B",
+    "timelock": "0xDDA096E6FE1c8A41F11D1D5bbc591727c15aB9AE",
+    "calendar": "0xBE625aAb3Dbe3463f5D4A66BAFAA3DF183A9feF8",
+    "stockViews": "0x4bA83A6360A40Fb108804A4b872D15E1F3cddb5a",
+    "allowList": "0x66a464067856058544A65d877051B816342D263C",
+    "pool": "0x3b1f4077688B5990e36C490944020911D1D0E4Ca",
+    "router": "0x28A8D9D7Fb2FFAE7488814E6C5E6F0ef4D5d1a20",
+    "oracle": "0xFa2d13A49691a79DC56134523Fe251848D9d74AC",
+    "factory": "0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F",
+    "staking": "0x73c5cCc0D6b434E12878851Da70f1a67418000e7"
+  },
+  "views": {
+    "NVDA": "0x799cb8482a973a0dc92e114880353549e379B8A5",
+    "TSLA": "0xFb752B5510921F0Fa96A2Ad152E9882B1887635f",
+    "AMZN": "0xBd73F0e3E671d7C3bB7DB3B576E700FFB8E76E27",
+    "GOOGL": "0x3876FAca710bF84F5Cb37eCD402475D201E79009",
+    "INTC": "0xCcaa79Bab833924ABC02D85D3D47475006509A48",
+    "MSTR": "0x0E6264CC44881AcA689dD24d005De3891846598B"
+  },
+  "tokenInEvents": "the address in `views`, not Coinbase's token; StockView.token() at that address names it",
+  "multisigs": {
+    "owner": "0xC488700D0D23959a8236a93E634b818e865bB27E",
+    "guardian": "0xCA1dCDd35754e2Fb39b24e6874e5D6142643F56A",
+    "treasury": "0x0Ff215Da22E6DCC35C1d444E1467cE97f40D5638"
+  },
+  "safeVersions": {
+    "owner": "1.5.0",
+    "guardian": "1.5.0",
+    "treasury": "1.5.0"
+  },
+  "block": 75941278,
+  "commit": "4103f7155c4ead9d761d2273de92369a31c57400",
+  "manifestHash": "0xed8317203dce6d91076e2258ed1621f6cab3be0cc0b15a2be2d4fd2f2d0c5b05",
+  "transactions": {
+    "priorMath": "0x4da524002dbbe04eab5a697b988065ed26a907b6015e3d802d2329c00c2ed3ee",
+    "marketSettlement": "0xe08e0441f3046ad5eee75718e11938cb65e2677f4d6c3065b24e199ebf395ee2",
+    "marketImpl": "0x655fc967b6a6814ce1c36097462ad1f1f075c14a23d8547aa79a167cff61276c",
+    "timelock": "0xee03820ea02764384789d0a580f104b7a8d1f2d2f7d4be2b9a71c2e63fc6eeaa",
+    "timelockInitialize": "0xdaeb57815bd9bed37f6faa29585cc92d243c8be7ab3ca49d1bfa470d1771889e",
+    "calendar": "0xc4916c5f9c8fbec37e9c11c4ff81815195ba0190f04a82f6e8ae5dc9670ac9a8",
+    "stockViews": "0xc6faa256eee63255dd842ef0fea292d0e18eec364d7a47be58c0c740a76f7b9d",
+    "allowList": "0xebb761a0ebb3c68c2fd1be714c86825b13c7ba23e073da42aad85e83a59f0c35",
+    "pool": "0xcf4f81246e7080604146c97dd650ec0a6b0c29718833c769e282f5701f630944",
+    "router": "0xc041c592672e9d75e4cfff25597f982242423451b06c883c1d1232a033a55b14",
+    "oracle": "0x6117d8d9ea758275f34e00e5b6c89a4bee1e46ef9c332494dc65dd55c473d105",
+    "factory": "0xb51c9a2dc1b23b97bf18ca99149e81fe2a6e2e85ac7bdb435d215d6ce74389b2"
+  },
+  "staking": null
+}

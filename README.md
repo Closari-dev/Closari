@@ -11,16 +11,16 @@
 
 <p align="center">
   <a href="https://github.com/Closari-dev/Closari/actions/workflows/ci.yml"><img src="https://github.com/Closari-dev/Closari/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-preparing%20the%20launch-6c7bd9" alt="Status: preparing the launch">
-  <img src="https://img.shields.io/badge/deployed-no-lightgrey" alt="Not deployed">
+  <img src="https://img.shields.io/badge/status-launch-2e8b57" alt="Status: launch">
+  <img src="https://img.shields.io/badge/deployed-2026--12--27-2e8b57" alt="Deployed on 2026-12-27">
   <img src="https://img.shields.io/badge/chain-Base%208453-23375a" alt="Base 8453">
 </p>
 
 > [!IMPORTANT]
-> **No Closari contract is on Base yet.** The contracts have not had an external review yet. A public test
-> network runs with real prices and test money. The website in this repo is a paper-trading terminal with illustrative
-> prices by default; a separate build connects a wallet to the network it is configured for. The fees, sizes and strikes
-> below can change for new markets.
+> **Deployed on Base on 2026-12-27, first trading day 2026-12-28.** The contracts have not had an external
+> review yet, and you can lose everything that you put in. The website in this repo is a paper-trading terminal with
+> illustrative prices by default; a separate build connects a wallet to the network it is configured for. The fees, sizes
+> and strikes below can change for new markets.
 
 ---
 
@@ -41,6 +41,34 @@ within 0.5% of the exchange's closing price. Each winning share pays **1 USDC**.
 | **Price** | Each outcome trades from 0.001 to 0.999 USDC. The price is the market's **implied chance** |
 | **Settlement** | Formula only: no votes, no committees, no discretion |
 | **Collateral** | USDC in, USDC out. Payouts are claim-based, so one frozen wallet never blocks anyone else |
+
+<!-- contracts -->
+## Contracts on Base (8453)
+
+| Contract | Address | |
+|---|---|---|
+| `MarketFactory` | [`0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F`](https://basescan.org/address/0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F) | Lists the days and makes the markets. Every other address can be read from it |
+| `LMSRMarket` | [`0x6465f32B4F23aCC78C339B99b1ff4cF5A3764B2B`](https://basescan.org/address/0x6465f32B4F23aCC78C339B99b1ff4cF5A3764B2B) | The code that every market is a copy of; not a market itself |
+| `SettlementOracle` | [`0xFa2d13A49691a79DC56134523Fe251848D9d74AC`](https://basescan.org/address/0xFa2d13A49691a79DC56134523Fe251848D9d74AC) | Settles a day from the Chainlink round at the bell |
+| `HousePool` | [`0x3b1f4077688B5990e36C490944020911D1D0E4Ca`](https://basescan.org/address/0x3b1f4077688B5990e36C490944020911D1D0E4Ca) | The pool behind the markets, and its shares |
+| `FeeRouter` | [`0x28A8D9D7Fb2FFAE7488814E6C5E6F0ef4D5d1a20`](https://basescan.org/address/0x28A8D9D7Fb2FFAE7488814E6C5E6F0ef4D5d1a20) | Splits the fees and pays the bounties |
+| `ExchangeCalendar` | [`0xBE625aAb3Dbe3463f5D4A66BAFAA3DF183A9feF8`](https://basescan.org/address/0xBE625aAb3Dbe3463f5D4A66BAFAA3DF183A9feF8) | Trading days and bell times |
+| `StockTokenAllowList` | [`0x66a464067856058544A65d877051B816342D263C`](https://basescan.org/address/0x66a464067856058544A65d877051B816342D263C) | Which stocks can be listed, and from which price feed |
+| `StockViews` | [`0x4bA83A6360A40Fb108804A4b872D15E1F3cddb5a`](https://basescan.org/address/0x4bA83A6360A40Fb108804A4b872D15E1F3cddb5a) | Makes the view of each stock token |
+| `Timelock` | [`0xDDA096E6FE1c8A41F11D1D5bbc591727c15aB9AE`](https://basescan.org/address/0xDDA096E6FE1c8A41F11D1D5bbc591727c15aB9AE) | Every change of a setting waits here |
+| `MarketSettlement` | [`0x3dA626A11b1550B63da6fF2d08336580f11f06Eb`](https://basescan.org/address/0x3dA626A11b1550B63da6fF2d08336580f11f06Eb) | Library of the markets |
+| `PriorMath` | [`0x612d2b0995Cf8365DD01e68b75Fe0b5417EE6a06`](https://basescan.org/address/0x612d2b0995Cf8365DD01e68b75Fe0b5417EE6a06) | Library of the factory |
+| `ClsrStaking` | [`0x73c5cCc0D6b434E12878851Da70f1a67418000e7`](https://basescan.org/address/0x73c5cCc0D6b434E12878851Da70f1a67418000e7) | Reserved address: no contract is there until $CLSR staking opens |
+| `StockView` of NVDA | [`0x799cb8482a973a0dc92e114880353549e379B8A5`](https://basescan.org/address/0x799cb8482a973a0dc92e114880353549e379B8A5) | What the contracts and their events call the token of NVDA. It holds nothing, and answers for Coinbase's token [`0xb20000000000000000000078ee7ce2fE4908108C`](https://basescan.org/address/0xb20000000000000000000078ee7ce2fE4908108C) |
+| `StockView` of TSLA | [`0xFb752B5510921F0Fa96A2Ad152E9882B1887635f`](https://basescan.org/address/0xFb752B5510921F0Fa96A2Ad152E9882B1887635f) | What the contracts and their events call the token of TSLA. It holds nothing, and answers for Coinbase's token [`0xb2000000000000000000001e800a7f5189430cD0`](https://basescan.org/address/0xb2000000000000000000001e800a7f5189430cD0) |
+| `StockView` of AMZN | [`0xBd73F0e3E671d7C3bB7DB3B576E700FFB8E76E27`](https://basescan.org/address/0xBd73F0e3E671d7C3bB7DB3B576E700FFB8E76E27) | What the contracts and their events call the token of AMZN. It holds nothing, and answers for Coinbase's token [`0xb200000000000000000000d9192b6B456483C2E8`](https://basescan.org/address/0xb200000000000000000000d9192b6B456483C2E8) |
+| `StockView` of GOOGL | [`0x3876FAca710bF84F5Cb37eCD402475D201E79009`](https://basescan.org/address/0x3876FAca710bF84F5Cb37eCD402475D201E79009) | What the contracts and their events call the token of GOOGL. It holds nothing, and answers for Coinbase's token [`0xb2000000000000000000002D0BA3164cc74f58B7`](https://basescan.org/address/0xb2000000000000000000002D0BA3164cc74f58B7) |
+| `StockView` of INTC | [`0xCcaa79Bab833924ABC02D85D3D47475006509A48`](https://basescan.org/address/0xCcaa79Bab833924ABC02D85D3D47475006509A48) | What the contracts and their events call the token of INTC. It holds nothing, and answers for Coinbase's token [`0xB2000000000000000000004AFF16039bA04bdFBc`](https://basescan.org/address/0xB2000000000000000000004AFF16039bA04bdFBc) |
+| `StockView` of MSTR | [`0x0E6264CC44881AcA689dD24d005De3891846598B`](https://basescan.org/address/0x0E6264CC44881AcA689dD24d005De3891846598B) | What the contracts and their events call the token of MSTR. It holds nothing, and answers for Coinbase's token [`0xb2000000000000000000004884b426556b92883d`](https://basescan.org/address/0xb2000000000000000000004884b426556b92883d) |
+
+The record of the deploy, with the transactions and the commit, is
+[`contracts/deployments/8453.json`](contracts/deployments/8453.json).
+<!-- /contracts -->
 
 ## <img src="apps/site/public/chapter-icons/how-it-works.webp" width="36" align="center"> Two market formats
 
@@ -238,7 +266,7 @@ Official links: [x.com/closari_rh](https://x.com/closari_rh)
 | **M6** | MCP server for agents: 22 tools over stdio and Streamable HTTP, with a recovery mode | ✅ built and merged |
 | **M7** | `HousePool`, `FeeRouter`, `$CLSR` token and staking | ✅ built and merged |
 | **M8s** | Settlement source: Chainlink only (the price at the bell), no UP/DOWN markets | ✅ built and merged |
-| **M8** | Launch on Base: a small pool started by the team and open to others up to a cap, six stocks, small budgets. The contracts have not had an external review yet | in work |
+| **M8** | Launch on Base: a small pool started by the team and open to others up to a cap, six stocks, small budgets. The contracts have not had an external review yet | ✅ deployed on 2026-12-27 |
 
 Open design decisions are tracked in the
 [M1 design spec](docs/superpowers/specs/2026-11-21-closari-monorepo-m1-design.md) under "Open decisions before M2/M7".
