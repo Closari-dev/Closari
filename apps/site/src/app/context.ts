@@ -7,9 +7,12 @@ import type { Contracts } from "../live/chain/discover.ts";
 import type { ReadSettings } from "../live/chain/settings.ts";
 import type { LiveConfig } from "../live/config.ts";
 import type { GeoState } from "../live/geo.ts";
+import type { Action, Current } from "../live/tx/actions.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
 import type { TxStep } from "../live/tx/send.ts";
 import type { Session, SessionState } from "../live/wallet/session.ts";
+
+export type Started = { deps: FlowDeps; action: Action };
 
 export type Live = {
   cfg: LiveConfig;
@@ -35,7 +38,7 @@ export type Live = {
   /** The stream socket's state; polling fallbacks run unless it is "open". */
   streamStatus: StreamStatus;
   reorgEpoch: number;
-  steps: TxStep[];
+  steps: readonly TxStep[];
   /** The newest block with a confirmed transaction of this page; 0 before any. */
   ownBlock: number;
   /** The newest block that the API said it has indexed; 0 after a reorg. */
@@ -43,8 +46,10 @@ export type Live = {
   pushStep(s: TxStep): void;
   clearSteps(): void;
   openConnect(): void;
-  /** Null unless connected, on the right chain, contracts discovered and a wallet client exists. */
-  flowDeps(): FlowDeps | null;
+  /** The action that holds the app's one lock; null when none does. */
+  action: Current | null;
+  /** Takes the lock, or says why no action can start: no wallet, another chain, no contracts yet, another action. */
+  startAction(label: string): Started | string;
 };
 
 export const LiveContext = createContext<Live | null>(null);

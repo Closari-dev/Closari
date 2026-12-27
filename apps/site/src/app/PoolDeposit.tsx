@@ -225,7 +225,7 @@ export default function Deposit({
         outcome={act.outcome}
         onSubmit={() => {
           if (assets === null || !entry) return;
-          void act.run(async (d, onStep) => {
+          void act.run("Deposit", async (d, onStep) => {
             requireAllowed(geo, "deposit");
             const maxCostBps = costAccepted && agreed ? agreed.costBps : poolMath.ENTRY_COST_BPS;
             const input = { assets, least, maxCostBps, accepted };

@@ -28,6 +28,7 @@ import {
   shownOf,
 } from "./markets.ts";
 import { tooLargeText } from "./size.ts";
+import { Stopped } from "./tx/actions.ts";
 import { type BuyInput, RelayRefused, type SellInput, type SignedBuy } from "./tx/flows.ts";
 import { GuardError } from "./tx/guard.ts";
 import { clampSlippage, maxTotalFor, minNetFor, SLIPPAGE_DEFAULT_BPS } from "./tx/order.ts";
@@ -580,7 +581,7 @@ export function guardText(e: GuardError): string {
 
 /** Any failure from buy, sell or sendSignedBuy (other than RelayRefused) → one sentence. */
 export function flowErrorText(e: unknown): string {
-  if (e instanceof GeoRefused) return e.message;
+  if (e instanceof GeoRefused || e instanceof Stopped) return e.message;
   if (e instanceof GuardError) return guardText(e);
   if (e instanceof TxError) return e.kind === "cancelled" ? "Cancelled in the wallet" : e.message;
   if (e instanceof ApiError) return errorText(e);
@@ -698,6 +699,10 @@ const MAYBE_SUBMITTED = new Set(["NETWORK", "TIMEOUT", "BAD_RESPONSE", "INTERNAL
 function refusedOutright(code: string): boolean {
   return (ERROR_CODES as readonly string[]).includes(code) && !MAYBE_SUBMITTED.has(code);
 }
+
+/** The relay may have sent this signed order: no other one until its deadline has passed or its state is known. */
+export const maybeSubmitted = (code: string): boolean =>
+  code !== "NOT_FILLED" && !refusedOutright(code);
 
 export type SignedState =
   | "checking" // no answer from /v1/intents yet

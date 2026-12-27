@@ -1,4 +1,13 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import type { Address } from "viem";
 import { createApiClient } from "../live/api/client.ts";
@@ -20,13 +29,13 @@ import {
 } from "../live/chain/patience.ts";
 import { createSettingsReader } from "../live/chain/settings.ts";
 import type { LiveConfig } from "../live/config.ts";
+import { notReadyText } from "../live/desk.ts";
 import { type GeoState, geoState } from "../live/geo.ts";
-import type { FlowDeps } from "../live/tx/flows.ts";
-import type { TxStep } from "../live/tx/send.ts";
+import { createActions, otherActionText } from "../live/tx/actions.ts";
 import { createWalletDiscovery } from "../live/wallet/discovery.ts";
 import { createSession } from "../live/wallet/session.ts";
 import ConnectDialog from "./ConnectDialog.tsx";
-import { type Live, LiveContext } from "./context.ts";
+import { type Live, LiveContext, type Started } from "./context.ts";
 import ListingNotice from "./ListingNotice.tsx";
 import { TestBanner } from "./TestNetwork.tsx";
 import TxTracker from "./TxTracker.tsx";
@@ -34,7 +43,9 @@ import "./app.css";
 
 const GEO_MS = 300_000;
 const STATUS_MS = 30_000;
-const MAX_STEPS = 8;
+
+/** Outside the component: the paper pages have no LiveRoot, and what was sent before them is still under way. */
+const actions = createActions();
 
 export default function LiveRoot({
   cfg,
@@ -75,8 +86,10 @@ export default function LiveRoot({
   const [heartbeat, setHeartbeat] = useState<Live["heartbeat"]>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("closed");
   const [reorgEpoch, setReorgEpoch] = useState(0);
-  const [steps, setSteps] = useState<TxStep[]>([]);
-  const [ownBlock, setOwnBlock] = useState(0);
+  const { steps, ownBlock, current } = useSyncExternalStore(actions.subscribe, actions.get);
+  // Another page, or none with live parts. An action that has not asked the wallet yet ends with its page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `path` is the page
+  useLayoutEffect(() => () => actions.leave(), [path]);
   const indexed = useRef(0);
   const [connectOpen, setConnectOpen] = useState(false);
   // Forgotten on a reorg: the day can be listed again at the same addresses with other strikes.
@@ -217,28 +230,25 @@ export default function LiveRoot({
     [stream, discovery],
   );
 
-  const pushStep = useCallback((s: TxStep) => {
-    const { block } = s;
-    if (s.status === "confirmed" && block !== null) setOwnBlock((b) => Math.max(b, block));
-    setSteps((prev) => {
-      const i = prev.findIndex((p) => p.id === s.id);
-      const next = i < 0 ? [...prev, s] : prev.map((p, j) => (j === i ? s : p));
-      return next.slice(-MAX_STEPS);
-    });
-  }, []);
-  const clearSteps = useCallback(() => setSteps([]), []);
   const openConnect = useCallback(() => setConnectOpen(true), []);
   const closeConnect = useCallback(() => setConnectOpen(false), []);
 
   const onRightChain = wallet.status === "connected" && wallet.chainId === cfg.chainId;
 
   const value = useMemo<Live>(() => {
-    const flowDeps = (): FlowDeps | null => {
-      if (!onRightChain || !contracts || !wallet.account) return null;
+    const startAction = (label: string): Started | string => {
       const wc = session.walletClient();
-      if (!wc) return null;
       const { account } = wallet;
-      return { ...patience, wallet: wc, account, contracts, cfg };
+      if (!onRightChain || !contracts || !account || !wc)
+        return notReadyText({ onRightChain, contracts, contractsError });
+      const isSameWallet = () => {
+        const s = session.state();
+        return s.status === "connected" && s.account === account && s.chainId === cfg.chainId;
+      };
+      const action = actions.begin(label, isSameWallet);
+      if (!action) return otherActionText(actions.get().current ?? { label, isAsked: false });
+      const { gate } = action;
+      return { deps: { ...patience, wallet: wc, account, contracts, cfg, gate }, action };
     };
     return {
       cfg,
@@ -263,10 +273,11 @@ export default function LiveRoot({
       steps,
       ownBlock,
       indexed,
-      pushStep,
-      clearSteps,
+      pushStep: actions.pushStep,
+      clearSteps: actions.clearSteps,
       openConnect,
-      flowDeps,
+      action: current,
+      startAction,
     };
   }, [
     cfg,
@@ -291,8 +302,7 @@ export default function LiveRoot({
     reorgEpoch,
     steps,
     ownBlock,
-    pushStep,
-    clearSteps,
+    current,
     openConnect,
   ]);
 

@@ -129,7 +129,7 @@ function Withdraw({
           outcome={instant.outcome}
           onSubmit={() => {
             if (instantShares === null) return;
-            void instant.run(async (d, onStep) => {
+            void instant.run("Withdraw now", async (d, onStep) => {
               await withdrawInstant(d, instantShares, out?.net ?? null, SLIP, onStep);
               setInstantRaw("");
               return `Withdrew ${formatShares(instantShares)} pool shares.`;
@@ -169,7 +169,7 @@ function Withdraw({
           outcome={queued.outcome}
           onSubmit={() => {
             if (queuedShares === null) return;
-            void queued.run(async (d, onStep) => {
+            void queued.run("Request withdrawal", async (d, onStep) => {
               await requestWithdraw(d, queuedShares, onStep);
               setQueuedRaw("");
               return `Queued ${formatShares(queuedShares)} pool shares.`;
@@ -203,7 +203,7 @@ function Owed({ owed, reload }: { owed: bigint; reload(): void }) {
             className="ticket-cta"
             disabled={act.busy}
             onClick={() =>
-              void act.run(async (d, onStep) => {
+              void act.run("Collect owed payout", async (d, onStep) => {
                 const hash = await claimWithdrawal(d, onStep);
                 return hash === null ? "Nothing is owed on chain now." : "Collect sent.";
               })

@@ -24,16 +24,32 @@ import {
 } from "viem";
 import { isPutOff } from "../chain/patience.ts";
 import { walletErrorText } from "../wallet/session.ts";
+import type { Gate } from "./actions.ts";
 
 export type TxStep = {
   id: string;
   label: string;
   hash: Hex | null;
-  status: "wallet" | "sent" | "confirmed" | "reverted" | "cancelled" | "failed" | "unknown";
+  /** "stopped": the page was left before the wallet was asked (actions.ts). */
+  status:
+    | "wallet"
+    | "sent"
+    | "confirmed"
+    | "reverted"
+    | "cancelled"
+    | "failed"
+    | "unknown"
+    | "stopped";
   block: number | null;
   error: string | null;
 };
-export type SendDeps = { reader: PublicClient; wallet: WalletClient; account: Address };
+export type SendDeps = {
+  reader: PublicClient;
+  wallet: WalletClient;
+  account: Address;
+  /** Asked before every request to the wallet. */
+  gate: Gate;
+};
 export type Call = { address: Address; abi: Abi; functionName: string; args: readonly unknown[] };
 
 export class TxError extends Error {
@@ -337,6 +353,7 @@ export async function sendCall(
       functionName: c.functionName,
       args: c.args,
     } as const;
+    d.gate.check();
     try {
       await d.reader.simulateContract({ account: d.account, ...req } as never);
       const estimate = await d.reader.estimateContractGas({ account: d.account, ...req } as never);
@@ -347,6 +364,7 @@ export async function sendCall(
   };
   let { req, estimate } = await prepare(call);
   for (let c = await renew?.(); c; c = await renew?.()) ({ req, estimate } = await prepare(c));
+  d.gate.ask();
   onStep({ ...base, status: "wallet", block: null, error: null });
   let hash: Hex;
   try {
@@ -357,7 +375,10 @@ export async function sendCall(
       chain: d.wallet.chain,
     } as never);
   } catch (e) {
+    d.gate.decided();
     throw failStep(onStep, base, toTxError(e, "wallet"));
   }
-  return waitForHash(d, hash, label, onStep, { id: base.id });
+  const receipt = await waitForHash(d, hash, label, onStep, { id: base.id });
+  d.gate.decided();
+  return receipt;
 }

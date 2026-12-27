@@ -163,7 +163,8 @@ function stubs(
       return o.write ? o.write() : HASH;
     },
   } as unknown as WalletClient;
-  return { log, writes, d: { reader, wallet, account: ACCOUNT as Address } };
+  const gate = { check() {}, ask() {}, decided() {} };
+  return { log, writes, d: { reader, wallet, account: ACCOUNT as Address, gate } };
 }
 
 describe("preparation failures", () => {

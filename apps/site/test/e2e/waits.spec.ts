@@ -1,6 +1,7 @@
 // A public node puts reads off whenever it likes (HTTP 429). For every action of the site: a click at such a moment is not
 // lost and does not fail, the page says what it waits for, and the action goes on by itself once the node answers. And until
-// the page knows the contracts, every button waits with the reason beside it. Stub stack only; before without-staking.spec.ts,
+// the page knows the contracts, every button waits with the reason beside it. Whoever leaves during such a wait is not asked
+// for anything afterwards. Stub stack only; before without-staking.spec.ts,
 // which takes the staking contract away.
 import { housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -17,7 +18,7 @@ import {
 import { mnemonicToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { base, SIZE } from "./template.ts";
-import { installWallet } from "./wallet-shim.ts";
+import { changeAccount, installWallet } from "./wallet-shim.ts";
 
 const RPC = "http://127.0.0.1:18701";
 const API = "http://127.0.0.1:18702";
@@ -33,7 +34,7 @@ const at = (addressIndex: number) =>
   mnemonicToAccount("test test test test test test test test test test test junk", {
     addressIndex,
   });
-const [TRADER, GUARDIAN] = [at(1).address, at(2)];
+const [TRADER, GUARDIAN, OTHER] = [at(1).address, at(2), at(8).address];
 const REAL = process.env.CLOSARI_E2E_STACK === "real";
 
 const transport = http(RPC);
@@ -102,6 +103,8 @@ test.beforeAll(async () => {
 
 /** The node between the page and the chain. While `isOff` it puts every request off. */
 let node: { isOff: boolean };
+/** The visitor's wallet: what it was asked to sign or send, and whether it lets the page wait for the answer. */
+let wallet: { account: Address; asked: string[]; hold: Promise<void> | null };
 let errors: string[] = [];
 test.beforeEach(async ({ page }) => {
   await control({ geoBlocked: false, relayEnabled: true, relayRefuse: null });
@@ -111,7 +114,17 @@ test.beforeEach(async ({ page }) => {
     if (m.type() === "error" && !isPutOff) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(e.message));
-  await installWallet(page, { rpc: RPC, account: TRADER, startChainId: 1 });
+  const w = {
+    ...{ rpc: RPC, account: TRADER as Address, startChainId: 1 },
+    asked: [] as string[],
+    hold: null as Promise<void> | null,
+    onPrompt: async (method: string) => {
+      w.asked.push(method);
+      await w.hold;
+    },
+  };
+  wallet = w;
+  await installWallet(page, w);
   const mine = { isOff: false };
   node = mine;
   await page.route(GATEWAY, async (route) => {
@@ -264,6 +277,151 @@ test("orders: through the relay, from the wallet with its approval, and a sale",
       args: [TRADER, 1],
     }),
   ).toBe(2n * base(SIZE.buy) - base(SIZE.part));
+});
+
+/** What the visitor's wallet was asked to sign or send since the test began. */
+const prompts = () => wallet.asked.length;
+/** By the page's own links: the app stays loaded. */
+const visit = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "App" }).getByRole("link", { name, exact: true }).click();
+const stopped = (page: Page, label: string) =>
+  panel(page, "Transactions")
+    .getByRole("listitem")
+    .filter({ hasText: label })
+    .filter({ hasText: "Stopped, because you left the page or closed the order." });
+const poolShares = () =>
+  reader.readContract({
+    address: c.pool,
+    abi: housePoolAbi,
+    functionName: "balanceOf",
+    args: [TRADER],
+  });
+async function fillDeposit(page: Page): Promise<Locator> {
+  const form = panel(page, "Deposit");
+  await form.getByLabel("USDC to deposit").fill("20", { timeout: 45_000 });
+  await form.getByRole("checkbox").first().check();
+  const again = form.getByRole("checkbox", { name: /Deposit all the same/ });
+  if (await again.isVisible()) await again.check();
+  return form.getByRole("button", { name: "Deposit", exact: true });
+}
+
+test("a deposit whose page was left during the wait is stopped, and the next one is the only one", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/pool");
+  await connect(page);
+  const before = await poolShares();
+  const form = panel(page, "Deposit");
+  const button = await fillDeposit(page);
+  await expect(button).toBeEnabled();
+  node.isOff = true;
+  await button.click();
+  await expect(form).toContainText(BUSY, { timeout: 20_000 });
+  await visit(page, "Portfolio");
+  await expect(stopped(page, "Deposit")).toHaveCount(1);
+  await visit(page, "Pool");
+  await expect(stopped(page, "Deposit")).toHaveCount(1);
+  node.isOff = false;
+
+  await (await fillDeposit(page)).click();
+  await confirmed(page, "Deposit");
+  await expect(form).toContainText("Deposited 20.00 USDC.");
+  // The first one's reads have their answers by now: nothing comes of it.
+  await page.waitForTimeout(5_000);
+  expect(wallet.asked).toEqual(["eth_sendTransaction", "eth_sendTransaction"]); // approval and deposit
+  const got = (await poolShares()) - before;
+  expect(got).toBeGreaterThan(0n);
+  expect(got).toBeLessThan(30_000_000n);
+});
+
+test("what the wallet was asked for goes on without its page, and holds back every other action", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/pool");
+  await connect(page);
+  const queued = panel(page, "Queued withdrawal");
+  await queued.getByLabel("Pool shares to queue").fill("11", { timeout: 45_000 });
+  let answer = () => {};
+  wallet.hold = new Promise<void>((r) => {
+    answer = r;
+  });
+  await queued.getByRole("button", { name: "Request withdrawal" }).click({ timeout: 30_000 });
+  const row = panel(page, "Transactions")
+    .getByRole("listitem")
+    .filter({ hasText: "Request withdrawal" });
+  await expect(row).toContainText("Waiting for the wallet", { timeout: 30_000 });
+  await visit(page, "Staking");
+  await expect(row).toContainText("Waiting for the wallet");
+  const stake = panel(page, "Stake");
+  await stake.getByLabel("CLSR to stake").fill("10");
+  const button = stake.getByRole("button", { name: "Stake", exact: true });
+  await expect(button).toBeEnabled({ timeout: 45_000 });
+  await button.click();
+  await expect(stake).toContainText("Another action is still open: Request withdrawal.");
+  // Also over the paper pages, which have no live parts.
+  await page.evaluate(() => {
+    history.pushState(null, "", "/paper/nvda");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(panel(page, "Transactions")).toHaveCount(0);
+  await page.goBack();
+  await expect(row).toContainText("Waiting for the wallet", { timeout: 30_000 });
+  expect(prompts()).toBe(1);
+  wallet.hold = null;
+  answer();
+  await confirmed(page, "Request withdrawal");
+  await expect(row).toHaveCount(1);
+  expect(prompts()).toBe(1);
+});
+
+test("an order whose review was closed during the wait is stopped, and the next one goes", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/terminal/spy");
+  await connect(page);
+  const review = reviewOf(page);
+  await order(page, "Buy", SIZE.least);
+  const confirm = review.getByRole("button", { name: "Confirm buy" });
+  await expect(confirm).toBeEnabled();
+  node.isOff = true;
+  await confirm.click();
+  await expect(review).toContainText(BUSY, { timeout: 20_000 });
+  await review.getByRole("button", { name: "Close review" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(stopped(page, "Buy shares")).toHaveCount(1);
+  node.isOff = false;
+  await page.waitForTimeout(6_000);
+  expect(wallet.asked).toEqual([]);
+
+  await order(page, "Sell", SIZE.least);
+  await review.getByRole("button", { name: "Confirm sell" }).click();
+  await confirmed(page, "Sell shares");
+  expect(wallet.asked).toEqual(["eth_sendTransaction"]);
+});
+
+test("another account in the wallet during the wait: nothing is asked for the old one", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/pool");
+  await connect(page);
+  const form = panel(page, "Deposit");
+  const button = await fillDeposit(page);
+  await expect(button).toBeEnabled();
+  node.isOff = true;
+  await button.click();
+  await expect(form).toContainText(BUSY, { timeout: 20_000 });
+  await changeAccount(page, wallet, OTHER);
+  await expect(page.getByRole("button", { name: `Wallet ${OTHER}` })).toBeVisible();
+  node.isOff = false;
+  await expect(form).toContainText(
+    "Stopped, because the account or the network in your wallet has changed.",
+    { timeout: 45_000 },
+  );
+  expect(wallet.asked).toEqual([]);
 });
 
 test("a claim", async ({ page }) => {
