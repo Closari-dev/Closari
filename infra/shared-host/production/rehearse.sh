@@ -50,9 +50,9 @@ views=
 for i in "${!TICKERS[@]}"; do views+=${views:+$',\n'}"    \"${TICKERS[$i]}\": \"${VIEWS[$i]}\""; done
 printf '{\n  "chainId": 8453,\n  "addresses": {\n    "factory": "%s"\n  },\n  "views": {\n%s\n  },\n  "block": 900,\n  "staking": null\n}\n' \
   "$FACTORY" "$views" >"$REPO/contracts/deployments/8453.json"
-# What launch:docs and the commit after it do: core's list gets the views. The switch refuses a checkout with local changes.
+# What launch:docs and the commit after it do: core's list gets the views, here the made-up ones instead of whatever stands there. The switch refuses a checkout with local changes.
 for i in "${!TICKERS[@]}"; do
-  sed -i "0,/view: null/s//view: \"${VIEWS[$i]}\"/" "$REPO/packages/core/src/chain.ts"
+  sed -i -E "/ticker: \"${TICKERS[$i]}\"/,/view:/s/view: (null|\"0x[0-9a-fA-F]{40}\")/view: \"${VIEWS[$i]}\"/" "$REPO/packages/core/src/chain.ts"
 done
 git -C "$REPO" -c user.name=rehearsal -c user.email=rehearsal@example.invalid commit --quiet -am "the views"
 # The real site for Base, as in the runbook, with addresses that nobody serves.

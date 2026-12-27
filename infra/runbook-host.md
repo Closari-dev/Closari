@@ -1,6 +1,6 @@
 # Host runbook
 
-What is done on the server for the launch. **Closari's mainnet is Base (chain 8453), and its coin is USDC**: since 25 December 2026, when nothing had been deployed on Robinhood Chain (4663) yet. The scripts refuse whatever is left of the old chain, and name it. The launch is planned for Wednesday 2026-12-30 or Thursday 2026-12-31, with six stocks (NVDA, TSLA, AMZN, GOOGL, INTC and MSTR) at 2 USDC a market. **"The eve" is the day before the launch day,** as in the launch runbook. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
+What is done on the server for the launch. **Closari's mainnet is Base (chain 8453), and its coin is USDC**: since 25 December 2026, when nothing had been deployed on Robinhood Chain (4663) yet. The scripts refuse whatever is left of the old chain, and name it. The launch day is Monday 2026-12-28, with six stocks (NVDA, TSLA, AMZN, GOOGL, INTC and MSTR) at 2 USDC a market. **"The eve" is the day before the launch day,** as in the launch runbook: Sunday 2026-12-27. The contracts' side is `infra/runbook-launch.md`; the two meet at three points, **A**, **B** and **C**. How the parts work, and why, is in `infra/README.md`, "Mainnet on the shared host". The step numbers are the same there.
 
 New York is UTC-5 on these days. `<host>` is the server as ssh knows it, `<domain>` the site's name. On the server, once for each terminal:
 
@@ -33,13 +33,13 @@ The order is fixed: **the contracts, then the views of the stocks, then the setu
 | Eve, after the deploy, the views and `launch:docs` | from 15:00 | **B.** The commit with `8453.json` and the views, and the site build, come to the host: step 7 | launch → host |
 | Eve, after the money is in the pool | | Steps 8 to 10: the switch | host |
 | Eve, after step 10 | | **C.** `"health":"ok"` lets the launch go on: the guardian resumes listing | host → launch |
-| **Eve 16:00** | **21:00** | The bell. By 16:20 ET six markets are listed: [step 11](#11-the-eve-1600-et-the-opening-listing) | host watches |
+| **Eve 20:00** | **Mon 01:00** | The feeds write again after the weekend. By 20:20 ET six markets are listed: [step 11](#11-the-eve-2000-et-the-opening-listing) | host watches |
 | **08:30** | **13:30** | The last moment to list the launch day | |
 | 09:30 | 14:30 | Trading ends | |
 | 16:05 | 21:05 | The keeper settles: [step 12](#12-the-launch-day) | host watches |
 | 21:30 | 02:30 | The nightly backup | |
 
-**When the launch day is a Monday,** the eve is a Sunday, and the opening listing comes at 20:00 ET, when the feeds write again after the weekend.
+**If the launch moves to another day than a Monday,** the opening listing comes at the bell of the eve, 16:00 ET (21:00 UTC).
 
 ## Before the eve, beside the test network
 
@@ -277,17 +277,17 @@ The user looks at the outside service: both checks are up, with a signal less th
 
 **Point C:** `"health":"ok"` goes to the launch, whose guardian now resumes listing. The user starts the uptime check: `https://<domain>/api/v1/status` contains `"health":"ok"`, asked every minute, or as often as the provider's plan allows (`infra/README.md`, "The check from outside").
 
-### 11. The eve, 16:00 ET: the opening listing
+### 11. The eve, 20:00 ET: the opening listing
 
-16:00 ET is 21:00 UTC. If listing is resumed later, the keeper lists within minutes of that.
+20:00 ET on Sunday is 01:00 UTC on Monday. If listing is resumed later, the keeper lists within minutes of that.
 
     sudo journalctl -u closari-mainnet-keeper -o cat -f | grep -E 'feeds rest|listDay|poolTooSmall|"level":"error"'
 
-*Good:* by 16:20 ET six times "listDay sent", and no alert. Then, from another computer, one market for each stock:
+*Good:* before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and no alert. By 20:20 ET six times "listDay sent". Then, from another computer, one market for each stock:
 
     curl -s 'https://<domain>/api/v1/markets?state=TRADING' | grep -o '"ticker":"[A-Z]*"' | sort | uniq -c      # 1 AMZN, 1 GOOGL, 1 INTC, 1 MSTR, 1 NVDA, 1 TSLA
 
-*When the eve is a Sunday,* at 20:00 ET instead. Before the hour one line "the feeds rest, and the next listing waits for them", then for each stock "listDay retry" with `ReferenceStale` about every ten minutes, and by 20:20 ET the six listings.
+*When the eve is a trading day,* at its bell instead: by 16:20 ET the six listings, without the lines before them.
 
 *Otherwise:* the last moment is 08:30 ET (13:30 UTC) on the launch day. The keeper tries again every ten minutes at the latest, and what it says about the refusal is under [When a step fails](#when-a-step-fails).
 

@@ -189,10 +189,10 @@ E
   mkdir -p "$r/packages/core/src/calendar"
   echo '// days' >"$r/packages/core/src/calendar/left-out.ts"
   echo 'import { leftOut } from "@closari/core";' >"$r/apps/keeper/src/keeper.ts"
-  # As launch:docs leaves it: the views of the record are in core's list.
+  # As launch:docs leaves it: the views of the record are in core's list. The made-up ones take the place of whatever stands there.
   cp "$SRC/../../../packages/core/src/chain.ts" "$r/packages/core/src/chain.ts"
   for i in "${!TICKERS[@]}"; do
-    sed -i -E "/ticker: \"${TICKERS[$i]}\"/,/view:/s/view: null/view: \"${VIEWS[$i]}\"/" "$r/packages/core/src/chain.ts"
+    sed -i -E "/ticker: \"${TICKERS[$i]}\"/,/view:/s/view: (null|\"0x[0-9a-fA-F]{40}\")/view: \"${VIEWS[$i]}\"/" "$r/packages/core/src/chain.ts"
     views+=${views:+$',\n'}"  \"${TICKERS[$i]}\": \"${VIEWS[$i]}\""
   done
   printf '{\n "chainId": 8453,\n "addresses": {"factory": "%s"},\n "views": {\n%s\n },\n "block": 777,\n "transactions": {"factory": "0x%064d"},\n "staking": {"block": 999}\n}\n' \
@@ -354,7 +354,7 @@ cp $D/8453.json $D/4663.json
 prepare_refuses "a record of Robinhood Chain beside it" "no deployment of Robinhood Chain"
 rm $D/4663.json
 checkout
-cp "$SRC/../../../packages/core/src/chain.ts" $CORE
+sed -i -E 's/view: "0x[0-9a-fA-F]{40}"/view: null/' $CORE
 prepare_refuses "core's list without the views" "the record's views are the ones in packages/core/src/chain.ts"
 checkout
 sed -i "s/$VIEW1/0xdddddddddddddddddddddddddddddddddddddddd/" $D/8453.json
@@ -369,6 +369,29 @@ rm /tmp/site-of-old-chain
 echo "NOT READY FOR THE LAUNCH: no reader contract (view) for NVDA" >/tmp/bundle-says
 prepare_refuses "a site build without the views" "that build is for Base, with a view for every stock"
 rm /tmp/bundle-says
+
+# ---- the deployment that is committed, with core's list as it is committed: the pair that the real host gets
+real=$SRC/../../../contracts/deployments/8453.json
+if [ -e "$real" ]; then
+  ready_host
+  cp "$real" $D/8453.json
+  cp "$SRC/../../../packages/core/src/chain.ts" $CORE
+  factory=$(sed -nE 's/^ +"factory": "(0x[0-9a-fA-F]{40})",$/\1/p' "$real")
+  block=$(sed -nE 's/^  "block": ([0-9]+),$/\1/p' "$real")
+  echo "const f='$factory'" >/opt/closari-mainnet/repo/apps/site/dist/assets/a.js
+  run_script prepare-mainnet.sh ''
+  ok "prepare takes the committed deployment" "$CODE"
+  [ -n "$factory" ] && [ "$(grep -lx "FACTORY_ADDRESS=$factory" $E/{indexer,api,keeper}.env | wc -l)" = 3 ]; ok "its factory is in all three files" $?
+  [ -n "$block" ] && [ "$(grep -lx "START_BLOCK=$block" $E/{indexer,keeper}.env | wc -l)" = 2 ]; ok "and its block in two" $?
+  tokens=$(sed -n 's/^TOKENS=//p' $E/keeper.env)
+  [ "$(tr , '\n' <<<"$tokens" | grep -cxE '0x[0-9a-fA-F]{40}')" = ${#TICKERS[@]} ]; ok "TOKENS has one view for each stock of core's list" $?
+  for i in "${!TICKERS[@]}"; do
+    view=$(cut -d, -f$((i + 1)) <<<"$tokens")
+    grep -A4 "ticker: \"${TICKERS[$i]}\"" $CORE | grep -qF "view: \"$view\""; ok "the view of ${TICKERS[$i]} is core's" $?
+  done
+  run_script switch-to-mainnet.sh 8453
+  ok "and the switch goes through with it" "$CODE"
+fi
 
 # ---- on-base.sh, which runs before each unit starts: local files only, and no word from anybody else
 before_start() { # <settings...>
