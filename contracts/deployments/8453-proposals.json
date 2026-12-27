@@ -1,0 +1,25 @@
+[
+  {
+    "id": "0xd25d21ab4ec96c9d309d56d7a091daf9d56832f23a456f6c96891de8c1f03327",
+    "step": "setup",
+    "manifestHash": "0xed8317203dce6d91076e2258ed1621f6cab3be0cc0b15a2be2d4fd2f2d0c5b05",
+    "words": [
+      "1. Proposal 0xd25d21ab4ec96c9d309d56d7a091daf9d56832f23a456f6c96891de8c1f03327, which anybody can execute at once:",
+      "   - Trading calendar: 64 days from 2026-12-28 to 2027-03-31, 0 of them closed, all as this checkout's calendar has them.",
+      "   - NVDA: price feed 0x04689a41629776563E6822F76f2e57D148d28513 (unchanged), tie band 0.5%, volatility 3%, strike step 0.5 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - TSLA: price feed 0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4 (unchanged), tie band 0.5%, volatility 3.8%, strike step 0.5 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - AMZN: price feed 0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295 (unchanged), tie band 0.5%, volatility 1.9%, strike step 0.5 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - GOOGL: price feed 0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2 (unchanged), tie band 0.5%, volatility 1.75%, strike step 0.5 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - INTC: price feed 0xAB657C39bac0D5886250D70849e2E3E008F2EECB (unchanged), tie band 0.5%, volatility 3.5%, strike step 0.1 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - MSTR: price feed 0xB3cE282CD188b35DA0E38D8Bc7d58e33173D202a (unchanged), tie band 0.5%, volatility 5.8%, strike step 0.1 USD, budget per market 2 USDC (above) and 2 USDC (range), listed.",
+      "   - Markets of a day: one strike at the reference price, and no range.",
+      "   - Trading fee: 0.25%, and up to 2.5% more before the halt.",
+      "   - Bounties: 0.02 USDC for settling a close, 0.01 USDC for settling its markets.",
+      "   - Pool limits: at most 5% of the pool for one market and 20% for all open ones; exit fee 0.25%.",
+      "   - Bounty for listing: 0.01 USDC.",
+      "   - The timelock's delay becomes 1 h.",
+      "   - IN ALL: 2 USDC for each market of NVDA, TSLA, AMZN, GOOGL, INTC, MSTR. A day has 6 markets and can cost the pool 12 USDC at most.",
+      "2. Executes proposal 0xd25d21ab4ec96c9d309d56d7a091daf9d56832f23a456f6c96891de8c1f03327."
+    ]
+  }
+]
