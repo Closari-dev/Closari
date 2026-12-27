@@ -354,6 +354,9 @@ test("what the wallet was asked for goes on without its page, and holds back eve
   await expect(row).toContainText("Waiting for the wallet", { timeout: 30_000 });
   await visit(page, "Staking");
   await expect(row).toContainText("Waiting for the wallet");
+  await expect(row).toContainText("Nothing in your wallet? Check its activity, then reload.", {
+    timeout: 75_000,
+  });
   const stake = panel(page, "Stake");
   await stake.getByLabel("CLSR to stake").fill("10");
   const button = stake.getByRole("button", { name: "Stake", exact: true });

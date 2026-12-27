@@ -5,6 +5,7 @@ import {
   createActions,
   LEFT_TEXT,
   otherActionText,
+  SILENT_TEXT,
   WALLET_CHANGED_TEXT,
 } from "../../src/live/tx/actions.ts";
 import type { TxStep } from "../../src/live/tx/send.ts";
@@ -114,6 +115,20 @@ describe("the list of transactions", () => {
     a.pushStep(step({ id: "sent", status: "confirmed", block: 20 }));
     a.clearSteps();
     expect(a.get().steps).toEqual([]);
+  });
+
+  test("a wallet that does not answer: after a while the row says what to do, an answer takes that away", async () => {
+    const a = createActions(20);
+    a.pushStep(step({ id: "silent" }));
+    a.pushStep(step({ id: "quick" }));
+    a.pushStep(step({ id: "quick", status: "sent", hash: "0xab" }));
+    const errors = () => a.get().steps.map((s) => s.error);
+    expect(errors()).toEqual([null, null]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(errors()).toEqual([SILENT_TEXT, null]);
+    expect(a.get().steps[0]?.status).toBe("wallet");
+    a.pushStep(step({ id: "silent", status: "sent", hash: "0xcd" }));
+    expect(errors()).toEqual([null, null]);
   });
 
   test("what is under way stays when the rest is dismissed", () => {

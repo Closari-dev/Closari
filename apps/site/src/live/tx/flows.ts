@@ -808,10 +808,14 @@ export async function signApiKeyLink(
   d: Pick<SendDeps, "wallet" | "account" | "gate"> & { chainId: number },
   keyHash: Hex,
   issuedAt: number,
+  onStep: OnStep,
 ): Promise<Hex> {
   d.gate.ask();
+  const base = { id: stepId("Link the API key"), label: "Link the API key", hash: null };
+  onStep({ ...base, status: "wallet", block: null, error: null });
+  let signature: Hex;
   try {
-    return await d.wallet.signTypedData({
+    signature = await d.wallet.signTypedData({
       account: d.account,
       domain: { name: "Closari API", version: "1", chainId: d.chainId },
       types: {
@@ -825,6 +829,8 @@ export async function signApiKeyLink(
       message: { keyHash, account: d.account, issuedAt: BigInt(issuedAt) },
     });
   } catch (e) {
-    throw toTxError(e, "wallet");
+    throw failStep(onStep, base, toTxError(e, "wallet"));
   }
+  onStep({ ...base, status: "confirmed", block: null, error: null });
+  return signature;
 }

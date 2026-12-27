@@ -8,7 +8,7 @@ function sentence(s: TxStep): string {
   const detail = s.error ? `: ${s.error}` : "";
   switch (s.status) {
     case "wallet":
-      return "Waiting for the wallet";
+      return s.error ? `Waiting for the wallet. ${s.error}` : "Waiting for the wallet";
     case "sent":
       return "Sent, waiting for confirmation";
     case "confirmed":

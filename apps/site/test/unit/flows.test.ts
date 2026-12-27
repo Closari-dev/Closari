@@ -1017,6 +1017,7 @@ describe("before the wallet is asked", () => {
           { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
           SALT,
           1,
+          h.onStep,
         ),
     ];
     for (const run of all) {
@@ -1389,7 +1390,9 @@ describe("signApiKeyLink", () => {
       { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
       keyHash,
       1_700_000_000,
+      h.onStep,
     );
+    expect(h.steps.map((s) => s.status)).toEqual(["wallet", "confirmed"]);
     expect(sig).toBe(SIG);
     expect(h.signs[0]).toEqual({
       account: ACCOUNT,

@@ -45,6 +45,9 @@ export type ActionsState = {
 };
 
 const MAX_STEPS = 8;
+/** A wallet can lose a request, or show it nowhere: after this long without an answer the row says what to do. */
+const SILENT_MS = 60_000;
+export const SILENT_TEXT = "Nothing in your wallet? Check its activity, then reload.";
 /** Under way: it stays in the list. So does what was sent and is not decided, however long that takes (send.ts). */
 export const isOpenStep = (s: TxStep) =>
   s.status === "wallet" || s.status === "sent" || (s.status === "unknown" && s.hash !== null);
@@ -58,7 +61,7 @@ export const otherActionText = (c: Current): string =>
 
 export type Actions = ReturnType<typeof createActions>;
 
-export function createActions() {
+export function createActions(silentMs = SILENT_MS) {
   let state: ActionsState = { steps: [], ownBlock: 0, current: null };
   const subs = new Set<() => void>();
   const set = (patch: Partial<ActionsState>) => {
@@ -73,6 +76,10 @@ export function createActions() {
     const isOld = (_: TxStep, j: number) => j < all.length - MAX_STEPS;
     const steps = all.filter((p, j) => isOpenStep(p) || !isOld(p, j));
     const isNewer = s.status === "confirmed" && s.block !== null && s.block > state.ownBlock;
+    if (s.status === "wallet" && s.error === null)
+      setTimeout(() => {
+        if (state.steps.includes(s)) pushStep({ ...s, error: SILENT_TEXT });
+      }, silentMs);
     set({
       steps,
       ...(isNewer ? { ownBlock: s.block as number } : {}),
