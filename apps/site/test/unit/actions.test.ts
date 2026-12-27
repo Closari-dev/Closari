@@ -5,6 +5,7 @@ import {
   createActions,
   LEFT_TEXT,
   otherActionText,
+  SILENT_TEXT,
   WALLET_CHANGED_TEXT,
 } from "../../src/live/tx/actions.ts";
 import type { TxStep } from "../../src/live/tx/send.ts";
@@ -100,6 +101,36 @@ describe("the lock", () => {
 });
 
 describe("the list of transactions", () => {
+  test("what was sent stays until it is decided, through a dismissal and many others", () => {
+    const a = createActions();
+    a.pushStep(step({ id: "sent", status: "unknown", hash: "0xab" }));
+    // The relay gave no answer: there is no transaction to look for.
+    a.pushStep(step({ id: "relay", status: "unknown" }));
+    a.clearSteps();
+    expect(a.get().steps.map((s) => s.id)).toEqual(["sent"]);
+    for (let i = 0; i < 12; i++) a.pushStep(step({ id: `n${i}`, status: "confirmed", block: i }));
+    expect(a.get().steps.map((s) => s.id)).toEqual([
+      ...["sent", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11"],
+    ]);
+    a.pushStep(step({ id: "sent", status: "confirmed", block: 20 }));
+    a.clearSteps();
+    expect(a.get().steps).toEqual([]);
+  });
+
+  test("a wallet that does not answer: after a while the row says what to do, an answer takes that away", async () => {
+    const a = createActions(20);
+    a.pushStep(step({ id: "silent" }));
+    a.pushStep(step({ id: "quick" }));
+    a.pushStep(step({ id: "quick", status: "sent", hash: "0xab" }));
+    const errors = () => a.get().steps.map((s) => s.error);
+    expect(errors()).toEqual([null, null]);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(errors()).toEqual([SILENT_TEXT, null]);
+    expect(a.get().steps[0]?.status).toBe("wallet");
+    a.pushStep(step({ id: "silent", status: "sent", hash: "0xcd" }));
+    expect(errors()).toEqual([null, null]);
+  });
+
   test("what is under way stays when the rest is dismissed", () => {
     const a = createActions();
     a.pushStep(step({ id: "1", status: "confirmed", block: 7 }));

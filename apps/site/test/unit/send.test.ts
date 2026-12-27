@@ -19,6 +19,7 @@ import {
   decodeRevert,
   ERROR_TEXT,
   NO_GAS_TEXT,
+  REPLACED_TEXT,
   SENT_TEXT,
   sendCall,
   TxError,
@@ -247,6 +248,59 @@ describe("sendCall", () => {
       kind: "revert",
     });
     expect(steps.map((x) => x.status)).toEqual(["wallet", "sent", "reverted"]);
+  });
+});
+
+describe("a transaction whose wait is over", () => {
+  /** The node after the wait: `receipts` are its answers about the receipt, null for "not found". */
+  const after = (receipts: (null | "success" | "reverted")[], used = [0]) => {
+    const s = stubs({ waitFails: true });
+    let asked = 0;
+    let counted = 0;
+    const reader = {
+      ...s.d.reader,
+      getTransactionReceipt: async () => {
+        const status = receipts[Math.min(asked++, receipts.length - 1)];
+        if (!status) throw new Error("not found");
+        return { status, blockNumber: 9n, transactionHash: HASH, to: MARKET };
+      },
+      getTransaction: async () => ({ from: ACCOUNT, nonce: 4 }),
+      getTransactionCount: async () => used[Math.min(counted++, used.length - 1)],
+    } as unknown as PublicClient;
+    const steps: TxStep[] = [];
+    const wait = waitForHash({ reader }, HASH, "Deposit", (x) => steps.push({ ...x }), {
+      followMs: 5,
+    }).catch((e) => e);
+    return { steps, wait, asked: () => asked };
+  };
+  const until = async (is: () => boolean) => {
+    for (let i = 0; i < 200 && !is(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(is()).toBe(true);
+  };
+
+  test("is asked for further, and its row says in the end what became of it", async () => {
+    for (const [answer, status] of [
+      ["success", "confirmed"],
+      ["reverted", "reverted"],
+    ] as const) {
+      const t = after([null, null, answer]);
+      expect(await t.wait).toMatchObject({ kind: "network", hash: HASH });
+      expect(t.steps.map((s) => s.status)).toEqual(["sent", "unknown"]);
+      await until(() => t.steps.length === 3);
+      expect(t.steps[2]).toMatchObject({ status, block: 9, id: t.steps[0]?.id });
+      // Nothing is asked after that.
+      const n = t.asked();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(t.asked()).toBe(n);
+    }
+  });
+
+  test("was replaced by another one: said after a second look", async () => {
+    const t = after([null], [4, 5, 4, 5, 5]);
+    await t.wait;
+    await until(() => t.steps.length === 3);
+    expect(t.steps[2]).toMatchObject({ status: "failed", error: REPLACED_TEXT });
+    expect(t.asked()).toBe(5);
   });
 });
 

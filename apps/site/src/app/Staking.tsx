@@ -359,7 +359,7 @@ function ApiKeys() {
               className="ticket-cta"
               disabled={link.busy}
               onClick={() =>
-                void link.run("Link the API key", async (d) => {
+                void link.run("Link the API key", async (d, onStep) => {
                   const keyHash = await apiKeyHash(key.key);
                   const block = await d.reader.getBlock({ blockTag: "latest" });
                   const issuedAt = Number(block.timestamp);
@@ -367,6 +367,7 @@ function ApiKeys() {
                     { wallet: d.wallet, account: d.account, gate: d.gate, chainId: cfg.chainId },
                     keyHash,
                     issuedAt,
+                    onStep,
                   );
                   const res = await d.api.linkKey(key.key, {
                     account: d.account,

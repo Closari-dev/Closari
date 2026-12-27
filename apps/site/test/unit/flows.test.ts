@@ -41,7 +41,7 @@ import {
 } from "../../src/live/tx/flows.ts";
 import { GuardError, intentFromApi, intentHash } from "../../src/live/tx/guard.ts";
 import { deadlineFor, maxTotalFor, minNetFor, minOut } from "../../src/live/tx/order.ts";
-import { type TxStep, UNKNOWN_TEXT } from "../../src/live/tx/send.ts";
+import { SLOW_TEXT, type TxStep, UNKNOWN_TEXT } from "../../src/live/tx/send.ts";
 
 const A = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const ACCOUNT = getAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
@@ -996,6 +996,35 @@ describe("before the wallet is asked", () => {
     });
   }
 
+  for (const c of cases)
+    test(`${c.name} that never gets ready in time: stopped after five more rounds, with a clear text`, async () => {
+      const h = harness({ answers: { allowance: MAX_TOTAL } });
+      const start = Date.now();
+      let n = 0;
+      // Every round's last read takes 11 seconds.
+      const { readContract, simulateContract } = h.d.reader;
+      const slow = () => setSystemTime(start + ++n * 11_000);
+      if (c.slow === "simulateContract")
+        h.d.reader.simulateContract = (async (x: never) => {
+          slow();
+          return simulateContract(x);
+        }) as never;
+      else
+        h.d.reader.readContract = (async (x: { functionName: string }) => {
+          if (x.functionName === c.quote || x.functionName === c.slow) slow();
+          return readContract(x as never);
+        }) as never;
+      try {
+        setSystemTime(start);
+        await expect(c.run(h)).rejects.toMatchObject({ kind: "network", message: SLOW_TEXT });
+      } finally {
+        setSystemTime();
+      }
+      // The first round, five more, and for a call from the wallet the read that asks for a seventh.
+      expect(h.reads.filter((x) => x.functionName === c.quote).length).toBeLessThanOrEqual(7);
+      expect([...h.writes, ...h.signs]).toEqual([]);
+    });
+
   test("every action passes the gate first: when it stops, nothing is sent or signed", async () => {
     const answers = {
       ...{ allowance: 0n, claimable: 1n, owedWithdrawal: 1n, DOMAIN_SEPARATOR },
@@ -1017,6 +1046,7 @@ describe("before the wallet is asked", () => {
           { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
           SALT,
           1,
+          h.onStep,
         ),
     ];
     for (const run of all) {
@@ -1389,7 +1419,9 @@ describe("signApiKeyLink", () => {
       { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
       keyHash,
       1_700_000_000,
+      h.onStep,
     );
+    expect(h.steps.map((s) => s.status)).toEqual(["wallet", "confirmed"]);
     expect(sig).toBe(SIG);
     expect(h.signs[0]).toEqual({
       account: ACCOUNT,

@@ -188,6 +188,10 @@ export const UNKNOWN_TEXT = "Not confirmed yet. Check the transaction before try
 export const SENT_TEXT =
   "Sent, waiting for confirmation. Open the transaction to see whether it went through before you try again.";
 export const NO_GAS_TEXT = "Not enough ETH for the network fee.";
+/** How often a trade is made anew because the reads before it took too long. */
+export const MAX_ROUNDS = 5;
+export const SLOW_TEXT =
+  "The network answers too slowly now, so this was stopped before your wallet was asked for it. Try again in a moment.";
 /** The nodes gave no answer, however often they were asked. */
 export const NO_ANSWER_TEXT = "The network could not be reached. Try again.";
 
@@ -276,10 +280,51 @@ async function receiptOf(
   }
 }
 
+/** How often a transaction is asked for after the wait for it is over. */
+const FOLLOW_MS = 15_000;
+export const REPLACED_TEXT = "Another transaction from this account took its place.";
+
+/**
+ * Goes on asking about a transaction whose wait ended without an answer, until `settle` can say what became of it, or its
+ * account has used its nonce for another one. The row in the list stays until then; a reload of the page ends this.
+ */
+async function follow(
+  reader: PublicClient,
+  hash: Hex,
+  settle: (receipt: TransactionReceipt) => Promise<unknown>,
+  onReplaced: () => void,
+  everyMs: number,
+): Promise<void> {
+  let own: { from: Address; nonce: number } | undefined;
+  // Two nodes can answer, and one can be behind: only a second look says that the place is taken.
+  let taken = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    try {
+      await settle(await reader.getTransactionReceipt({ hash }));
+      return;
+    } catch (e) {
+      // Decided, and not in its favour. With a hash it is still open: the receipt could not be checked.
+      if (e instanceof TxError && e.hash === null) return;
+    }
+    try {
+      const { from, nonce } = own ?? (await reader.getTransaction({ hash }));
+      own = { from, nonce };
+      const used = await reader.getTransactionCount({ address: from, blockTag: "latest" });
+      taken = used > nonce ? taken + 1 : 0;
+      if (taken < 2) continue;
+      onReplaced();
+      return;
+    } catch {
+      // not known there, or no answer: asked again
+    }
+  }
+}
+
 /**
  * Waits on the site's own RPC. A reverted receipt, one sent to another contract than `to`, or one
  * `verify` rejects, throws. A wait that times out or loses the network is "unknown", never "failed":
- * the transaction may still be mined.
+ * the transaction may still be mined, and `onStep` hears of it when it is.
  */
 export async function waitForHash(
   d: Pick<SendDeps, "reader">,
@@ -291,17 +336,44 @@ export async function waitForHash(
     to?: Address;
     verify?: (receipt: TransactionReceipt) => Promise<void>;
     wait?: Wait;
+    followMs?: number;
   } = {},
 ): Promise<TransactionReceipt> {
   const base = { id: opts.id ?? stepId(label), label, hash };
   onStep({ ...base, status: "sent", block: null, error: null });
+  const settle = (receipt: TransactionReceipt) => settleReceipt(receipt, base, onStep, opts);
+  const goOn = () =>
+    void follow(
+      d.reader,
+      hash,
+      settle,
+      () => onStep({ ...base, status: "failed", block: null, error: REPLACED_TEXT }),
+      opts.followMs ?? FOLLOW_MS,
+    );
   let receipt: TransactionReceipt;
   try {
     receipt = await receiptOf(d.reader, hash, opts.wait ?? WAIT);
   } catch {
     onStep({ ...base, status: "unknown", block: null, error: SENT_TEXT });
+    goOn();
     throw new TxError("network", null, SENT_TEXT, hash);
   }
+  try {
+    return await settle(receipt);
+  } catch (e) {
+    if (e instanceof TxError && e.hash !== null) goOn();
+    throw e;
+  }
+}
+
+/** What the receipt says, for the row and the caller. A TxError with a hash: it could not be checked, and is still open. */
+async function settleReceipt(
+  receipt: TransactionReceipt,
+  base: Pick<TxStep, "id" | "label"> & { hash: Hex },
+  onStep: (s: TxStep) => void,
+  opts: { to?: Address; verify?: (receipt: TransactionReceipt) => Promise<void> },
+): Promise<TransactionReceipt> {
+  const { hash } = base;
   const block = Number(receipt.blockNumber);
   if (receipt.status !== "success") {
     const text = "The transaction reverted on chain.";
@@ -363,7 +435,12 @@ export async function sendCall(
     }
   };
   let { req, estimate } = await prepare(call);
-  for (let c = await renew?.(); c; c = await renew?.()) ({ req, estimate } = await prepare(c));
+  let rounds = 0;
+  for (let c = await renew?.(); c; c = await renew?.()) {
+    if (++rounds > MAX_ROUNDS)
+      throw failStep(onStep, base, new TxError("network", null, SLOW_TEXT));
+    ({ req, estimate } = await prepare(c));
+  }
   d.gate.ask();
   onStep({ ...base, status: "wallet", block: null, error: null });
   let hash: Hex;

@@ -76,7 +76,7 @@ const IDLE: Phase = { kind: "idle" };
 function stepText(s: TxStep): string {
   switch (s.status) {
     case "wallet":
-      return "waiting for the wallet";
+      return s.error ? `waiting for the wallet. ${s.error}` : "waiting for the wallet";
     case "sent":
       return "sent, waiting for confirmation";
     case "confirmed":
@@ -575,7 +575,7 @@ export default function ReviewDialog({
       <p className="live-desk-path">{path}</p>
       {step && (
         <p className="live-desk-step" role="status">
-          {step.label}: {stepText(step)}
+          {step.label}: {stepText(live.steps?.find((s) => s.id === step.id) ?? step)}
         </p>
       )}
       {running && live.isPutOff && (
