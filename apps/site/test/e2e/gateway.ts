@@ -17,6 +17,9 @@ export async function startGateway(chain: Chain, factory: Address) {
     TESTNET_PORT: String(GATEWAY_PORT),
     SITE_ORIGINS: "http://127.0.0.1:18703",
     FAUCET_PRIVATE_KEY: key,
+    // All the specs are one visitor here, one page after another: a real one's 600 a minute would run out in the middle of a
+    // spec that has nothing to do with it. What the site does with a refusal is waits.spec.ts.
+    RPC_PER_MINUTE: "6000",
   });
   const deps = await openTestnet(cfg, {
     log: (level, msg, fields) => {
