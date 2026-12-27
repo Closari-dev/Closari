@@ -45,8 +45,9 @@ export type ActionsState = {
 };
 
 const MAX_STEPS = 8;
-/** Under way: it stays in the list. */
-export const isOpenStep = (s: TxStep) => s.status === "wallet" || s.status === "sent";
+/** Under way: it stays in the list. So does what was sent and is not decided, however long that takes (send.ts). */
+export const isOpenStep = (s: TxStep) =>
+  s.status === "wallet" || s.status === "sent" || (s.status === "unknown" && s.hash !== null);
 
 export const otherActionText = (c: Current): string =>
   `Another action is still open: ${c.label}. ${
@@ -68,10 +69,12 @@ export function createActions() {
 
   const pushStep = (s: TxStep) => {
     const i = state.steps.findIndex((p) => p.id === s.id);
-    const steps = i < 0 ? [...state.steps, s] : state.steps.map((p, j) => (j === i ? s : p));
+    const all = i < 0 ? [...state.steps, s] : state.steps.map((p, j) => (j === i ? s : p));
+    const isOld = (_: TxStep, j: number) => j < all.length - MAX_STEPS;
+    const steps = all.filter((p, j) => isOpenStep(p) || !isOld(p, j));
     const isNewer = s.status === "confirmed" && s.block !== null && s.block > state.ownBlock;
     set({
-      steps: steps.slice(-MAX_STEPS),
+      steps,
       ...(isNewer ? { ownBlock: s.block as number } : {}),
     });
   };

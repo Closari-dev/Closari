@@ -100,6 +100,22 @@ describe("the lock", () => {
 });
 
 describe("the list of transactions", () => {
+  test("what was sent stays until it is decided, through a dismissal and many others", () => {
+    const a = createActions();
+    a.pushStep(step({ id: "sent", status: "unknown", hash: "0xab" }));
+    // The relay gave no answer: there is no transaction to look for.
+    a.pushStep(step({ id: "relay", status: "unknown" }));
+    a.clearSteps();
+    expect(a.get().steps.map((s) => s.id)).toEqual(["sent"]);
+    for (let i = 0; i < 12; i++) a.pushStep(step({ id: `n${i}`, status: "confirmed", block: i }));
+    expect(a.get().steps.map((s) => s.id)).toEqual([
+      ...["sent", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n11"],
+    ]);
+    a.pushStep(step({ id: "sent", status: "confirmed", block: 20 }));
+    a.clearSteps();
+    expect(a.get().steps).toEqual([]);
+  });
+
   test("what is under way stays when the rest is dismissed", () => {
     const a = createActions();
     a.pushStep(step({ id: "1", status: "confirmed", block: 7 }));
