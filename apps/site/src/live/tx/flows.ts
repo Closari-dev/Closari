@@ -7,7 +7,6 @@ import {
   parseEventLogs,
   parseSignature,
   type TransactionReceipt,
-  type WalletClient,
 } from "viem";
 import { type ApiClient, ApiError } from "../api/client.ts";
 import type { BuildResponse } from "../api/types.ts";
@@ -306,12 +305,17 @@ function signedFrom(b: BuildResponse, s: Signable, signature: Hex): SignedBuy {
   };
 }
 
+/** What the wallet is asked to sign for a trade is at most this old: every read before it can have waited for a node. */
+export const FRESH_MS = 10_000;
+
+type Built = { b: BuildResponse; order: Order; isFresh: () => boolean };
+
 async function relayBuy(
   d: FlowDeps,
-  first: BuildResponse,
-  firstOrder: Order,
+  first: Built,
   isMarket: boolean,
-  rebuild: (deadline: bigint) => Promise<BuildResponse>,
+  /** Price, halt and deadline read again, and the order built again with them. */
+  rebuild: (mode: "auto" | "permit2") => Promise<Built>,
   onStep: OnStep,
 ): Promise<{ path: "relay"; hash: Hex }> {
   const usdgDomainSeparator = await d.reader.readContract({
@@ -319,7 +323,7 @@ async function relayBuy(
     abi: domainSeparatorAbi,
     functionName: "DOMAIN_SEPARATOR",
   });
-  const facts = await withMarketFacts(d.reader, d.contracts, firstOrder.market);
+  const facts = await withMarketFacts(d.reader, d.contracts, first.order.market);
   const guardFacts = {
     chainId: d.cfg.chainId,
     usdg: d.contracts.usdg,
@@ -328,28 +332,30 @@ async function relayBuy(
     witnessTypeString: facts.witnessTypeString,
     isMarket,
   };
-  let b = first;
-  let order = firstOrder;
-  let typed = checkBuild(order, b, guardFacts);
-  if (typed === null) throw new GuardError("typed.present", "The order has nothing to sign.");
-  if (b.mode === "permit2") {
-    const approved = await ensureAllowance(
-      d,
-      d.contracts.usdg,
-      facts.permit2 as Address,
-      BigInt(b.intent.maxTotal),
-      onStep,
-    );
-    // The approval took wallet time and the signed deadline is fixed in the typed data: nothing is
-    // signed yet, so build again from the latest block time (capped at haltTs - 1) and check it again.
-    if (approved) {
-      const deadline = deadlineAt((await latest(d)).ts, order.haltTs);
-      order = { ...order, deadline };
-      b = await rebuild(deadline);
-      typed = checkBuild(order, b, guardFacts);
-      if (typed === null) throw new GuardError("typed.present", "The order has nothing to sign.");
+  let built = first;
+  let typed: Signable;
+  let hasAllowance = false;
+  // The approval takes wallet time, a read can wait for a node, and the signed deadline is fixed in the typed data: nothing
+  // is signed yet, so an order that has become old is built again, from the price and the block time of then.
+  for (;;) {
+    const { b, order } = built;
+    const signable = checkBuild(order, b, guardFacts);
+    if (signable === null) throw new GuardError("typed.present", "The order has nothing to sign.");
+    typed = signable;
+    let approved = false;
+    if (b.mode === "permit2" && !hasAllowance) {
+      const { usdg } = d.contracts;
+      const most = BigInt(b.intent.maxTotal);
+      approved = await ensureAllowance(d, usdg, facts.permit2 as Address, most, onStep);
+      hasAllowance = true;
     }
+    if (!approved && built.isFresh()) break;
+    d.gate.check();
+    built = await rebuild(b.mode === "permit2" ? "permit2" : "auto");
   }
+  const { b, order } = built;
+  // From here to the relay's answer the action is not cut off: whoever has signed has decided.
+  d.gate.ask();
   const base = { id: stepId("Sign the order"), label: "Sign the order", hash: null };
   onStep({ ...base, status: "wallet", block: null, error: null });
   let signature: Hex;
@@ -357,6 +363,7 @@ async function relayBuy(
     // Exactly the object checkBuild checked.
     signature = await d.wallet.signTypedData({ account: d.account, ...typed } as never);
   } catch (e) {
+    d.gate.decided();
     throw failStep(onStep, base, toTxError(e, "wallet"));
   }
   const signed = signedFrom(b, typed, signature);
@@ -402,27 +409,8 @@ export async function buy(
 ): Promise<{ path: "relay" | "direct"; hash: Hex }> {
   const slippage = requireSlippage(i.slippageBps);
   const isMarket = await requireShown(d, i, "buy");
-  const block = await latest(d);
-  const [gross, fee] = await d.reader.readContract({
-    address: i.market,
-    abi: lMSRMarketAbi,
-    functionName: "quoteBuy",
-    args: [i.outcome, i.shares, d.account],
-    blockNumber: block.number,
-  });
   const maxTotal = maxTotalFor(i.quotedTotal, slippage);
-  checkQuoteBound("buy", gross + fee, maxTotal);
-  let deadline = deadlineAt(block.ts, i.haltTs);
-  const order: Order = {
-    market: i.market,
-    owner: d.account,
-    outcome: i.outcome,
-    shares: i.shares,
-    maxTotal,
-    deadline,
-    haltTs: i.haltTs,
-    builder: d.cfg.builder,
-  };
+  let now = await priceNow(d, "buy", i, maxTotal);
 
   // A contract account or an EIP-7702 delegated account has code: the relay refuses it (B41), so
   // skip the signed path entirely. Nothing is built for signing and nothing is signed.
@@ -433,49 +421,94 @@ export async function buy(
   }
 
   if (relay) {
-    const request = (dl: bigint, mode: "auto" | "permit2") =>
-      d.api.build({
-        market: i.market,
-        owner: d.account,
-        outcome: i.outcome,
+    const build = async (n: PriceNow, mode: "auto" | "permit2"): Promise<Built> => {
+      const { deadline, isFresh } = n;
+      const { market, outcome, shares, haltTs } = i;
+      const { builder } = d.cfg;
+      const both = { market, owner: d.account, outcome, builder };
+      const { data } = await d.api.build({
+        ...both,
         side: "buy",
-        shares: i.shares.toString(),
+        shares: shares.toString(),
         maxTotal: maxTotal.toString(),
-        deadline: Number(dl),
-        builder: d.cfg.builder,
+        deadline: Number(deadline),
         mode,
       });
-    let b: BuildResponse | null = null;
+      return { b: data, order: { ...both, shares, maxTotal, deadline, haltTs }, isFresh };
+    };
+    let built: Built | null = null;
     try {
-      b = (await request(deadline, "auto")).data;
+      built = await build(now, "auto");
     } catch (e) {
       // Build-time answers only: nothing is signed yet, so the direct path is safe.
       if (!(e instanceof ApiError && FALLBACK.has(e.code))) throw e;
     }
-    if (b !== null && (b.mode === "eip3009" || b.mode === "permit2")) {
-      const rebuild = async (dl: bigint) => (await request(dl, "permit2")).data;
-      return relayBuy(d, b, order, isMarket, rebuild, onStep);
+    if (built !== null && (built.b.mode === "eip3009" || built.b.mode === "permit2")) {
+      const rebuild = async (mode: "auto" | "permit2") =>
+        build(await priceNow(d, "buy", i, maxTotal), mode);
+      return relayBuy(d, built, isMarket, rebuild, onStep);
     }
-    // Falling back after a round trip to the API: re-read chain time for the direct deadline.
-    deadline = deadlineAt((await latest(d)).ts, i.haltTs);
+    // Falling back after a round trip to the API: price and chain time are read again for the direct order.
+    now = await priceNow(d, "buy", i, maxTotal);
   }
 
-  // An approval takes wallet time: the deadline is recomputed from the latest block (capped at haltTs - 1).
-  if (await ensureAllowance(d, d.contracts.usdg, i.market, maxTotal, onStep)) {
-    deadline = deadlineAt((await latest(d)).ts, i.haltTs);
-  }
-  const hash = await send(
-    d,
-    {
-      address: i.market,
-      abi: lMSRMarketAbi,
-      functionName: "buy",
-      args: [i.outcome, i.shares, maxTotal, deadline, d.cfg.builder],
-    },
-    "Buy shares",
-    onStep,
-  );
+  // An approval takes wallet time: the price, the halt and the deadline are read again.
+  if (await ensureAllowance(d, d.contracts.usdg, i.market, maxTotal, onStep))
+    now = await priceNow(d, "buy", i, maxTotal);
+  const hash = await sendFresh(d, "buy", i, maxTotal, now, "Buy shares", onStep);
   return { path: "direct", hash };
+}
+
+type PriceNow = { deadline: bigint; isFresh: () => boolean };
+
+/** The order's price at the latest block, held against `bound` (the limit that the review showed), and the deadline from the
+ *  same block. Throws when the price is past the limit or trading has ended. */
+async function priceNow(
+  d: FlowDeps,
+  side: "buy" | "sell",
+  i: Pick<BuyInput, "market" | "outcome" | "shares" | "haltTs">,
+  bound: bigint,
+): Promise<PriceNow> {
+  const block = await latest(d);
+  const at = Date.now();
+  const [gross, fee] = await d.reader.readContract({
+    address: i.market,
+    abi: lMSRMarketAbi,
+    functionName: side === "buy" ? "quoteBuy" : "quoteSell",
+    args: [i.outcome, i.shares, d.account],
+    blockNumber: block.number,
+  });
+  checkQuoteBound(side, side === "buy" ? gross + fee : gross - fee, bound);
+  return {
+    deadline: deadlineAt(block.ts, i.haltTs),
+    isFresh: () => Date.now() - at <= FRESH_MS,
+  };
+}
+
+/** Sends the trade from the wallet. When preparing it took long, price, halt and deadline are read again before the wallet
+ *  opens. */
+async function sendFresh(
+  d: FlowDeps,
+  side: "buy" | "sell",
+  i: Pick<BuyInput, "market" | "outcome" | "shares" | "haltTs">,
+  bound: bigint,
+  first: PriceNow,
+  label: string,
+  onStep: OnStep,
+): Promise<Hex> {
+  let now = first;
+  const call = (): Call => ({
+    address: i.market,
+    abi: lMSRMarketAbi,
+    functionName: side,
+    args: [i.outcome, i.shares, bound, now.deadline, d.cfg.builder],
+  });
+  const renew = async () => {
+    if (now.isFresh()) return null;
+    now = await priceNow(d, side, i, bound);
+    return call();
+  };
+  return (await sendCall(d, call(), label, onStep, renew)).transactionHash;
 }
 
 /**
@@ -512,13 +545,18 @@ export async function sendSignedBuy(d: FlowDeps, signed: SignedBuy, onStep: OnSt
     throw new GuardError("intent.owner", "This signed order belongs to another account.");
   }
   await requireMarket(d, t.market);
-  const block = await latest(d);
-  if (BigInt(block.ts) >= signed.deadline) {
-    throw new GuardError(
-      "intent.deadline",
-      "This signed order has expired. Start again from a fresh quote.",
-    );
-  }
+  let at = 0;
+  const requireValid = async () => {
+    const block = await latest(d);
+    at = Date.now();
+    if (BigInt(block.ts) >= signed.deadline) {
+      throw new GuardError(
+        "intent.deadline",
+        "This signed order has expired. Start again from a fresh quote.",
+      );
+    }
+  };
+  await requireValid();
   const tuple = {
     market: t.market,
     owner: t.owner,
@@ -549,34 +587,20 @@ export async function sendSignedBuy(d: FlowDeps, signed: SignedBuy, onStep: OnSt
       args: [tuple, signed.permit, signed.signature],
     };
   }
-  return send(d, call, "Buy shares", onStep);
+  const renew = async () => {
+    if (Date.now() - at <= FRESH_MS) return null;
+    await requireValid();
+    return call;
+  };
+  return (await sendCall(d, call, "Buy shares", onStep, renew)).transactionHash;
 }
 
 /** Spec §6.3: on-chain re-quote, minNet, then a direct sell. */
 export async function sell(d: FlowDeps, i: SellInput, onStep: OnStep): Promise<Hex> {
   await requireShown(d, i, "sell");
-  const block = await latest(d);
-  const [gross, fee] = await d.reader.readContract({
-    address: i.market,
-    abi: lMSRMarketAbi,
-    functionName: "quoteSell",
-    args: [i.outcome, i.shares, d.account],
-    blockNumber: block.number,
-  });
   const minNet = minNetFor(i.quotedNet, requireSlippage(i.slippageBps));
-  checkQuoteBound("sell", gross - fee, minNet);
-  const deadline = deadlineAt(block.ts, i.haltTs);
-  return send(
-    d,
-    {
-      address: i.market,
-      abi: lMSRMarketAbi,
-      functionName: "sell",
-      args: [i.outcome, i.shares, minNet, deadline, d.cfg.builder],
-    },
-    "Sell shares",
-    onStep,
-  );
+  const now = await priceNow(d, "sell", i, minNet);
+  return sendFresh(d, "sell", i, minNet, now, "Sell shares", onStep);
 }
 
 /** One claim(account) per market, skipping markets whose on-chain claimable(account) is 0. */
@@ -781,10 +805,11 @@ export function claimBuilder(d: FlowDeps, markets: Address[], onStep: OnStep): P
 
 /** Spec §8.3 (B30): ClosariApiKey(bytes32 keyHash, address account, uint64 issuedAt). */
 export async function signApiKeyLink(
-  d: { wallet: WalletClient; account: Address; chainId: number },
+  d: Pick<SendDeps, "wallet" | "account" | "gate"> & { chainId: number },
   keyHash: Hex,
   issuedAt: number,
 ): Promise<Hex> {
+  d.gate.ask();
   try {
     return await d.wallet.signTypedData({
       account: d.account,

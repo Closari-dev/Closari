@@ -206,7 +206,7 @@ function StakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
         outcome={act.outcome}
         onSubmit={() => {
           if (amount === null) return;
-          void act.run(async (d, onStep) => {
+          void act.run("Stake", async (d, onStep) => {
             requireAllowed(geo, "stake");
             const credited = await stake(d, amount, onStep);
             setRaw("");
@@ -269,7 +269,7 @@ function UnstakeForm({ mine, reload }: { mine: Mine | null; reload(): void }) {
         outcome={act.outcome}
         onSubmit={() => {
           if (amount === null) return;
-          void act.run(async (d, onStep) => {
+          void act.run("Unstake", async (d, onStep) => {
             await unstake(d, amount, onStep);
             setRaw("");
             return unstakedText(amount);
@@ -359,12 +359,12 @@ function ApiKeys() {
               className="ticket-cta"
               disabled={link.busy}
               onClick={() =>
-                void link.run(async (d) => {
+                void link.run("Link the API key", async (d) => {
                   const keyHash = await apiKeyHash(key.key);
                   const block = await d.reader.getBlock({ blockTag: "latest" });
                   const issuedAt = Number(block.timestamp);
                   const signature = await signApiKeyLink(
-                    { wallet: d.wallet, account: d.account, chainId: cfg.chainId },
+                    { wallet: d.wallet, account: d.account, gate: d.gate, chainId: cfg.chainId },
                     keyHash,
                     issuedAt,
                   );

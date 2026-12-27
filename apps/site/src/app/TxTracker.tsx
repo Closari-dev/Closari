@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { isTxHash } from "../live/format.ts";
+import { isOpenStep } from "../live/tx/actions.ts";
 import { SENT_TEXT, type TxStep, UNKNOWN_TEXT } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 
@@ -18,6 +19,8 @@ function sentence(s: TxStep): string {
       return "Cancelled in the wallet";
     case "failed":
       return `Failed${detail}`;
+    case "stopped":
+      return s.error ?? "Stopped";
     case "unknown":
       return s.hash ? SENT_TEXT : UNKNOWN_TEXT;
   }
@@ -65,9 +68,11 @@ export default function TxTracker() {
         <section ref={panel} className="live-tx-panel" aria-label="Transactions">
           <div className="live-tx-top">
             <p className="eyebrow">Transactions</p>
-            <button type="button" className="bracket" onClick={clearSteps}>
-              <span>Dismiss</span>
-            </button>
+            {!steps.every(isOpenStep) && (
+              <button type="button" className="bracket" onClick={clearSteps}>
+                <span>Dismiss</span>
+              </button>
+            )}
           </div>
           <ol>
             {steps.map((s) => (

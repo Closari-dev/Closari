@@ -121,7 +121,7 @@ export function Claims({
   // nothing; NetworkGuard below says why.
   const waits = act.busy || contracts === null;
   const send = (list: Address[], what: string) =>
-    void act.run(async (d, onStep) => {
+    void act.run("Claim payout", async (d, onStep) => {
       const hashes = await claim(d, list, onStep);
       if (hashes.length === 0) return "Nothing is claimable on chain right now.";
       return hashes.length === 1 ? `Claim sent for ${what}.` : `${hashes.length} claims sent.`;
@@ -293,7 +293,7 @@ export function Builder({
             className="ticket-cta"
             disabled={act.busy || markets.length === 0}
             onClick={() =>
-              void act.run(async (d, onStep) => {
+              void act.run("Claim builder rebates", async (d, onStep) => {
                 await claimBuilder(d, markets, onStep);
                 return "Builder rebate claim sent.";
               })

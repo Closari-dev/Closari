@@ -11,8 +11,8 @@ import {
   INTENT_POLL_MS,
   type IntentAnswer,
   intentAnswer,
+  maybeSubmitted,
   NODE_BUSY,
-  notReadyText,
   PAST_LIMIT,
   pastLimit,
   priceAfter,
@@ -34,7 +34,9 @@ import { etTime, formatShares, formatUsdg, isTxHash, wadToCents } from "../live/
 import { requireAllowed } from "../live/geo.ts";
 import type { MarketView } from "../live/markets.ts";
 import { moveWarning } from "../live/size.ts";
-import { buy, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
+import type { Action } from "../live/tx/actions.ts";
+import { buy, type FlowDeps, proveRelayFill, sell, sendSignedBuy } from "../live/tx/flows.ts";
+import { DEADLINE_SECONDS } from "../live/tx/order.ts";
 import { SENT_TEXT, type TxStep } from "../live/tx/send.ts";
 import { Icon } from "../shared.jsx";
 import { OTHER_VOIDS, TIE_PAST, TIE_RULE, VOID_PAYS } from "../voids.js";
@@ -123,9 +125,10 @@ export default function ReviewDialog({
   onStale(): void;
 }) {
   const live = useLive();
-  const { api, cfg, contracts, flowDeps, geo, patient, pushStep, reader, status, wallet } = live;
+  const { api, cfg, contracts, startAction, geo, patient, pushStep, reader, status, wallet } = live;
   const modal = useRef<HTMLDialogElement | null>(null);
-  const inFlight = useRef(false);
+  /** This review's action; null when it has none, also after the review was closed over it. */
+  const mine = useRef<Action | null>(null);
   const [running, setRunning] = useState(false);
   const [step, setStep] = useState<TxStep | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +141,8 @@ export default function ReviewDialog({
   const [proof, setProof] = useState<{ phase: Phase; hash: Hex; result: FillProof } | null>(null);
   const proofStarted = useRef<{ phase: Phase; hash: Hex } | null>(null);
   // The quote asked for when this review opened; null when it did not come.
+  // Bumped when the order found the price past the limit: the review then shows the new one.
+  const [requote, setRequote] = useState(0);
   const [fresh, setFresh] = useState<{ item: ReviewItem; q: Quote | null } | null>(null);
   // The flow asks the same again before it sends (flows.ts); this is for the line that says how the order goes.
   const [hasCode, setHasCode] = useState(false);
@@ -164,23 +169,33 @@ export default function ReviewDialog({
     setAnswer(null);
     setSpent(null);
     setProof(null);
+    setRunning(false);
     proofStarted.current = null;
     const el = modal.current;
     if (!el) return;
     if (item && !el.open) el.showModal();
     else if (!item && el.open) el.close();
   }, [item]);
+  // An action that has not asked the wallet yet ends with its review; one that has goes on without it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `item` is the review
+  useEffect(
+    () => () => {
+      mine.current?.leave();
+      mine.current = null;
+    },
+    [item],
+  );
 
   // The prices of this moment, for the numbers on the review. The limit stays the ticket's, and the order asks the chain
   // for the price once more, so nothing waits for this.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per review
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per review, and when the order was refused for its price
   useEffect(() => {
     if (!item) return;
     let alive = true;
     const { r, view } = item;
     const account = wallet.status === "connected" ? wallet.account : null;
     const show = (q: Quote | null) => {
-      if (alive && !inFlight.current) setFresh({ item, q });
+      if (alive && !mine.current) setFresh({ item, q });
     };
     api.quote(view.address, quoteRequest({ ...r, account })).then(
       (a) => show(a.data),
@@ -189,22 +204,22 @@ export default function ReviewDialog({
     return () => {
       alive = false;
     };
-  }, [item, api]);
+  }, [item, api, requote]);
 
-  const mine = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
+  const known = phase.kind === "signed" ? intentAnswer(answer, phase.signed.intentId) : null;
   const toProve =
-    phase.kind === "signed" && mine
-      ? fillToProve({ source: phase.source, code: phase.code, status: mine.status })
+    phase.kind === "signed" && known
+      ? fillToProve({ source: phase.source, code: phase.code, status: known.status })
       : null;
   const proofResult: FillProof =
     proof !== null && proof.phase === phase && proof.hash === toProve ? proof.result : "pending";
   const signedState: SignedState | null =
-    phase.kind === "signed" && mine
+    phase.kind === "signed" && known
       ? signedNext({
           source: phase.source,
           code: phase.code,
-          status: mine.status,
-          apiFailed: mine.apiFailed,
+          status: known.status,
+          apiFailed: known.apiFailed,
           timedOut: spent === phase,
           blockTs,
           deadline: phase.signed.deadline,
@@ -273,6 +288,14 @@ export default function ReviewDialog({
     );
   }, [phase, toProve, contracts, patient, pushStep]);
 
+  // What became of a signed order is known: another action may start.
+  const relayed = useRef<Action | null>(null);
+  useEffect(() => {
+    if (signedState === null || signedPolls(signedState) || signedState === "unknown") return;
+    relayed.current?.end();
+    relayed.current = null;
+  }, [signedState]);
+
   // Terminal answers act once per signed phase.
   const acted = useRef<Phase | null>(null);
   const count = item ? formatShares(item.r.shares) : "";
@@ -307,20 +330,36 @@ export default function ReviewDialog({
   const opening = view.openingWad[r.outcome];
   const warning = moveWarning({ side: r.side, before, after, average: BigInt(q.avgPriceWad) });
 
-  const onStep = (s: TxStep) => {
-    pushStep(s);
-    setStep(s);
-  };
-
-  async function run(work: () => Promise<string>, signed: SignedBuy | null) {
-    if (inFlight.current) return;
-    inFlight.current = true;
+  async function run(
+    verb: string,
+    work: (d: FlowDeps, onStep: (s: TxStep) => void) => Promise<string>,
+    signed: SignedBuy | null,
+  ) {
+    const started = startAction(verb);
+    if (typeof started === "string") {
+      setError(started);
+      return;
+    }
+    const { deps, action } = started;
+    const isMine = () => mine.current === action;
+    const onStep = (s: TxStep) => {
+      pushStep(s);
+      if (isMine()) setStep(s);
+    };
+    mine.current = action;
     setRunning(true);
     setError(null);
+    let isOpen = false;
     try {
-      onFilled(await work());
+      const text = await work(deps, onStep);
+      if (isMine()) onFilled(text);
+      else onRefresh();
     } catch (e) {
       const next = afterError(e);
+      // The relay may still send it: nothing else until that is known, or its time is over.
+      isOpen = next.kind === "signed" && maybeSubmitted(next.refusal.code);
+      // The review was closed over it. The list of transactions has the rest.
+      if (!isMine()) return;
       if (next.kind === "signed") {
         const x = next.refusal;
         setPhase({
@@ -339,49 +378,57 @@ export default function ReviewDialog({
         );
       } else {
         setError(next.text);
-        if (next.requote) onStale();
+        if (next.requote) {
+          setRequote((n) => n + 1);
+          onStale();
+        }
       }
     } finally {
-      inFlight.current = false;
-      setRunning(false);
+      if (isOpen) action.endLater(DEADLINE_SECONDS * 1_000);
+      else action.end();
+      if (isMine()) {
+        mine.current = null;
+        setRunning(false);
+        relayed.current = isOpen ? action : null;
+      }
     }
   }
 
   function confirm() {
-    const deps = flowDeps();
-    if (!deps) {
-      setError(notReadyText(live));
-      return;
-    }
-    void run(async () => {
-      if (buying) {
-        // The ticket gated on the region; check again at the action (defence in depth).
-        requireAllowed(geo, "buy");
-        // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, RANGE by bucket).
-        const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
-        const path =
-          res.path === "relay" ? "Sent by the Closari relayer." : "Sent from your wallet.";
-        return `Bought ${count} ${label} shares. ${path}`;
-      }
-      await sell(deps, sellInput(view, r), onStep);
-      return `Sold ${count} ${label} shares.`;
-    }, null);
+    void run(
+      buying ? "Buy shares" : "Sell shares",
+      async (deps, onStep) => {
+        if (buying) {
+          // The ticket gated on the region; check again at the action (defence in depth).
+          requireAllowed(geo, "buy");
+          // r.outcome is the on-chain index the ticket picked (ABOVE 1 = Yes, RANGE by bucket).
+          const res = await buy(deps, buyInput(view, r, relayAllowed), onStep);
+          const path =
+            res.path === "relay" ? "Sent by the Closari relayer." : "Sent from your wallet.";
+          return `Bought ${count} ${label} shares. ${path}`;
+        }
+        await sell(deps, sellInput(view, r), onStep);
+        return `Sold ${count} ${label} shares.`;
+      },
+      null,
+    );
   }
 
   function sendSigned(signed: SignedBuy) {
-    const deps = flowDeps();
-    if (!deps) {
-      setError(notReadyText(live));
-      return;
-    }
-    void run(async () => {
-      requireAllowed(geo, "buy");
-      await sendSignedBuy(deps, signed, onStep);
-      return `Bought ${count} ${label} shares. Sent from your wallet.`;
-    }, signed);
+    void run(
+      "Buy shares",
+      async (deps, onStep) => {
+        requireAllowed(geo, "buy");
+        await sendSignedBuy(deps, signed, onStep);
+        return `Bought ${count} ${label} shares. Sent from your wallet.`;
+      },
+      signed,
+    );
   }
 
   const close = () => modal.current?.close();
+  // Until the wallet is asked the review can be closed, which stops the order.
+  const isAsked = running && !!live.action?.isAsked;
   const newQuote = () => {
     onStale();
     close();
@@ -428,7 +475,7 @@ export default function ReviewDialog({
       </div>
     );
   } else if (phase.kind === "signed" && signedState !== null) {
-    const hash = signedHash(phase.source, mine?.status ?? null, phase.hash);
+    const hash = signedHash(phase.source, known?.status ?? null, phase.hash);
     body = (
       <div className="live-desk-refusal" role="alert">
         {phase.source === "relay" && <p>{refusalText(phase.code, phase.details)}</p>}
@@ -488,7 +535,7 @@ export default function ReviewDialog({
       ref={modal}
       onClose={onClose}
       onCancel={(e) => {
-        if (inFlight.current) e.preventDefault();
+        if (isAsked) e.preventDefault();
       }}
       aria-labelledby="live-review-title"
     >
@@ -497,7 +544,7 @@ export default function ReviewDialog({
           Order preview / Quote at block {q.block}
           {late ? ", a little old" : ""}
         </p>
-        <button type="button" aria-label="Close review" disabled={running} onClick={close}>
+        <button type="button" aria-label="Close review" disabled={isAsked} onClick={close}>
           <Icon name="close" />
         </button>
       </div>

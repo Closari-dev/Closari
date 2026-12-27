@@ -1,51 +1,67 @@
-import { type FormEvent, type ReactNode, useCallback, useRef, useState } from "react";
-import { flowErrorText, NODE_BUSY, notReadyText } from "../live/desk.ts";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { flowErrorText, NODE_BUSY } from "../live/desk.ts";
+import { Stopped } from "../live/tx/actions.ts";
 import type { FlowDeps } from "../live/tx/flows.ts";
-import type { TxStep } from "../live/tx/send.ts";
+import { stepId, TxError, type TxStep } from "../live/tx/send.ts";
 import { useLive } from "./context.ts";
 import NetworkGuard from "./NetworkGuard.tsx";
 
 export type Outcome = { ok: boolean; text: string };
 
 /**
- * One write action at a time: hands the work the flow deps and a step callback (every step goes to
+ * One write action at a time in the whole app (live/tx/actions.ts): hands the work the flow deps and a step callback (every step goes to
  * the tracker), then reports a sentence. `done` runs after success and after failure, so the page
  * re-reads what the chain now holds. While a node or the API puts the work off, the outcome says so and the work goes on
  * by itself after that (chain/patience.ts).
  */
 export function useAction(done?: () => void, explain: (e: unknown) => string = flowErrorText) {
-  const { flowDeps, pushStep, onRightChain, contracts, contractsError, isPutOff } = useLive();
+  const { startAction, pushStep, isPutOff } = useLive();
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const running = useRef(false);
+  const isMounted = useRef(true);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
   const doneRef = useRef(done);
   doneRef.current = done;
   const explainRef = useRef(explain);
   explainRef.current = explain;
 
   const run = useCallback(
-    async (work: (d: FlowDeps, onStep: (s: TxStep) => void) => Promise<string>) => {
-      if (running.current) return;
-      const deps = flowDeps();
-      if (!deps) {
-        const text = notReadyText({ onRightChain, contracts, contractsError });
-        setOutcome({ ok: false, text });
+    async (
+      /** As in the list of transactions. */
+      label: string,
+      work: (d: FlowDeps, onStep: (s: TxStep) => void) => Promise<string>,
+    ) => {
+      const started = startAction(label);
+      if (typeof started === "string") {
+        setOutcome({ ok: false, text: started });
         return;
       }
-      running.current = true;
+      const { deps, action } = started;
       setBusy(true);
       setOutcome(null);
       try {
         setOutcome({ ok: true, text: await work(deps, pushStep) });
       } catch (e) {
-        setOutcome({ ok: false, text: explainRef.current(e) });
+        const text = explainRef.current(e);
+        setOutcome({ ok: false, text });
+        // The form went away under the action, on the same page: the list says what the form cannot. A TxError is there already.
+        const isTold = e instanceof TxError || (e instanceof Stopped && e.why === "left");
+        if (!isMounted.current && !isTold) {
+          const id = stepId(label);
+          pushStep({ id, label, hash: null, status: "failed", block: null, error: text });
+        }
       } finally {
-        running.current = false;
+        action.end();
         setBusy(false);
         doneRef.current?.();
       }
     },
-    [flowDeps, pushStep, onRightChain, contracts, contractsError],
+    [startAction, pushStep],
   );
   const clear = useCallback(() => setOutcome(null), []);
   const shown = busy && isPutOff ? { ok: true, text: NODE_BUSY } : outcome;

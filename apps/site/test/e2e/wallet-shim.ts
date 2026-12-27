@@ -23,6 +23,8 @@ export async function installWallet(
     signer?: PrivateKeyAccount;
     /** Filled with what the site asks the wallet to add. */
     added?: unknown[];
+    /** Called for every request to sign or send; the wallet answers when it resolves. */
+    onPrompt?: (method: string) => void | Promise<void>;
   },
 ): Promise<void> {
   const own = o.signer
@@ -50,6 +52,8 @@ export async function installWallet(
         return { result: null, emit: ["chainChanged", "0x7a69"] };
     }
     const list = Array.isArray(params) ? [...params] : [];
+    if (method === "eth_sendTransaction" || method.startsWith("eth_signTypedData"))
+      await o.onPrompt?.(method);
     if (own && method === "eth_sendTransaction") {
       const tx = list[0] as { to: Address; data?: Hex; value?: Hex; gas?: Hex };
       try {
@@ -86,11 +90,13 @@ export async function installWallet(
     const w = window as unknown as {
       __closariWalletRpc(method: string, params: unknown): Promise<unknown>;
       __csp?: string[];
+      __closariWalletFire?: typeof fire;
     };
     const listeners = new Map<string, Set<Listener>>();
     const fire = (event: string, ...args: unknown[]) => {
       for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
     };
+    w.__closariWalletFire = fire;
     const provider = {
       request: async ({ method, params }: { method: string; params?: unknown }) => {
         const r = (await w.__closariWalletRpc(method, params ?? [])) as {
@@ -138,6 +144,15 @@ export async function installWallet(
       w.__csp.push(e.violatedDirective);
     });
   }, TEST_WALLET);
+}
+
+/** Another account is chosen in the wallet; `o` is what `installWallet` was given. */
+export async function changeAccount(page: Page, o: { account: Address }, account: Address) {
+  o.account = account;
+  await page.evaluate((a) => {
+    const w = window as unknown as { __closariWalletFire(e: string, ...x: unknown[]): void };
+    w.__closariWalletFire("accountsChanged", [a]);
+  }, account);
 }
 
 /** The CSP listener alone, for pages opened without the wallet. */

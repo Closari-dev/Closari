@@ -18,6 +18,7 @@ import type { Contracts } from "../../src/live/chain/discover.ts";
 import type { MarketSettings, Shown } from "../../src/live/chain/settings.ts";
 import type { LiveConfig } from "../../src/live/config.ts";
 import { entryOf } from "../../src/live/pool-state.ts";
+import { type Gate, Stopped } from "../../src/live/tx/actions.ts";
 import {
   type BuyInput,
   buy,
@@ -221,6 +222,7 @@ type Opts = {
   receiptStatus?: "success" | "reverted";
   blockTs?: number[];
   code?: Hex;
+  gate?: Partial<Gate>;
 };
 
 function tradeLog(o: { market?: Address; owner?: Address; isBuy?: boolean; shares?: bigint } = {}) {
@@ -346,6 +348,7 @@ function harness(o: Opts = {}) {
     reader,
     wallet,
     account: ACCOUNT,
+    gate: { check() {}, ask() {}, decided() {}, ...o.gate },
     api,
     contracts,
     cfg,
@@ -891,6 +894,153 @@ describe("the market on the screen is the market on the chain", () => {
   });
 });
 
+describe("before the wallet is asked", () => {
+  const LONG = 45_000;
+  /** The first `name` takes 45 seconds, as with a node that puts the read off. */
+  function late(h: ReturnType<typeof harness>, name: "simulateContract" | "DOMAIN_SEPARATOR") {
+    const start = Date.now();
+    let isFirst = true;
+    const { simulateContract, readContract } = h.d.reader;
+    const wait = (is: boolean) => {
+      if (is && isFirst) {
+        isFirst = false;
+        setSystemTime(start + LONG);
+      }
+    };
+    h.d.reader.simulateContract = (async (c: never) => {
+      wait(name === "simulateContract");
+      return simulateContract(c);
+    }) as never;
+    h.d.reader.readContract = (async (c: { functionName: string }) => {
+      wait(name === c.functionName);
+      return readContract(c as never);
+    }) as never;
+    setSystemTime(start);
+  }
+  const at = [BLOCK_TS, BLOCK_TS + LONG / 1_000];
+  const direct = { ...buyInput, relayAllowed: false };
+  const sellInput = {
+    ...{ market: MARKET, shown, outcome: 1, shares: 100_000_000n, haltTs: HALT },
+    ...{ quotedNet: 49_000_000n, slippageBps: 50 },
+  };
+  /** The price of the second read. */
+  const then = (first: [bigint, bigint], second: [bigint, bigint]) => {
+    let n = 0;
+    return () => (n++ === 0 ? first : second);
+  };
+  const cases = [
+    {
+      name: "a buy from the wallet",
+      run: (h: ReturnType<typeof harness>) => buy(h.d, direct, h.onStep),
+      slow: "simulateContract",
+      quote: "quoteBuy",
+      ok: [60_000_000n, 2_400_000n],
+      past: [70_000_000n, 2_400_000n],
+      deadline: (h: ReturnType<typeof harness>) => h.writes.at(-1)?.args[3],
+    },
+    {
+      name: "a sale",
+      run: (h: ReturnType<typeof harness>) => sell(h.d, sellInput, h.onStep),
+      slow: "simulateContract",
+      quote: "quoteSell",
+      ok: [50_000_000n, 1_000_000n],
+      past: [40_000_000n, 1_000_000n],
+      deadline: (h: ReturnType<typeof harness>) => h.writes.at(-1)?.args[3],
+    },
+    {
+      name: "an order through the relay",
+      run: (h: ReturnType<typeof harness>) => buy(h.d, buyInput, h.onStep),
+      slow: "DOMAIN_SEPARATOR",
+      quote: "quoteBuy",
+      ok: [60_000_000n, 2_400_000n],
+      past: [70_000_000n, 2_400_000n],
+      deadline: (h: ReturnType<typeof harness>) => BigInt(h.builds.at(-1)?.deadline ?? 0),
+    },
+  ] as const;
+  for (const c of cases) {
+    test(`${c.name} that waited long gets the deadline of now`, async () => {
+      const h = harness({ answers: { allowance: MAX_TOTAL }, blockTs: at });
+      try {
+        late(h, c.slow);
+        await c.run(h);
+      } finally {
+        setSystemTime();
+      }
+      expect(c.deadline(h)).toBe(deadlineFor(BLOCK_TS + LONG / 1_000, HALT));
+      expect(h.reads.filter((x) => x.functionName === c.quote)).toHaveLength(2);
+      expect(h.writes.length + h.signs.length).toBe(1);
+    });
+    test(`${c.name} that waited long, and the price is past the limit: the wallet is not asked`, async () => {
+      const h = harness({
+        answers: { allowance: MAX_TOTAL, [c.quote]: then([...c.ok], [...c.past]) },
+        blockTs: at,
+      });
+      try {
+        late(h, c.slow);
+        await expect(c.run(h)).rejects.toMatchObject({ check: "quote.bound" });
+      } finally {
+        setSystemTime();
+      }
+      expect(h.writes).toEqual([]);
+      expect(h.signs).toEqual([]);
+    });
+    test(`${c.name} that waited until trading ended: the wallet is not asked`, async () => {
+      const h = harness({ answers: { allowance: MAX_TOTAL }, blockTs: [BLOCK_TS, HALT] });
+      try {
+        late(h, c.slow);
+        await expect(c.run(h)).rejects.toMatchObject({ check: "intent.deadline" });
+      } finally {
+        setSystemTime();
+      }
+      expect([...h.writes, ...h.signs]).toEqual([]);
+    });
+  }
+
+  test("every action passes the gate first: when it stops, nothing is sent or signed", async () => {
+    const answers = {
+      ...{ allowance: 0n, claimable: 1n, owedWithdrawal: 1n, DOMAIN_SEPARATOR },
+      ...{ navInstant: 200_000_000n, totalSupply: 100_000_000n, limits: [0n, 0n, 25n] },
+    };
+    const all: ((h: ReturnType<typeof harness>) => Promise<unknown>)[] = [
+      (h) => buy(h.d, buyInput, h.onStep),
+      (h) => buy(h.d, direct, h.onStep),
+      (h) => sell(h.d, sellInput, h.onStep),
+      (h) => claim(h.d, [MARKET], h.onStep),
+      (h) => claimBuilder(h.d, [MARKET], h.onStep),
+      (h) => claimWithdrawal(h.d, h.onStep),
+      (h) => requestWithdraw(h.d, 1n, h.onStep),
+      (h) => withdrawInstant(h.d, 1_000_000n, null, 50, h.onStep),
+      (h) => stake(h.d, 1n, h.onStep),
+      (h) => unstake(h.d, 1n, h.onStep),
+      (h) =>
+        signApiKeyLink(
+          { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
+          SALT,
+          1,
+        ),
+    ];
+    for (const run of all) {
+      const ask = () => {
+        throw new Stopped("left");
+      };
+      const h = harness({ answers, gate: { ask } });
+      await expect(run(h)).rejects.toBeInstanceOf(Stopped);
+      expect([...h.writes, ...h.signs, ...h.steps]).toEqual([]);
+    }
+  });
+
+  test("an approval is one request, the action another: stopped between them", async () => {
+    let asks = 0;
+    const ask = () => {
+      asks += 1;
+      if (asks > 1) throw new Stopped("left");
+    };
+    const h = harness({ gate: { ask } });
+    await expect(buy(h.d, direct, h.onStep)).rejects.toBeInstanceOf(Stopped);
+    expect(h.writes.map((w) => w.functionName)).toEqual(["approve"]);
+  });
+});
+
 describe("sell", () => {
   test("refuses a market the factory does not know", async () => {
     const h = harness({ isMarket: false });
@@ -1236,7 +1386,7 @@ describe("signApiKeyLink", () => {
     const h = harness();
     const keyHash: Hex = `0x${"12".repeat(32)}`;
     const sig = await signApiKeyLink(
-      { wallet: h.d.wallet, account: ACCOUNT, chainId: 31337 },
+      { wallet: h.d.wallet, account: ACCOUNT, gate: h.d.gate, chainId: 31337 },
       keyHash,
       1_700_000_000,
     );
