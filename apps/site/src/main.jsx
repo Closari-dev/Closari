@@ -100,31 +100,26 @@ function App() {
         {footer}
       </>,
     );
-  // While the live chunk loads, the editorial or paper body stays on screen (no provider yet, so
-  // nothing that reads it). This plain body must stay free of side effects: it mounts once more
-  // when LiveRoot loads.
+  // Only the app's pages read the provider, so only they are inside it. The others stand beside it and are mounted once:
+  // what a visitor types while the live chunk loads, and the focus, stay when it arrives.
   return frame(
-    <Suspense
-      fallback={
-        <>
-          {app ? loading : body}
-          {footer}
-        </>
-      }
-    >
-      <LiveRoot cfg={live} banner={bannerSlot} path={path}>
-        {desk &&
-          headSlot &&
-          createPortal(
-            <Suspense fallback={null}>
-              <HeaderExtras />
-            </Suspense>,
-            headSlot,
-          )}
-        {body}
-        {footer}
-      </LiveRoot>
-    </Suspense>,
+    <>
+      {!app && body}
+      {!app && footer}
+      <Suspense fallback={app ? loading : null}>
+        <LiveRoot cfg={live} banner={bannerSlot} path={path}>
+          {desk &&
+            headSlot &&
+            createPortal(
+              <Suspense fallback={null}>
+                <HeaderExtras />
+              </Suspense>,
+              headSlot,
+            )}
+          {app && body}
+        </LiveRoot>
+      </Suspense>
+    </>,
   );
 }
 createRoot(document.getElementById("root")).render(<App />);

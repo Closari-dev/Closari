@@ -225,6 +225,32 @@ test("1c. the live market index lists the launch's stocks, and each opens the li
   });
 });
 
+test("1d. what is typed into the market search while the live parts still load stays, with the focus", async ({
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/assets\/LiveRoot-[^/]+\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/markets", { waitUntil: "domcontentloaded" });
+  const search = page.getByLabel("Find a stock token");
+  await search.click();
+  await page.keyboard.type("AM");
+  // The test network's strip comes with the live parts.
+  const strip = page.getByText("Test network. Real prices");
+  await expect(strip).toHaveCount(0);
+  release();
+  await expect(strip).toBeAttached({ timeout: 30_000 });
+  await expect(search).toHaveValue("AM");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("D");
+  await expect(page.getByText("No token matches")).toBeVisible();
+});
+
 test("2. terminal: connect, switch chain, live prices and a quote at a block", async ({ page }) => {
   await openTerminal(page);
   await expect(ticket(page).getByRole("button", { name: /^Yes\s*\d+(\.\d+)?¢$/ })).toBeVisible();
