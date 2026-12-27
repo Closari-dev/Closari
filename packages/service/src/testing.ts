@@ -1,6 +1,7 @@
 // For tests only: an RPC of a chain on which nothing has happened yet. It knows the addresses that the services read at their
 // start; every other call answers zeros, and there is no event. Good enough for the real services to start and run.
 import {
+  chain,
   clsrStakingAbi,
   exchangeCalendarAbi,
   feeRouterAbi,
@@ -24,9 +25,21 @@ import {
   type Hex,
   numberToHex,
 } from "viem";
-import { ORACLE_REGISTRY } from "./stock-token.ts";
+import { launchViews, ORACLE_REGISTRY } from "./stock-token.ts";
 
 export const contractAt = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
+/** The view of the launch's stock number `i` for a test that plays chain 8453: the real one once core has it, `standIn` before.
+ *  On that chain the services refuse every other view, and a test must not ask them to be less strict. */
+export const liveView = (i: number, standIn: Address): Address =>
+  chain.LAUNCH_STOCKS[i]?.view ?? standIn;
+/** Every view that core has → the stock token behind it, as the chain answers; empty before the launch. */
+export const coreStocks = (): Record<string, string> =>
+  Object.fromEntries(
+    launchViews().map(({ address, ticker }) => [
+      address.toLowerCase(),
+      chain.LAUNCH_STOCKS.find((s) => s.ticker === ticker)?.token as string,
+    ]),
+  );
 /** The address that each of these getters answers, whoever is asked. */
 const NAMED: Record<string, Address> = {
   calendar: contractAt(0xc1),
@@ -138,7 +151,7 @@ export function fakeRpc(o: { path?: string; hostname?: string; port?: number } =
     balance: 10n ** 18n,
     deployed: true,
     archive: true,
-    stocks: {},
+    stocks: coreStocks(),
     staking: true,
     logSpan: null,
     behind: 0n,

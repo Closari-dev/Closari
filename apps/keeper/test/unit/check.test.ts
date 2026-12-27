@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { chain } from "@closari/core";
-import { contractAt, fakeRpc } from "@closari/service/testing";
+import { contractAt, fakeRpc, liveView } from "@closari/service/testing";
 
 const HOOK = "https://hooks.check.invalid/services/T0k3nT0k3n";
 const KEY = `0x${"5e".repeat(32)}`;
@@ -79,7 +79,7 @@ describe("keeper --check", () => {
   }, 60_000);
 
   test("a stock without a date in the list of ex-days is a fault on the live chain", async () => {
-    const nvda = `0x${"1f".repeat(20)}`;
+    const nvda = liveView(0, `0x${"1f".repeat(20)}`).toLowerCase();
     const other = `0x${"12".repeat(20)}`;
     for (const r of [a, b])
       r.stocks = {
