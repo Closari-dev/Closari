@@ -36,7 +36,9 @@ import {
 import {
   type Call,
   failStep,
+  MAX_ROUNDS,
   type SendDeps,
+  SLOW_TEXT,
   sendCall,
   stepId,
   TxError,
@@ -335,6 +337,7 @@ async function relayBuy(
   let built = first;
   let typed: Signable;
   let hasAllowance = false;
+  let rounds = 0;
   // The approval takes wallet time, a read can wait for a node, and the signed deadline is fixed in the typed data: nothing
   // is signed yet, so an order that has become old is built again, from the price and the block time of then.
   for (;;) {
@@ -351,6 +354,8 @@ async function relayBuy(
     }
     if (!approved && built.isFresh()) break;
     d.gate.check();
+    // The round after an approval is no sign of a slow network.
+    if (!approved && ++rounds > MAX_ROUNDS) throw new TxError("network", null, SLOW_TEXT);
     built = await rebuild(b.mode === "permit2" ? "permit2" : "auto");
   }
   const { b, order } = built;

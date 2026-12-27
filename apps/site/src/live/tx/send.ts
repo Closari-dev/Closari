@@ -188,6 +188,10 @@ export const UNKNOWN_TEXT = "Not confirmed yet. Check the transaction before try
 export const SENT_TEXT =
   "Sent, waiting for confirmation. Open the transaction to see whether it went through before you try again.";
 export const NO_GAS_TEXT = "Not enough ETH for the network fee.";
+/** How often a trade is made anew because the reads before it took too long. */
+export const MAX_ROUNDS = 5;
+export const SLOW_TEXT =
+  "The network answers too slowly now, so this was stopped before your wallet was asked for it. Try again in a moment.";
 /** The nodes gave no answer, however often they were asked. */
 export const NO_ANSWER_TEXT = "The network could not be reached. Try again.";
 
@@ -431,7 +435,12 @@ export async function sendCall(
     }
   };
   let { req, estimate } = await prepare(call);
-  for (let c = await renew?.(); c; c = await renew?.()) ({ req, estimate } = await prepare(c));
+  let rounds = 0;
+  for (let c = await renew?.(); c; c = await renew?.()) {
+    if (++rounds > MAX_ROUNDS)
+      throw failStep(onStep, base, new TxError("network", null, SLOW_TEXT));
+    ({ req, estimate } = await prepare(c));
+  }
   d.gate.ask();
   onStep({ ...base, status: "wallet", block: null, error: null });
   let hash: Hex;
