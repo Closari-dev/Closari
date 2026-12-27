@@ -244,10 +244,23 @@ test("no staking contract: buy, sell, claim, deposit and withdraw work, and stak
       }),
     );
     const before = await money();
+    // The contracts' addresses come late, as from a public node that puts reads off, and the account's claims are there before
+    // them. A click may not be lost to that: the button waits until it can send.
+    let isLate = true;
+    await page.route(GATEWAY, async (route) => {
+      const asks = route.request().postData()?.includes("16f0115b"); // pool() on the factory
+      if (isLate && asks) await route.fulfill({ status: 429, headers: CORS, body: "" });
+      else await route.continue();
+    });
     await page.goto("/portfolio");
-    await panel(page, "Claims")
+    const claims = panel(page, "Claims");
+    await expect(claims).toContainText(`TSLA ${DATE}`, { timeout: 30_000 });
+    const click = claims
       .getByRole("button", { name: `Claim TSLA ${DATE}` })
-      .click({ timeout: 30_000 });
+      .click({ timeout: 45_000 });
+    await page.waitForTimeout(1_500);
+    isLate = false;
+    await click;
     await confirmed(page, "Claim payout");
     expect(await money()).toBeGreaterThan(before);
   });
