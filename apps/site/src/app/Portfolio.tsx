@@ -2,7 +2,7 @@ import type { Address } from "viem";
 import { ApiError, errorText } from "../live/api/client.ts";
 import type { Account, BuilderInfo, DeferredClaim, Meta } from "../live/api/types.ts";
 import { tradingEnded } from "../live/clock.ts";
-import { ENDED, SETTLING, terminalPath } from "../live/desk.ts";
+import { CONTRACTS_ERROR, CONTRACTS_LOADING, ENDED, SETTLING, terminalPath } from "../live/desk.ts";
 import {
   etDateTime,
   exactUsdg,
@@ -101,7 +101,19 @@ function Positions({ account }: { account: Account }) {
   );
 }
 
-function Claims({
+/** The claims come from the API and can be there before the chain has named the contracts. Until then a click would send
+ *  nothing, so the buttons wait and this says why. */
+function ContractsNote() {
+  const { contracts, contractsError } = useLive();
+  if (contracts) return null;
+  return (
+    <p className="live-note" role="status">
+      {contractsError ? CONTRACTS_ERROR : CONTRACTS_LOADING}
+    </p>
+  );
+}
+
+export function Claims({
   account,
   deferred,
   reload,
@@ -111,12 +123,14 @@ function Claims({
   deferred: DeferredClaim[];
   reload(): void;
 }) {
-  const { wallet, onRightChain, geo } = useLive();
+  const { wallet, onRightChain, geo, contracts } = useLive();
   const act = useAction(reload);
   const entries = account.claimable.filter((c) => BigInt(c.amount) > 0n);
   const markets = claimMarkets(entries);
   const blocked = geoBlockedText(geo, "claim");
   const ready = wallet.status === "connected" && onRightChain && allows(geo, "claim");
+  // Without the contracts' addresses a click would send nothing.
+  const waits = act.busy || contracts === null;
   const send = (list: Address[], what: string) =>
     void act.run(async (d, onStep) => {
       const hashes = await claim(d, list, onStep);
@@ -145,7 +159,7 @@ function Claims({
                       <button
                         type="button"
                         className="bracket"
-                        disabled={act.busy}
+                        disabled={waits}
                         onClick={() => send([c.market], name)}
                         aria-label={`Claim ${name}`}
                       >
@@ -168,13 +182,14 @@ function Claims({
                 <button
                   type="button"
                   className="ticket-cta"
-                  disabled={act.busy || markets.length === 0}
+                  disabled={waits || markets.length === 0}
                   onClick={() => send(markets, markets.length === 1 ? "1 market" : "all markets")}
                 >
                   <span>{act.busy ? "Waiting for the wallet…" : "Claim all"}</span>
                 </button>
               </NetworkGuard>
             )}
+            {ready && <ContractsNote />}
             <p className="live-note">
               Each claim is its own transaction. Before each one the site reads the market's
               claimable amount on chain and skips markets with nothing to claim.
@@ -250,6 +265,7 @@ function Builder({
   positions: Account["positions"];
   reload(): void;
 }) {
+  const { contracts } = useLive();
   const act = useAction(reload);
   const markets = builderMarkets(info);
   const claimable = new Set(markets.map((m) => m.toLowerCase()));
@@ -288,7 +304,7 @@ function Builder({
           <button
             type="button"
             className="ticket-cta"
-            disabled={act.busy || markets.length === 0}
+            disabled={act.busy || contracts === null || markets.length === 0}
             onClick={() =>
               void act.run(async (d, onStep) => {
                 await claimBuilder(d, markets, onStep);
@@ -299,6 +315,7 @@ function Builder({
             <span>{act.busy ? "Waiting for the wallet…" : "Claim builder rebates"}</span>
           </button>
         </NetworkGuard>
+        <ContractsNote />
         {markets.length === 0 && <p className="live-note">Nothing is claimable yet.</p>}
       </div>
       <OutcomeLine outcome={act.outcome} />
