@@ -442,6 +442,66 @@ run_script prepare-mainnet.sh ''
 [ "$CODE" = 1 ]; ok "a systemd that says nothing is no proof that it is stopped" $?
 rm /tmp/systemd-silent
 
+# ---- a change of the site alone, while mainnet runs: no service, no database, no setting
+W=/var/www/closari-mainnet
+R0=/opt/closari-mainnet/repo
+served() { # mainnet runs, its site has a part that the next build does not have, and there is a next build
+  ready_host
+  ln -sfn mainnet /etc/nginx/closari/active
+  for u in indexer api mcp keeper; do echo active >"$SYS/closari-mainnet-$u"; done
+  echo old >$W/assets/old-1a2b.js
+  echo '<html>new' >$R0/apps/site/dist/index.html
+  echo 'add_header X new always;' >$R0/apps/site/dist/security-headers.conf
+  echo '# one more' >>"$HERE/nginx-locations.conf"
+}
+settings() { cat $E/*.env $E/postgres/* | sort | md5sum; }
+of_before() { grep -qx '<html>' $W/index.html && ! grep -q new /etc/nginx/closari/mainnet/headers.conf && ! grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf; }
+served
+was=$(everything)
+run_script prepare-mainnet.sh '' --site-only --dry-run
+ok "a dry run of the site alone ends well" "$CODE"
+[ "$was" = "$(everything)" ]; ok "and changes nothing" $?
+sum=$(settings)
+run_script prepare-mainnet.sh '' --site-only
+ok "the site alone goes in while the services run" "$CODE"
+grep -q new $W/index.html && [ -e $W/assets/a.js ]; ok "the new build is served" $?
+cmp -s $R0/apps/site/dist/security-headers.conf /etc/nginx/closari/mainnet/headers.conf && grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf
+ok "with its headers and nginx's locations" $?
+[ -e $W/assets/old-1a2b.js ]; ok "an open page still finds the parts of its build" $?
+grep -qx '<html>' $W.old/index.html; ok "the build of before is beside it" $?
+[ "$sum" = "$(settings)" ]; ok "no setting and no password changes" $?
+before "nginx is asked, and then reads it anew" "nginx -t" "systemctl reload nginx"
+not_called "no service is stopped or started, and no database touched" 'systemctl (enable|disable|start|stop|restart|daemon)|^docker|migrate|useradd'
+run_script prepare-mainnet.sh '' --site-only
+[ "$CODE" = 0 ] && grep -q new $W/index.html && [ -e $W/assets/old-1a2b.js ]; ok "a second time does no harm" $?
+served
+echo mainnet >/tmp/nginx-refuses
+run_script prepare-mainnet.sh '' --site-only
+[ "$CODE" = 1 ] && of_before; ok "an nginx that refuses the files leaves the old site and the old files" $?
+not_called "and is not reloaded" 'systemctl reload'
+served
+touch /tmp/nginx-stays
+run_script prepare-mainnet.sh '' --site-only
+[ "$CODE" = 1 ] && of_before; ok "with one that does not change over, the old ones are back" $?
+site_refuses() { # <what> <what it says>, after the change
+  was=$(everything)
+  run_script prepare-mainnet.sh '' --site-only
+  [ "$CODE" = 1 ] && [ "$was" = "$(everything)" ]; ok "the site alone is refused, and nothing changes: $1" $?
+  has "and it says why: $1" "MISSING  $2"
+}
+served
+ln -sfn devnet /etc/nginx/closari/active
+site_refuses "before the switch" "nginx serves mainnet"
+served
+touch /tmp/site-of-old-chain
+site_refuses "a build that is not for Base" "that build is for Base"
+served
+echo "const f='0x2222222222222222222222222222222222222222'" >$R0/apps/site/dist/assets/a.js
+site_refuses "a build for other contracts" "the site build for the deployed factory"
+served
+rm $R0/contracts/deployments/8453.json
+site_refuses "no record" "the contracts' record"
+
 # ---- pull mode: prepare keeps the folder's rights, and the switch says what is at stake
 ready_host
 groupadd -f closari-fetch

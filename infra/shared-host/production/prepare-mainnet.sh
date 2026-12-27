@@ -5,6 +5,8 @@
 #
 #   sudo infra/shared-host/production/prepare-mainnet.sh --dry-run    what it would do; changes nothing
 #   sudo infra/shared-host/production/prepare-mainnet.sh
+#   sudo infra/shared-host/production/prepare-mainnet.sh --site-only  while mainnet runs: puts the checkout's site build, its headers and
+#                                                                     nginx's locations in place; no service, database or setting is touched
 #
 # Before it: the checkout of the release in /opt/closari-mainnet/repo, with its dependencies and the site build for Base,
 # and Bun in /opt/closari-mainnet/bin/bun (infra/README.md, "Mainnet on the shared host").
@@ -12,7 +14,10 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=infra/shared-host/production/lib.sh
 . "$HERE/lib.sh"
-parse_args "$@"
+SITE_ONLY=0
+rest=()
+for a in "$@"; do if [ "$a" = --site-only ]; then SITE_ONLY=1; else rest+=("$a"); fi; done
+parse_args "${rest[@]}"
 need_root
 PG_IMAGE=timescale/timescaledb:2.32.3-pg16@sha256:753531ae62fe50d3c9c0820b495521fac46652da6b6f21de634ab081114a8f7b
 ROLES=$REPO/infra/postgres-init/10-roles.sh
@@ -36,6 +41,46 @@ if [ -e "$DEPLOYED" ]; then
   need "the record's views are the ones in packages/core/src/chain.ts (bun run launch:docs, and the commit after it)" views_agree
   need "the site build for the deployed factory in $REPO/apps/site/dist" site_built
   need "that build is for Base, with a view for every stock (bundle-check.mjs --mainnet)" build_for_base
+fi
+serves_mainnet() { [ "$(readlink "$NGX/active")" = mainnet ] && [ -d "$WEB" ] && [ -s "$NGX/mainnet/locations.conf" ] && [ -s "$NGX/mainnet/headers.conf" ]; }
+if [ "$SITE_ONLY" = 1 ]; then
+  need "the contracts' record, contracts/deployments/$CHAIN.json" test -s "$DEPLOYED"
+  need "nginx serves mainnet (before the switch: this script without --site-only)" serves_mainnet
+  if [ ${#PROBLEMS[@]} -gt 0 ] && [ "$DRY" = 0 ]; then die "nothing was changed"; fi
+
+  step "The site, its headers and nginx's locations"
+  # Two folders change places in one step where mv can do that (coreutils 9.5), else in steps that follow at once.
+  trade_places() { mv -T --exchange "$1" "$2" 2>/dev/null || { mv -T "$1" "$1.tmp" && mv -T "$2" "$1" && mv -T "$1.tmp" "$2"; }; }
+  files_of_before() { local f; for f in locations headers; do mv "$NGX/mainnet/$f.conf.old" "$NGX/mainnet/$f.conf"; done; }
+  run rm -rf "$WEB.new"
+  run cp -r "$REPO/apps/site/dist" "$WEB.new"
+  # A page that is open goes on loading the parts of its own build. Their names hold a hash, so they never clash with the new ones.
+  if [ "$DRY" = 1 ]; then
+    say "  would keep the parts of earlier builds that the new one does not have"
+  else
+    for f in "$WEB"/assets/*; do
+      if [ -f "$f" ] && [ ! -e "$WEB.new/assets/${f##*/}" ]; then cp -p "$f" "$WEB.new/assets/"; fi
+    done
+  fi
+  for f in locations headers; do run cp -p "$NGX/mainnet/$f.conf" "$NGX/mainnet/$f.conf.old"; done
+  run install -m 644 "$HERE/nginx-locations.conf" "$NGX/mainnet/locations.conf"
+  run install -m 644 "$REPO/apps/site/dist/security-headers.conf" "$NGX/mainnet/headers.conf"
+  if ! run nginx -t; then
+    files_of_before
+    die "nginx does not take the new files; the old ones are back, and visitors saw nothing"
+  fi
+  run trade_places "$WEB.new" "$WEB"
+  if ! run reload_nginx; then
+    trade_places "$WEB.new" "$WEB"
+    files_of_before
+    reload_nginx || true
+    die "nginx did not change over; the old site and the old files are back"
+  fi
+  run rm -rf "$WEB.old"
+  run mv "$WEB.new" "$WEB.old"
+  step "Done"
+  say "The site is the checkout's build. No service was touched: one whose own code changed has to be restarted (infra/runbook-host.md)."
+  exit 0
 fi
 need "$ROLES" test -s "$ROLES"
 need "Docker" docker info
