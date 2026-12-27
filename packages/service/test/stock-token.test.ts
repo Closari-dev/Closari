@@ -53,17 +53,35 @@ const over = (
     },
   }) as unknown as Parameters<typeof stockTokenOf>[0];
 
+/** Core's list as it is before the views are made, whatever stands there now. */
+const BEFORE = chain.LAUNCH_STOCKS.map((s) => ({ ...s, view: null }));
+
 describe("resolveStocks", () => {
   const good = over({ [view(1)]: NVDA, [view(2)]: TSLA });
   test("on the live chain each address is a view of a stock that core knows, under its ticker", async () => {
-    const found = await resolveStocks(good, LIVE_CHAIN_ID, LIST, [
-      { address: view(1), ticker: "NVDA" },
-      { address: view(2) },
-    ]);
+    const named = [{ address: view(1), ticker: "NVDA" }, { address: view(2) }];
+    const found = await resolveStocks(good, LIVE_CHAIN_ID, LIST, named, BEFORE);
     expect([...found]).toEqual([
       [view(1), NVDA],
       [view(2), TSLA],
     ]);
+  });
+
+  test("core's own list is the one that counts: its views pass, and any other one of the same stock is refused", async () => {
+    const own = launchViews();
+    for (const { address, ticker } of own) {
+      const token = chain.LAUNCH_STOCKS.find((s) => s.ticker === ticker)?.token as Address;
+      const right = over({ [address.toLowerCase()]: token }, ORACLE_REGISTRY, { [token]: address });
+      const found = await resolveStocks(right, LIVE_CHAIN_ID, LIST, [{ address, ticker }]);
+      expect([...found]).toEqual([[address, token]]);
+      // The hub itself names it, and still it is not the one that core has.
+      const other = resolveStocks(over({ [view(1)]: token }), LIVE_CHAIN_ID, LIST, [
+        { address: view(1), ticker },
+      ]);
+      await expect(other).rejects.toThrow(`whose view is ${address}`);
+    }
+    // Before the launch there is none, and after it one for each stock.
+    expect([0, chain.LAUNCH_STOCKS.length]).toContain(own.length);
   });
 
   test("another ticker, a strange token, the token itself and two views of one stock are refused", async () => {

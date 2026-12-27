@@ -4,6 +4,7 @@
 // trades from the listing until 9:30, fees, claims, gas that is paid, and a pool that can lose money.
 import { calendar, chain } from "@closari/core";
 import { ALERT_CODES, createAlerts, jsonLogger } from "@closari/service";
+import { liveView } from "@closari/service/testing";
 import type { Address } from "viem";
 import { encodeErrorResult } from "viem";
 import { unlistedSessions } from "../../../indexer/src/monitor/next-listing.ts";
@@ -13,10 +14,11 @@ import { createKeeper, type Keeper } from "../../src/keeper.ts";
 import { addr, CLOSE } from "../unit/fixtures.ts";
 import { FACTORY, StubChain } from "../unit/stub-chain.ts";
 
-export const STOCKS = [addr(0xa1), addr(0xa2), addr(0xa3)];
+// The run plays chain 8453, where a stock has the view that core names.
+export const STOCKS = [0, 1, 2].map((i) => liveView(i, addr(0xa1 + i)));
 export const OTHER = addr(0xa4);
 /** As many as the launch has. */
-export const LAUNCH = chain.LAUNCH_STOCKS.map((_, i) => addr(0xb1 + i));
+export const LAUNCH = chain.LAUNCH_STOCKS.map((_, i) => liveView(i, addr(0xb1 + i)));
 const NAME: Record<string, string> = Object.fromEntries([
   ...[STOCKS, LAUNCH].flatMap((all) => all.map((a, i) => [a, chain.LAUNCH_STOCKS[i]?.ticker])),
   [OTHER, "OTHER"],

@@ -1,6 +1,7 @@
 // The cases of the independent review of the keeper (M8b Task 2): one per finding, on the real loop.
 import { afterEach, describe, expect, test } from "bun:test";
 import { ALERT_CODES, type AlertCode, createAlerts, jsonLogger } from "@closari/service";
+import { liveView } from "@closari/service/testing";
 import { getAddress } from "viem";
 import { ConfigError, loadConfig } from "../../src/config.ts";
 import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
@@ -376,7 +377,7 @@ describe("I4: gas is kept back for settling", () => {
       ["1", 5n * 10n ** 16n],
       ["3", 15n * 10n ** 16n],
     ] as const) {
-      const c = new StubChain();
+      const c = new StubChain([liveView(0, T1)]);
       c.chainId = 8453;
       c.now = -600;
       c.balance = reserve - 1n;

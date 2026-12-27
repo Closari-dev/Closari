@@ -1,7 +1,7 @@
 // What launch:read does with a file that somebody has changed on its way to the signers. The checksum in it proves nothing:
 // anybody can work it out again, and it leaves the title out.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { feeRouterAbi, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
@@ -16,7 +16,8 @@ import {
   proposal,
   send,
 } from "./batch.ts";
-import { TITLES, titleOf } from "./files.ts";
+import { readDeployment } from "./deploy.ts";
+import { DEPLOYED_PATH, TITLES, titleOf } from "./files.ts";
 import { predict } from "./predict.ts";
 import { fileOf, linesOf, parseRead, type Read, readBatchFile } from "./read.ts";
 import { hashLines, SAFE_VERSIONS } from "./safe-tx.ts";
@@ -343,9 +344,11 @@ test("the command ends with an error while a check is missing (N5)", () => {
   const path = join(mkdtempSync(join(tmpdir(), "closari-read-")), "try.json");
   writeFileSync(path, textOf("Closari try", STRANGER, tryCalls(STRANGER)));
   const { LAUNCH_MANIFEST: _, RPC_8453: __, ...env } = process.env;
+  // A checkout from before the deploy, whether this one has the record or not.
+  const preload = join(import.meta.dir, "../test/without-record.ts");
   const run = (...more: string[]) => {
-    const command = [process.execPath, join(import.meta.dir, "read.ts"), path, ...more];
-    const p = Bun.spawnSync(command, { env });
+    const command = [process.execPath, "--preload", preload, join(import.meta.dir, "read.ts")];
+    const p = Bun.spawnSync([...command, path, ...more], { env });
     return { code: p.exitCode, last: p.stdout.toString().trim().split("\n").at(-1) };
   };
   expect(run("--nonce", "0")).toMatchObject({
@@ -358,6 +361,31 @@ test("the command ends with an error while a check is missing (N5)", () => {
   expect(run("--no-manifest").code).toBe(1);
   expect(run("--nonce", "x").code).toBe(2);
 }, 60_000);
+
+test.skipIf(!existsSync(DEPLOYED_PATH))(
+  "with the record of the deploy the real multisigs are known, and the command needs no manifest",
+  () => {
+    const path = join(mkdtempSync(join(tmpdir(), "closari-read-")), "try.json");
+    const { LAUNCH_MANIFEST: _, RPC_8453: __, ...env } = process.env;
+    const run = (safe: Address) => {
+      writeFileSync(path, textOf("Closari try", safe, tryCalls(safe)));
+      const command = [process.execPath, join(import.meta.dir, "read.ts"), path, "--nonce", "0"];
+      const p = Bun.spawnSync(command, { env });
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+    };
+    const stranger = run(STRANGER);
+    expect(stranger.code).toBe(0);
+    expect(stranger.out).not.toContain("NOT CHECKED");
+    // A trial for one of the real ones is refused.
+    const { multisigs } = readDeployment(DEPLOYED_PATH);
+    for (const safe of Object.values(multisigs)) {
+      const real = run(safe);
+      expect(real.code).toBe(1);
+      expect(real.err).toContain("the trial file is for the real");
+    }
+  },
+  60_000,
+);
 
 test("the command line of launch:read", () => {
   expect(parseRead(["f.json", "--nonce", "12"])).toEqual({

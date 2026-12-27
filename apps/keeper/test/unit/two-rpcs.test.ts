@@ -1,6 +1,7 @@
 // The choice between two RPCs: the cases of the second look at the keeper (N1 to N4), on the real loop.
 import { afterEach, describe, expect, test } from "bun:test";
 import { createAlerts, jsonLogger } from "@closari/service";
+import { liveView } from "@closari/service/testing";
 import { loadConfig } from "../../src/config.ts";
 import { createKeeper, type KeeperOptions } from "../../src/keeper.ts";
 import { addr, CLOSE, T1 } from "./fixtures.ts";
@@ -326,7 +327,7 @@ describe("N3: only an RPC of this chain, at this time", () => {
 
 describe("N4: the queue is worked off down to half the reserve", () => {
   const run = async (milliEth: bigint) => {
-    const c = new StubChain();
+    const c = new StubChain([liveView(0, T1)]);
     c.now = 310;
     c.balance = milliEth * 10n ** 15n;
     c.queue.tail = 1;
