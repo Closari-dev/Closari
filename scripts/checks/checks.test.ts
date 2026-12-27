@@ -918,6 +918,14 @@ describe("static analysis gate: pinned analyser settings", () => {
       "contracts/deep/old.json: Slither could read this as a triage database (a list of objects with an id or description); triage lives only in security/triage.md",
       "contracts/findings.sarif: a Slither triage file is committed; triage lives only in security/triage.md",
     ]);
+    // The timelock's proposals: their ids start with 0x, Slither's never do. Everything else in that file still counts.
+    const proposals = "contracts/deployments/8453-proposals.json";
+    const read = (path: string, entry: object) =>
+      triageDatabaseErrors([{ path, text: JSON.stringify([entry]) }]).length;
+    expect(read(proposals, { id: `0x${id}`, step: "setup" })).toBe(0);
+    expect(read(proposals, { id })).toBe(1);
+    expect(read(proposals, { id: `0x${id}`, description: "Reentrancy in X.f" })).toBe(1);
+    expect(read("contracts/notes.json", { id: `0x${id}` })).toBe(1);
   });
 
   test("Slither gets no FOUNDRY_ variable, whatever its case", () => {

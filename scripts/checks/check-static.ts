@@ -469,6 +469,12 @@ export function triageFileErrors(contractsDir: string): string[] {
 }
 
 /**
+ * The timelock's proposals that launch:batch made. Their ids start with 0x, and Slither's own never do, so none of them can
+ * hide a finding.
+ */
+const PROPOSALS = /^contracts\/deployments\/\d+-proposals\.json$/;
+
+/**
  * A committed file under contracts/ (Slither runs there and reads nothing else) it could read as a triage database: a
  * JSON list of objects with an `id` or `description`. Files elsewhere, such as API or MCP fixtures, are not scanned.
  */
@@ -497,7 +503,12 @@ export function triageDatabaseErrors(files: { path: string; text: string }[]): s
           e !== null &&
           typeof e === "object" &&
           !Array.isArray(e) &&
-          ("id" in e || "description" in e),
+          ("id" in e || "description" in e) &&
+          !(
+            PROPOSALS.test(f.path) &&
+            !("description" in e) &&
+            /^0x[0-9a-f]{64}$/.test(String(e.id))
+          ),
       )
     )
       errors.push(

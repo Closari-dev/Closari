@@ -387,7 +387,7 @@ if [ -e "$real" ]; then
   [ "$(tr , '\n' <<<"$tokens" | grep -cxE '0x[0-9a-fA-F]{40}')" = ${#TICKERS[@]} ]; ok "TOKENS has one view for each stock of core's list" $?
   for i in "${!TICKERS[@]}"; do
     view=$(cut -d, -f$((i + 1)) <<<"$tokens")
-    grep -A4 "ticker: \"${TICKERS[$i]}\"" $CORE | grep -qF "view: \"$view\""; ok "the view of ${TICKERS[$i]} is core's" $?
+    [ "$(grep -A4 "ticker: \"${TICKERS[$i]}\"" $CORE | grep -cF "view: \"$view\"")" = 1 ]; ok "the view of ${TICKERS[$i]} is core's" $?
   done
   run_script switch-to-mainnet.sh 8453
   ok "and the switch goes through with it" "$CODE"
