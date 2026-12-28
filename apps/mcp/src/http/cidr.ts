@@ -46,6 +46,14 @@ export function normalizeIp(ip: string): string {
   return m ? (m[1] as string) : s;
 }
 
+/** An address as a number; null when it is none. */
+export function bigOf(ip: string): { v6: boolean; n: bigint } | null {
+  const a4 = v4(ip);
+  if (a4 !== null) return { v6: false, n: a4 };
+  const a6 = v6(ip);
+  return a6 === null ? null : { v6: true, n: a6 };
+}
+
 /** True when the text is a plain IPv4 or IPv6 address (no port, no list). */
 export function isIp(s: string): boolean {
   const t = s.trim();
