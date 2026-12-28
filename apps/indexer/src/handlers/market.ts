@@ -7,6 +7,14 @@ import type { Decoded } from "../decode.ts";
 import type { Handler } from "./index.ts";
 import { argsOf, base, json, key, strs, ZERO } from "./util.ts";
 
+/** So many holders are asked about at once. */
+const AT_ONCE = 20;
+/** Two days of every stock. */
+const KEPT_EVENTS = 24;
+/** What was read before a page failed, by event: the page is taken again, and a day with many holders must get further each time.
+ *  The block's hash is part of the key, so nothing of a block that was replaced is used. */
+const partly = new WeakMap<PageCtx["ix"], Map<string, Map<Address, bigint>>>();
+
 /** Every holder's claimable at the final block, stored on the Resolved/Voided row (spec adjustment 4). */
 async function holdersClaimable(ev: Decoded, pc: PageCtx): Promise<Record<string, string>> {
   const fromDb = await pc.ix.db
@@ -17,10 +25,24 @@ async function holdersClaimable(ev: Decoded, pc: PageCtx): Promise<Record<string
     ...fromDb.map((r) => r.owner),
     ...(pc.pageOwners.get(ev.address) ?? []),
   ]);
-  const out: Record<string, string> = {};
-  for (const o of [...owners].sort())
-    out[o.toLowerCase()] = (await pc.reader.claimable(ev.address, o, BigInt(ev.block))).toString();
-  return out;
+  const kept = partly.get(pc.ix) ?? new Map<string, Map<Address, bigint>>();
+  partly.set(pc.ix, kept);
+  const id = `${ev.blockHash}:${ev.tx}:${ev.logIndex}`;
+  const read = kept.get(id) ?? new Map<Address, bigint>();
+  kept.set(id, read);
+  for (const old of [...kept.keys()].slice(0, -KEPT_EVENTS)) kept.delete(old);
+  const sorted = [...owners].sort();
+  const missing = sorted.filter((o) => !read.has(o));
+  for (let i = 0; i < missing.length; i += AT_ONCE) {
+    const got = await Promise.allSettled(
+      missing.slice(i, i + AT_ONCE).map(async (o) => {
+        read.set(o, await pc.reader.claimable(ev.address, o, BigInt(ev.block)));
+      }),
+    );
+    const failed = got.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  return Object.fromEntries(sorted.map((o) => [o.toLowerCase(), String(read.get(o))]));
 }
 
 const finalEvent = (kind: "Resolved" | "Voided"): Handler => ({

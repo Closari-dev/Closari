@@ -126,6 +126,33 @@ describe.skipIf(noPg())("event handlers (spec §4 into §5.1)", () => {
     }
   });
 
+  test("a read that fails starts the page again, and not the reads that were answered", async () => {
+    const d = await freshDatabase();
+    try {
+      const r = scenarioReader();
+      const asked: string[] = [];
+      const claimable = r.claimable;
+      let down = true;
+      r.claimable = async (m, a, block) => {
+        asked.push(`${m}|${a}`);
+        if (down && a === S.bob) throw new Error("no answer");
+        return claimable(m, a, block);
+      };
+      const ix = await testCtx(d, r);
+      const page = { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() };
+      await expect(ingestPage(ix, page)).rejects.toThrow("no answer");
+      expect(asked).toContain(`${S.m0}|${S.alice}`);
+      down = false;
+      await ingestPage(ix, page);
+      expect(asked.filter((x) => x === `${S.m0}|${S.alice}`)).toHaveLength(1);
+      const [res] =
+        await d.sql`select args->'claimables' as c from market_events where kind = 'Resolved' and market = ${Buffer.from(S.m0.slice(2), "hex")}`;
+      expect(res?.c).toEqual({ [S.alice.toLowerCase()]: "15000000", [S.bob.toLowerCase()]: "0" });
+    } finally {
+      await d.drop();
+    }
+  });
+
   test("replaying the same page adds nothing (D14)", async () => {
     const ix = await testCtx(t, scenarioReader());
     await ingestPage(ix, { from: 1n, to: BigInt(S.lastBlock), logs: scenarioLogs() });
