@@ -509,6 +509,8 @@ export class StubChain {
 
   /** The contracts' refusals that matter here. */
   private revert(name: string, args: readonly unknown[], to: Address): RpcError | undefined {
+    if (name === "latestRoundData" && this.feedRefuses)
+      return { code: 3, message: "execution reverted" };
     if (name === "claimable" && to.toLowerCase() === this.unreadableClaims?.toLowerCase())
       return { code: -32603, message: "Internal error" };
     if (this.tokensFail && this.tokens.some((t) => t.toLowerCase() === to.toLowerCase()))
@@ -537,6 +539,9 @@ export class StubChain {
   unlist(token: Address, dayId: number): void {
     this.days.delete(`${token.toLowerCase()}:${dayId}`);
   }
+
+  /** The price feed answers latestRoundData with a revert. */
+  feedRefuses = false;
 
   private tradedLive(): number {
     return this.ghosts + [...this.days.values()].filter((d) => d.live && d.traded).length;

@@ -1,4 +1,4 @@
-import { calendar, leftOut, settlement, steps } from "@closari/core";
+import { calendar, leftOut, proof, settlement, steps } from "@closari/core";
 import { type Contracts, changeBps, limiter } from "@closari/service";
 import type { Address, PublicClient } from "viem";
 import {
@@ -371,11 +371,18 @@ async function holdOf(
     .at(-1);
   const bps = step ? changeBps(step.from, step.to) : 0;
   if (!step || !feed || bps <= FEED_STEP_BPS) return null;
-  const [, , , updatedAt] = (await read({
+  // A feed that refuses to answer has no round since the change either. It holds up its own stock's listing and nothing else.
+  const updatedAt = await read({
     address: feed,
     abi: aggregatorAbi,
     functionName: "latestRoundData",
-  })) as readonly [bigint, bigint, bigint, bigint, bigint];
+  }).then(
+    (r) => (r as readonly [bigint, bigint, bigint, bigint, bigint])[3],
+    (e) => {
+      if (proof.isRevert(e)) return 0n;
+      throw e;
+    },
+  );
   return Number(updatedAt) < step.at ? { by: "feed", at: step.at, changeBps: bps } : null;
 }
 

@@ -204,6 +204,22 @@ describe("a multiplier that changes with nothing scheduled", () => {
     expect(k.listed()).toHaveLength(1);
   }, 60_000);
 
+  test("a feed that refuses to answer after a split holds up its own stock and nobody else", async () => {
+    const k = await boot([], [T1, T2], undefined, { [T1]: STOCK });
+    k.chain.now = -HOUR;
+    await k.until(-1_800);
+    k.chain.stepMultiplier(STOCK, 8n * E18);
+    k.chain.round = CLOSE - 2 * HOUR;
+    // The day before settles by the feed's last round. From then on the feed refuses.
+    while (!k.chain.sent.some((x) => x.call === "settleClose") && k.chain.now < HOUR)
+      await k.until(k.chain.now + 5, 5);
+    k.chain.feedRefuses = true;
+    await k.until(HOUR);
+    expect(k.keys()).toContain(`${HELD}:feed`);
+    expect(() => k.chain.day(T2, FRI)).not.toThrow();
+    expect(() => k.chain.day(T1, FRI)).toThrow();
+  }, 60_000);
+
   test("a dividend is smaller than the feed's own step: it is reported, and the next day is listed", async () => {
     const k = await boot([], [T1], undefined, { [T1]: STOCK });
     k.chain.now = -HOUR;

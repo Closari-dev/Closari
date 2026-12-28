@@ -23,7 +23,7 @@ RestartSec=30
 # It finishes the tick it is in, which takes a minute at most.
 TimeoutStopSec=120
 # The host is shared: the four services and the database (512M) stay under 1.5 GB together.
-MemoryMax=192M
+MemoryMax=384M
 TasksMax=128
 # Limits. bun compiles at run time, so MemoryDenyWriteExecute cannot be set; everything else that systemd offers against a
 # broken-into service is. The settings in /etc/closari are read by systemd before the service starts: the service itself
