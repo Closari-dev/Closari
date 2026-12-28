@@ -357,7 +357,7 @@ export const RECOVERY_TEXT = {
   unstakeSend:
     "Send the call from the staking account itself; pending stake is taken before mature stake.",
   chainMissing:
-    "Set CLOSARI_RPC_URL (any RPC for the chain) and CLOSARI_FACTORY (the factory address) to read the chain and build exits without the Closari API.",
+    "Set CLOSARI_RPC_URL (an RPC for the chain that gives event logs) and CLOSARI_FACTORY (the factory address) to read the chain and build exits without the Closari API.",
   chainDown:
     "The chain could not be read through the configured RPC; try again or use another RPC.",
   apiSkipped: "Not checked: recovery mode never calls the Closari API.",

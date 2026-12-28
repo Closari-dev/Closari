@@ -2,7 +2,29 @@
 
 Closari's contracts hold your USDC, your market shares and your pool shares. The website, the API, the relayer, the keeper and the MCP server are conveniences. If every one of them stops, you can still reach your funds with a wallet and an RPC for the chain. This page says how.
 
-No contract on this chain has been deployed yet, so addresses below are placeholders: `<factory address>`, `<rpc url>` and `<repo>`. The published addresses will be listed in the repository when they exist.
+The contracts are on Base (chain id 8453) since 2026-12-27, block 75941278. Compare every character of an address with this page or with the README:
+
+| Contract on Base (8453) | Address |
+|---|---|
+| The factory (start here) | [`0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F`](https://basescan.org/address/0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F) |
+| The house pool | [`0x3b1f4077688B5990e36C490944020911D1D0E4Ca`](https://basescan.org/address/0x3b1f4077688B5990e36C490944020911D1D0E4Ca) |
+| The settlement oracle | [`0xFa2d13A49691a79DC56134523Fe251848D9d74AC`](https://basescan.org/address/0xFa2d13A49691a79DC56134523Fe251848D9d74AC) |
+| The fee router | [`0x28A8D9D7Fb2FFAE7488814E6C5E6F0ef4D5d1a20`](https://basescan.org/address/0x28A8D9D7Fb2FFAE7488814E6C5E6F0ef4D5d1a20) |
+| The timelock | [`0xDDA096E6FE1c8A41F11D1D5bbc591727c15aB9AE`](https://basescan.org/address/0xDDA096E6FE1c8A41F11D1D5bbc591727c15aB9AE) |
+| The trading calendar | [`0xBE625aAb3Dbe3463f5D4A66BAFAA3DF183A9feF8`](https://basescan.org/address/0xBE625aAb3Dbe3463f5D4A66BAFAA3DF183A9feF8) |
+| The list of stocks | [`0x66a464067856058544A65d877051B816342D263C`](https://basescan.org/address/0x66a464067856058544A65d877051B816342D263C) |
+| The staking contract | [`0x73c5cCc0D6b434E12878851Da70f1a67418000e7`](https://basescan.org/address/0x73c5cCc0D6b434E12878851Da70f1a67418000e7): reserved, no contract is there until $CLSR staking opens |
+
+| Stock | Closari's reader contract, the `token` in our contracts |
+|---|---|
+| NVDA | [`0x799cb8482a973a0dc92e114880353549e379B8A5`](https://basescan.org/address/0x799cb8482a973a0dc92e114880353549e379B8A5) |
+| TSLA | [`0xFb752B5510921F0Fa96A2Ad152E9882B1887635f`](https://basescan.org/address/0xFb752B5510921F0Fa96A2Ad152E9882B1887635f) |
+| AMZN | [`0xBd73F0e3E671d7C3bB7DB3B576E700FFB8E76E27`](https://basescan.org/address/0xBd73F0e3E671d7C3bB7DB3B576E700FFB8E76E27) |
+| GOOGL | [`0x3876FAca710bF84F5Cb37eCD402475D201E79009`](https://basescan.org/address/0x3876FAca710bF84F5Cb37eCD402475D201E79009) |
+| INTC | [`0xCcaa79Bab833924ABC02D85D3D47475006509A48`](https://basescan.org/address/0xCcaa79Bab833924ABC02D85D3D47475006509A48) |
+| MSTR | [`0x0E6264CC44881AcA689dD24d005De3891846598B`](https://basescan.org/address/0x0E6264CC44881AcA689dD24d005De3891846598B) |
+
+In what follows `<repo>` is the folder with your copy of the repository, and `<rpc url>` is a node of Base (see "Which node" below).
 
 ## What Closari cannot do
 
@@ -69,7 +91,7 @@ Notes.
 
 ## Finding the contract addresses
 
-You need one address: the factory (`<factory address>`). Everything else comes from it.
+You need one address: the factory, `0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F`. Everything else comes from it, so a table that is out of date does not stop you.
 
 | To find | Call or log on the factory |
 |---|---|
@@ -82,7 +104,13 @@ You need one address: the factory (`<factory address>`). Everything else comes f
 
 The pool's `USDG()` gives the address of USDC (the contracts were originally written for another coin, and this function kept its name), and the staking contract's `token()` gives the CLSR token.
 
-Reading logs from block 0 is slow on a public RPC. If you know the block where the factory was deployed, start there.
+Start reading logs at block 75941278, in which the deploy began. Before it there is nothing.
+
+### Which node
+
+Calling a function and sending a transaction work with any node of Base, such as `https://mainnet.base.org` or the one that your wallet has. **Finding your markets by their logs does not.** It needs a node that answers `eth_getLogs` over many blocks. On 2026-12-28 we tried it with seven public nodes of Base. **Only `https://base-rpc.publicnode.com` worked.** `https://mainnet.base.org`, Base's own, refuses event logs, and with the other five the recovery server below could not read the chain. Your wallet can use any of them, because it needs no event logs.
+
+That one keeps logs for some months and not for ever. For older ones, or if it stops, take a node with a key of your own from any provider that gives event logs of old blocks. Without any logs you still get there: read `marketsOf(token, dayId)` for each day on which you traded, with the readers in the table above.
 
 ## Safety nets: settlement and payouts without the keeper
 
@@ -101,17 +129,17 @@ If nobody settles a day's close within 2 hours of the bell, `voidExpired` and `s
 
 ## Run the Closari MCP server locally in recovery mode
 
-Recovery mode reads the contracts through any RPC and gives you **unsigned** transactions for the exits above. It needs no Closari API, no account and no key. It signs nothing and holds nothing: **your own wallet sends every transaction.**
+Recovery mode reads the contracts through a node of your choice and gives you **unsigned** transactions for the exits above. It needs no Closari API, no account and no key. It signs nothing and holds nothing: **your own wallet sends every transaction.**
 
 1. Clone the repository and install its dependencies (Bun, at the version in `.bun-version`):
 
    ```
-   git clone <repo url> <repo>
+   git clone https://github.com/Closari-dev/Closari <repo>
    cd <repo>
    bun install --frozen-lockfile
    ```
 
-2. Pick an RPC for the chain (`<rpc url>`). Any RPC works, because the server reads only public contract state. Note the factory address (`<factory address>`) and, if you can, the block where the factory was deployed.
+2. Pick a node of Base (`<rpc url>`). **It has to give event logs, and most public ones do not:** see "Which node" above. `https://base-rpc.publicnode.com` works without a key. When the server answers `CHAIN_UNAVAILABLE` or "Chain not readable", try another node.
 
 3. Add the server to an MCP client. The `--recovery` flag sets recovery mode, which never calls the Closari API:
 
@@ -122,9 +150,9 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
          "command": "bun",
          "args": ["run", "<repo>/apps/mcp/src/stdio.ts", "--recovery"],
          "env": {
-           "CLOSARI_RPC_URL": "<rpc url>",
-           "CLOSARI_FACTORY": "<factory address>",
-           "CLOSARI_START_BLOCK": "<factory deployment block>"
+           "CLOSARI_RPC_URL": "https://base-rpc.publicnode.com",
+           "CLOSARI_FACTORY": "0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F",
+           "CLOSARI_START_BLOCK": "75941278"
          }
        }
      }
@@ -134,10 +162,10 @@ Recovery mode reads the contracts through any RPC and gives you **unsigned** tra
    A stdio server cannot be attached to: the MCP client starts it. If your client can set a working directory, you can use `"command": "bun"`, `"args": ["run", "mcp:recovery"]` with the working directory set to `<repo>` and the same `env`. To check that the server starts, run it from the repository root with the three variables in the environment (it waits for a client on stdin; stop it with Ctrl+C):
 
    ```
-   CLOSARI_RPC_URL=<rpc url> CLOSARI_FACTORY=<factory address> CLOSARI_START_BLOCK=<factory deployment block> bun run mcp:recovery
+   CLOSARI_RPC_URL=https://base-rpc.publicnode.com CLOSARI_FACTORY=0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F CLOSARI_START_BLOCK=75941278 bun run mcp:recovery
    ```
 
-   `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are required in recovery mode. `CLOSARI_START_BLOCK` is optional and defaults to 0. Set it to the factory's deployment block: a scan from block 0 is slow on a public RPC. Keep the RPC URL private, since it can hold a provider key. The server never logs it.
+   `CLOSARI_RPC_URL` and `CLOSARI_FACTORY` are required in recovery mode. `CLOSARI_START_BLOCK` is optional and defaults to 0. Set it to the block above: from block 0 a public node takes very long or refuses. Keep the RPC URL private, since it can hold a provider key. The server never logs it.
 
 4. Ask the client for what you need. In recovery mode these tools work:
 
@@ -161,7 +189,7 @@ If you set `CLOSARI_MODE` to `auto` (the default) and also give the RPC and the 
 
 Every exit is a normal contract call. On a block explorer's "Write contract" page (or in any wallet that can call a contract), connect your wallet and:
 
-1. Open the factory at `<factory address>`. Read `pool()` and `staking()`, and `marketsOf(token, dayId)` for the day you traded.
+1. Open the factory at `0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F`. Read `pool()` and `staking()`, and `marketsOf(token, dayId)` for the day you traded.
 2. **Claim a market payout.** Open the market address. Read `state()`: it must be 1 (resolved) or 2 (voided). Read `claimable(<your address>)`. If it is above zero, write `claim(<your address>)`.
 3. **Sell before trading ends.** On a market that still trades, read `shares(<your address>, outcome)`, read `quoteSell(outcome, shares, <your address>)` for the gross amount and the fee, then write `sell(outcome, shares, minNet, deadline, 0x0000000000000000000000000000000000000000)`. Set `minNet` below the quote's gross less its fee, and `deadline` to a Unix time before `haltTs`.
 4. **Pool shares.** On the pool, read `balanceOf(<your address>)`. For an instant exit, check `freeCash()` and `queuedAssetsEstimate()` and write `withdrawInstant(shares, receiver, minAssets)`. Otherwise write `requestWithdraw(shares, receiver)`. When the pool owes you, read `owedWithdrawal(<receiver>)` and write `claimWithdrawal(<receiver>)`.

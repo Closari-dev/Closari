@@ -2,7 +2,7 @@
 
 A Model Context Protocol server that lets an agent read Closari markets, get quotes, build trades and claims, and relay a signed trade. Most tools are thin wrappers over the public Closari API (`/v1`). The server never holds a key: a trade tool gives typed data or a transaction, and the owner's own wallet signs or sends it.
 
-It also has a recovery mode: it reads the contracts through any RPC and builds unsigned exit transactions with no Closari service running. See "Recovery mode" below and `docs/keep-access-to-your-funds.md`.
+It also has a recovery mode: it reads the contracts through a node that gives event logs and builds unsigned exit transactions with no Closari service running. See "Recovery mode" below and `docs/keep-access-to-your-funds.md`.
 
 Design: `docs/superpowers/specs/2026-12-20-closari-m6-mcp-design.md`.
 
@@ -193,7 +193,7 @@ With `CLOSARI_MODE=recovery`, every other tool gives `RECOVERY_UNSUPPORTED` with
 
 Chain-built positions and sells show a display label for each outcome from the market's kind: ABOVE "yes, above the strike" (1) or "no" (0), RANGE "bucket N". A claim does not clear a market's shares, so a settled market with nothing claimable is labelled "nothing to claim (claimed or lost)", and the summary counts only settled holdings with something to claim.
 
-**How the chain is read.** The server needs only the factory: it finds the pool, oracle, staking and USDC from it. The market set comes from the factory's `DayListed` logs, read in adaptive pages from `CLOSARI_START_BLOCK` and cached in the process. An account's markets come from `Trade` logs filtered by the indexed `owner` topic, kept only when the log's address is a market the factory listed. State is read at one pinned head block. An RPC failure gives `CHAIN_UNAVAILABLE`, never the RPC's own text. Scans run one at a time and at most 8 reads at once; a call that waits more than 30 seconds for the scan lock or a read slot gives `CHAIN_UNAVAILABLE`. Set `CLOSARI_START_BLOCK` to the factory's deployment block.
+**How the chain is read.** The server needs only the factory: it finds the pool, oracle, staking and USDC from it. The market set comes from the factory's `DayListed` logs, read in adaptive pages from `CLOSARI_START_BLOCK` and cached in the process. An account's markets come from `Trade` logs filtered by the indexed `owner` topic, kept only when the log's address is a market the factory listed. State is read at one pinned head block. An RPC failure gives `CHAIN_UNAVAILABLE`, never the RPC's own text. Scans run one at a time and at most 8 reads at once; a call that waits more than 30 seconds for the scan lock or a read slot gives `CHAIN_UNAVAILABLE`. Set `CLOSARI_START_BLOCK` to the factory's deployment block. The node has to answer `eth_getLogs` over many blocks: `https://base-rpc.publicnode.com` does, and `https://mainnet.base.org` refuses.
 
 **Reporting.** Every tool result, errors included, carries `mode: "api" | "recovery"` in `structuredContent`. The one exception is an input that fails the tool's schema: the MCP SDK refuses it before the tool runs, and that "Input validation error" result has no `mode`. A recovery-mode text starts with "[recovery mode]" and, under `auto`, says why.
 

@@ -249,12 +249,13 @@ function Addresses() {
       <section className="body-section">
         <h2>Contract addresses</h2>
         <p>
-          The protocol is not deployed yet, so there are no contract addresses
-          to show. This preview build has no network configured.
+          This build has no network configured, so it does not show the
+          addresses. The contracts are on {BASE.name} (chain id {BASE.id}), and
+          the README of the Closari repository lists them.
         </p>
         <p>
-          A deployment needs one address to start from: the market factory.
-          Every other contract can be read from it, as listed below.
+          You need one address to start from: the market factory. Every other
+          contract can be read from it, as listed below.
         </p>
         <Lookups />
       </section>
@@ -300,13 +301,18 @@ function Lookups() {
     </dl>
   );
 }
+/** The first block of the deploy (contracts/deployments/8453.json): no log of ours is older. */
+export const DEPLOY_BLOCK = 75941278;
+/** Of seven public nodes that were tried, the one that gives event logs, which the recovery mode needs. */
+const LOG_NODE = "https://base-rpc.publicnode.com";
+const onBase = live?.chainId === BASE.id;
 const mcpEntry = `{
   "command": "bun",
   "args": ["run", "<repo>/apps/mcp/src/stdio.ts", "--recovery"],
   "env": {
-    "CLOSARI_RPC_URL": "<any Base RPC>",
-    "CLOSARI_FACTORY": "<factory address>",
-    "CLOSARI_START_BLOCK": "<factory deploy block, optional>"
+    "CLOSARI_RPC_URL": "${LOG_NODE}",
+    "CLOSARI_FACTORY": "${onBase ? live.factory : "<factory address>"}",
+    "CLOSARI_START_BLOCK": "${DEPLOY_BLOCK}"
   }
 }`;
 function IfClosariStops() {
@@ -365,7 +371,7 @@ function IfClosariStops() {
           </p>
           <p>
             The Closari repository also includes an MCP server with a recovery
-            mode. It reads the contracts through any Base RPC and
+            mode. It reads the contracts through a node of Base and
             prepares unsigned transactions for claims, pool withdrawals (
             <code>withdrawInstant</code>, <code>requestWithdraw</code> and{" "}
             <code>claimWithdrawal</code>), sells and unstaking; your own wallet
@@ -380,10 +386,12 @@ function IfClosariStops() {
             <code>{mcpEntry}</code>
           </pre>
           <p>
-            <code>CLOSARI_RPC_URL</code> is any Base RPC and{" "}
-            <code>CLOSARI_FACTORY</code> the factory address.{" "}
-            <code>CLOSARI_START_BLOCK</code> is optional: the factory’s deploy
-            block, which makes the scan faster. <code>--recovery</code> is the
+            <code>CLOSARI_RPC_URL</code> has to be a node that gives event logs,
+            and most public ones do not: <code>{BASE.publicRpcUrl}</code> refuses.
+            The one above worked on 2026-12-28. If it stops, take a node with a
+            key of your own. <code>CLOSARI_FACTORY</code> is the factory address,
+            and <code>CLOSARI_START_BLOCK</code> the block of the deploy: nothing
+            of Closari is older. <code>--recovery</code> is the
             same as <code>CLOSARI_MODE=recovery</code>. The default{" "}
             <code>auto</code> mode switches to the chain on its own when the
             API cannot be reached, provided <code>CLOSARI_RPC_URL</code> and{" "}
