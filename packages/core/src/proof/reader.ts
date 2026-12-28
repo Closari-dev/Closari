@@ -8,7 +8,8 @@ import {
   type PublicClient,
   parseAbi,
 } from "viem";
-import { iStockTokenAbi } from "../abi/index.ts";
+import { iLMSRMarketAbi, iStockTokenAbi } from "../abi/index.ts";
+import { KINDS, STATES, VOID_REASONS } from "../settlement/enums.ts";
 import type { ChainReader, RoundData } from "./chainlink.ts";
 
 const FEED_ABI = parseAbi([
@@ -140,6 +141,27 @@ export function viemChainReader(client: PublicClient, archive: boolean): ChainRe
         token<boolean>(address, "oraclePaused", block),
       ]);
       return { uiMultiplier, newUIMultiplier, effectiveAt, oraclePaused };
+    },
+    async marketState(address, block) {
+      const at = { address, abi: iLMSRMarketAbi, blockNumber: block } as const;
+      try {
+        const [c, state, [winner, voidReason]] = await Promise.all([
+          client.readContract({ ...at, functionName: "config" }),
+          client.readContract({ ...at, functionName: "state" }),
+          client.readContract({ ...at, functionName: "finalInfo" }),
+        ]);
+        const kind = KINDS[c.kind];
+        const stateName = STATES[state];
+        const reason = VOID_REASONS[voidReason];
+        if (!kind || !stateName || !reason) return null;
+        return {
+          ...{ token: c.token, dayId: c.dayId, kind, edges8: [...c.edges] },
+          ...{ state: stateName, winner, voidReason: reason },
+        };
+      } catch (e) {
+        if (isRevert(e)) return null;
+        throw e;
+      }
     },
     blockNumber: () => client.getBlockNumber({ cacheTime: 0 }),
   };

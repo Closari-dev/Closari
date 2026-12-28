@@ -24,6 +24,7 @@ import {
   pausedBundle,
   REF8,
   ROUND_ID,
+  type StubOptions,
   settledBundle,
   stubReader,
 } from "./evidence-fixture.ts";
@@ -387,6 +388,36 @@ describe("levels 2 and 3 (a stub reader)", () => {
         "The market list and the markets' on-chain states come from this record",
       );
     }
+  });
+
+  test("a reader of the market contracts compares each market's strikes and result with the record", async () => {
+    const b = settledBundle();
+    const run = (markets: StubOptions["markets"]) =>
+      proof.verifyBundle(b, stubReader(b, { archive: true, markets }));
+    const good = await run({});
+    expect([good.level, good.ok, good.checks["chain.markets"]]).toEqual([3, true, true]);
+    expect(good.notes.join(" ")).toContain("were compared with its own contract");
+    for (const wrong of [
+      { edges8: [1n] },
+      { winner: 77 },
+      { state: "VOIDED" },
+      { dayId: 1 },
+      { token: FEED },
+      { kind: "UPDOWN" },
+      null,
+    ] as const) {
+      const v = await run(wrong as StubOptions["markets"]);
+      expect([v.level, v.ok, v.recomputeOk, v.checks["chain.markets"]]).toEqual([
+        1,
+        false,
+        false,
+        false,
+      ]);
+    }
+    // A node that does not answer proves nothing: the level stays, and the note says so.
+    const down = await run("broken");
+    expect([down.level, down.ok, down.checks["chain.markets"]]).toEqual([3, true, undefined]);
+    expect(down.notes.join(" ")).toContain("were not read from the chain");
   });
 
   describe("a reader that cannot show the settlement is not a failed check", () => {

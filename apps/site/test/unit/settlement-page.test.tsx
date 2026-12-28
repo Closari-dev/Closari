@@ -294,7 +294,7 @@ describe("settlement page", () => {
   });
 
   test("the verifier line names a block only when the chain was read", async () => {
-    expect(page(await expiredRecord())).toContain("Verifier core-chainlink-3, chain reads: none.");
+    expect(page(await expiredRecord())).toContain("Verifier core-chainlink-4, chain reads: none.");
     const plain = settledRecord();
     const b = await verified(plain, proof.viemChainReader(fakeClient(plain), false));
     expect(page(b)).toContain("chain reads: current, at block 1,300.");

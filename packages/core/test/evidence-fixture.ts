@@ -127,6 +127,8 @@ export function expiredBundle(): proof.Bundle {
 }
 
 export type StubOptions = {
+  /** The market contracts: as the record has them, with these differences. Without it the reader does not read markets. */
+  markets?: Partial<proof.MarketOnChain> | null | "broken";
   archive?: boolean;
   /** Overrides by decimal round id; null makes that read revert (absent). */
   rounds?: Record<string, proof.RoundData | null>;
@@ -211,6 +213,20 @@ export function stubReader(b: proof.Bundle, o: StubOptions = {}): proof.ChainRea
       fail();
       return o.block ?? 2_000n;
     },
+    ...(o.markets === undefined
+      ? {}
+      : {
+          async marketState(address: Address): Promise<proof.MarketOnChain | null> {
+            if (o.markets === "broken") throw new Error("HTTP request failed: 429");
+            const m = b.markets.find((x) => x.address === address);
+            if (!m || o.markets === null) return null;
+            return {
+              ...{ token: b.token, dayId: b.dayId, kind: m.kind, edges8: m.edges8.map(BigInt) },
+              ...{ state: m.state, winner: m.winner ?? 0, voidReason: m.voidReason ?? "NONE" },
+              ...o.markets,
+            };
+          },
+        }),
   };
 }
 

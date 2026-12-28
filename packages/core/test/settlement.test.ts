@@ -357,7 +357,7 @@ describe("levelText (spec §11.5)", () => {
       "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed.",
     );
     expect(fail(1)).toBe(
-      "Checks failed. This record passes every check on its own, but it does not match what this browser read from the Chainlink feed.",
+      "Checks failed. This record passes every check on its own, but it does not match what this browser read from the chain.",
     );
     expect(fail(2)).toBe(
       "Checks failed. This record matches the rounds that this browser read from the Chainlink feed, but not the feed or the token as they stood when the day settled.",

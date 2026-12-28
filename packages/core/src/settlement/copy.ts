@@ -91,7 +91,7 @@ export function levelText(
   if (!v.ok) {
     // The failed check belongs to the level after the one reached: the feed after 1, the settlement block after 2.
     if (v.level === 1)
-      return `Checks failed. This record passes every check on its own, but it does not match what ${who} read from the Chainlink feed.`;
+      return `Checks failed. This record passes every check on its own, but it does not match what ${who} read from the chain.`;
     if (v.level === 2)
       return `Checks failed. This record matches the rounds that ${who} read from the Chainlink feed, but not the feed or the token as they stood when the day settled.`;
     return "Checks failed. At least one check on this record did not pass, so what it says about the day is not confirmed.";

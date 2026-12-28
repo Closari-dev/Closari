@@ -88,12 +88,14 @@ function withDeadline(
   deadline.catch(() => {}); // it can pass while no read is waiting
   const within = <T>(read: () => Promise<T>): Promise<T> =>
     late ? deadline : Promise.race([read(), deadline]);
+  const market = r.marketState?.bind(r);
   return {
     reader: {
       archive: r.archive,
       getRoundData: (feed, id, block) => within(() => r.getRoundData(feed, id, block)),
       latestRoundData: (feed, block) => within(() => r.latestRoundData(feed, block)),
       tokenState: (token, block) => within(() => r.tokenState(token, block)),
+      ...(market && { marketState: (m, block) => within(() => market(m, block)) }),
       blockNumber: () => within(() => r.blockNumber()),
     },
     stop: () => clearTimeout(timer),

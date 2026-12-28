@@ -102,7 +102,7 @@
       "The market list and the markets' on-chain states come from this record; they were not read from the chain."
     ],
     "recomputeOk": true,
-    "verifier": "core-chainlink-3",
+    "verifier": "core-chainlink-4",
     "rpc": "none",
     "verifiedAtBlock": 1204
   },

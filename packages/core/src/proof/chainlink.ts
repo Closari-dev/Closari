@@ -27,7 +27,7 @@ import {
   tieZoneBounds,
 } from "../settlement/rules.ts";
 
-export const VERIFIER_VERSION = "core-chainlink-3";
+export const VERIFIER_VERSION = "core-chainlink-4";
 
 export type EvidenceRound = {
   roundId: string;
@@ -117,6 +117,15 @@ export type TokenState = {
   effectiveAt: bigint;
   oraclePaused: boolean;
 };
+export type MarketOnChain = {
+  token: Address;
+  dayId: number;
+  kind: KindName;
+  edges8: bigint[];
+  state: StateName;
+  winner: number;
+  voidReason: VoidReasonName;
+};
 /** Reads through the proxy (never the aggregator). `block` undefined = latest state.
  *
  *  Feed reads resolve to null only when the contract reverted (or returned no data): that is an answer, "absent", as
@@ -128,6 +137,9 @@ export type ChainReader = {
   latestRoundData(feed: Address, block?: bigint): Promise<RoundData | null>;
   /** Throws when the state cannot be read. */
   tokenState(token: Address, block: bigint): Promise<TokenState>;
+  /** What the market contract says of itself. Null when nothing that answers like a market stands there. A reader without it
+   *  leaves the markets of the record unread, and a note says so. */
+  marketState?(market: Address, block: bigint): Promise<MarketOnChain | null>;
   /** The latest block, read now (never a cached one): it decides whether the chain checks run. */
   blockNumber(): Promise<bigint>;
 };
@@ -288,6 +300,8 @@ function failed(notes: string[]): BundleCheck {
 
 const MARKETS_NOTE =
   "The market list and the markets' on-chain states come from this record; they were not read from the chain.";
+const LIST_NOTE =
+  "The market list comes from this record. Each market's strikes and result were compared with its own contract.";
 const FLAGS_NOTE =
   "The corporate-action and pause flags come from this record; only level 3 reads them from the chain.";
 const PHASE_END_NOTE =
@@ -370,7 +384,8 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
       rpc = "current";
       verifiedAtBlock = Number(head);
       await chainChecks(b, reader, head, checks, notes);
-      if (all(LEVEL2)) {
+      await marketChecks(b, reader, head, checks, notes);
+      if (all(LEVEL2) && checks["chain.markets"] !== false) {
         level = 2;
         if (reader.archive && c.finalBlock !== null) {
           rpc = "archive";
@@ -384,7 +399,7 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
   }
   // Levels 1 and 2 follow the record's corporate-action and pause flags; an expired day has none.
   if (kind !== "expired" && checks["archive.token"] === undefined) notes.push(FLAGS_NOTE);
-  notes.push(MARKETS_NOTE);
+  notes.push(checks["chain.markets"] === undefined ? MARKETS_NOTE : LIST_NOTE);
   return {
     level,
     ok: Object.values(checks).every(Boolean),
@@ -396,7 +411,8 @@ async function verifyWellFormed(b: Bundle, reader?: ChainReader): Promise<Bundle
       (checks["close.recompute"] ?? true) &&
       checks["markets.recompute"] === true &&
       checks["markets.settlePrice"] === true &&
-      checks["archive.token"] !== false,
+      checks["archive.token"] !== false &&
+      checks["chain.markets"] !== false,
     verifier: VERIFIER_VERSION,
     rpc,
     verifiedAtBlock,
@@ -595,6 +611,34 @@ async function chainChecks(
     if (now !== undefined)
       checks["chain.phase"] = now !== null && phaseOf(now.roundId) >= phaseOf(rid);
   }
+}
+
+/** The record's markets against their own contracts, at `head`: a strike never changes, nor does a result once it is there. A
+ *  market that still trades in the record has only its strikes compared. The check is no level's own: where it could not be made
+ *  the level stays, and a note says that the markets come from the record; where it fails, the level stops at 1. */
+async function marketChecks(
+  b: Bundle,
+  reader: ChainReader,
+  head: bigint,
+  checks: Record<string, boolean>,
+  notes: string[],
+): Promise<void> {
+  const ask = reader.marketState?.bind(reader);
+  if (!ask || b.markets.length === 0) return;
+  const same = (m: BundleMarket, on: MarketOnChain): boolean =>
+    on.token.toLowerCase() === b.token.toLowerCase() &&
+    on.dayId === b.dayId &&
+    on.kind === m.kind &&
+    on.edges8.join() === m.edges8.join() &&
+    (m.state === "TRADING" ||
+      (on.state === m.state &&
+        (m.state === "RESOLVED" ? on.winner === m.winner : on.voidReason === m.voidReason)));
+  const got = await Promise.all(
+    b.markets.map((m) => attempt(notes, `The market ${m.address}`, () => ask(m.address, head))),
+  );
+  const answers = got.map((on, i) => (on ? same(b.markets[i] as BundleMarket, on) : on));
+  if (answers.some((a) => a === false || a === null)) checks["chain.markets"] = false;
+  else if (answers.every((a) => a === true)) checks["chain.markets"] = true;
 }
 
 const SAME_BLOCK =
