@@ -4,16 +4,14 @@ import {
   type Abi,
   type Address,
   BaseError,
-  createWalletClient,
   encodeFunctionData,
   type Hex,
-  http,
   keccak256,
+  type PrivateKeyAccount,
   type PublicClient,
   parseAbi,
   RpcRequestError,
   size,
-  type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
@@ -64,13 +62,13 @@ const answered = (e: unknown): boolean =>
 
 /** The relayer's transactions (spec §8.4 step 7): simulated from the relayer, the gas limit with its margin and never
  *  above the ceiling, the fee cap, the pending nonce. `prepare` signs locally so the hash is known (and stored) before
- *  the broadcast. The key stays inside the wallet client: it is never stored on this object, logged or returned. */
+ *  the broadcast. The key stays inside viem's account: it is never stored on this object, logged or returned. */
 export class TxSender {
   readonly address: Address;
   /** The nonce after the last one sent, for a moment: on a chain without a public list of pending transactions (Base) a node
    *  may not count a transaction that waits at the sequencer, and may be some blocks behind. */
   private next: { nonce: number; until: number } | null = null;
-  private readonly wallet: WalletClient;
+  private readonly account: PrivateKeyAccount;
   private readonly o: {
     client: PublicClient;
     gasMarginBps: number;
@@ -80,21 +78,15 @@ export class TxSender {
 
   constructor(opts: {
     client: PublicClient;
-    rpcUrl: string;
     key: Hex;
     gasMarginBps: number;
     maxGas: bigint;
     maxFeeGwei?: bigint;
   }) {
-    const { key, rpcUrl, ...rest } = opts;
+    const { key, ...rest } = opts;
     this.o = rest;
-    const account = privateKeyToAccount(key);
-    this.address = account.address;
-    this.wallet = createWalletClient({
-      account,
-      chain: rest.client.chain,
-      transport: http(rpcUrl),
-    });
+    this.account = privateKeyToAccount(key);
+    this.address = this.account.address;
   }
 
   balance(): Promise<bigint> {
@@ -127,9 +119,9 @@ export class TxSender {
     const counted = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
     const mine = this.next && Date.now() < this.next.until ? this.next.nonce : 0;
     const nonce = Math.max(counted, mine);
-    const raw = await this.wallet.signTransaction({
-      account: this.wallet.account,
-      chain: c.chain,
+    if (!c.chain) throw new Error("the relayer's client names no chain");
+    const raw = await this.account.signTransaction({
+      chainId: c.chain.id,
       type: "eip1559",
       to: call.address,
       data: encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args }),
@@ -137,7 +129,7 @@ export class TxSender {
       nonce,
       maxFeePerGas,
       maxPriorityFeePerGas,
-    } as never);
+    });
     const reserveWei = gas * maxFeePerGas + (await this.dataFee(size(raw)));
     return { hash: keccak256(raw), raw, nonce, gas, maxFeePerGas, reserveWei };
   }

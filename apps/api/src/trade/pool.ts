@@ -2,6 +2,7 @@ import { housePoolAbi, poolCopy, poolMath } from "@closari/core";
 import { type Address, encodeFunctionData, type Hex, isAddressEqual } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
+import { readsOf } from "../reads.ts";
 import { dayBudget, depositState, disclosureNow, isFrozen } from "./deposits.ts";
 import { usdgAbi } from "./usdg.ts";
 
@@ -122,12 +123,10 @@ export async function buildDeposit(deps: ApiDeps, i: DepositInput) {
     );
   const minShares = i.minShares && i.minShares > q.minShares ? i.minShares : q.minShares;
   const allowance = deps.client
-    ? await deps.client.readContract({
-        address: usdg,
-        abi: usdgAbi,
-        functionName: "allowance",
-        args: [i.from, pool],
-      })
+    ? await readsOf(deps.client).read<bigint>(
+        { address: usdg, abi: usdgAbi, functionName: "allowance", args: [i.from, pool] },
+        head.number,
+      )
     : 0n;
   const receiver = i.receiver ?? i.from;
   const approval = { abi: usdgAbi, functionName: "approve", args: [pool, i.assets] } as const;

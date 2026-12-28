@@ -1,7 +1,18 @@
 // Every visitor's reads of the chain in as few requests as possible, and never more than a fixed number a second: the
 // API reads through a public RPC that refuses whoever asks too much, and then it refuses everybody.
 import { hasCode, isRateLimited as refused } from "@closari/service";
-import type { Address, PublicClient } from "viem";
+import {
+  type Address,
+  BaseError,
+  type Chain,
+  createPublicClient,
+  createTransport,
+  type EIP1193RequestFn,
+  HttpRequestError,
+  type PublicClient,
+  TimeoutError,
+  type Transport,
+} from "viem";
 import { ApiError } from "./errors.ts";
 import { revertOf } from "./trade/revert.ts";
 
@@ -25,7 +36,7 @@ export const READS_PER_REQUEST = 60;
 const BLOCKS_KEPT = 4;
 /** So many reads may wait, about two seconds' worth: more is an overload, not a queue. */
 export const QUEUE_MAX = 1_200;
-/** RPC_MAX_PER_SECOND's default. Half of it is for these shared reads, half for building trades. */
+/** RPC_MAX_PER_SECOND's default. Half of it is for these shared reads, half for what cannot be shared. */
 export const RPC_MAX_PER_SECOND = 20;
 /** The RPC said that it was too much: nothing for this long. */
 const REFUSED_MS = 1_000;
@@ -252,7 +263,90 @@ export class SharedReads {
   }
 }
 
+/** Whose request it is: a visitor's, or the API's own (the relayer's transactions, the watch of USDC). */
+export type Whose = "visitor" | "own";
+type Turn = { at: number; go(): void; refuse(): void };
+
+/** One pace for the requests that cannot be shared. The API's own go ahead of the visitors' and are never turned away, or a relay
+ *  could not be sent while many build trades. When both wait they take turns, so that relays never stop the visitors either. */
+export class Lane {
+  private readonly waiting: Record<Whose, Turn[]> = { visitor: [], own: [] };
+  private last: Whose = "visitor";
+  private pumping = false;
+  constructor(
+    readonly pace: Pace,
+    private readonly maxWaitMs = 3_000,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  turn(whose: Whose): Promise<void> {
+    const q = this.waiting[whose];
+    const refusal = () => new TimeoutError({ body: {}, url: "rpc" });
+    // More than can have their turn in time: said at once, as Pace does.
+    if (whose === "visitor" && q.length >= (this.pace.perSecond * this.maxWaitMs) / 1_000)
+      return Promise.reject(refusal());
+    const p = new Promise<void>((resolve, reject) => {
+      q.push({ at: this.clock(), go: resolve, refuse: () => reject(refusal()) });
+    });
+    void this.pump();
+    return p;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    const { visitor, own } = this.waiting;
+    while (visitor.length > 0 || own.length > 0) {
+      await this.pace.turn();
+      const late = this.clock() - this.maxWaitMs;
+      while (visitor[0] && visitor[0].at < late) visitor.shift()?.refuse();
+      const whose =
+        own.length > 0 && (visitor.length === 0 || this.last === "visitor") ? own : visitor;
+      this.last = whose === own ? "own" : "visitor";
+      whose.shift()?.go();
+    }
+    this.pumping = false;
+  }
+}
+
+/** A request whose answer did not come is asked again so often, each time in its turn. */
+const AGAIN = 2;
+const AGAIN_AFTER_MS = 150;
+
+/** `node`, and before each request a turn in the lane. */
+export function paced(node: Transport, lane: Lane, whose: Whose): Transport {
+  return (params) => {
+    const inner = node({ ...params, retryCount: 0 });
+    const ask = inner.request as (a: unknown, o?: { signal?: AbortSignal }) => Promise<unknown>;
+    return createTransport({
+      key: "paced",
+      name: "JSON-RPC in turn",
+      type: "paced",
+      retryCount: 0,
+      timeout: inner.config.timeout,
+      request: (async (args: unknown, options?: { signal?: AbortSignal }) => {
+        for (let tries = 0; ; tries++) {
+          await lane.turn(whose);
+          try {
+            return await ask(args, options);
+          } catch (e) {
+            const full = refused(e);
+            if (full) lane.pace.refused();
+            const silent =
+              e instanceof BaseError &&
+              e.walk((x) => x instanceof HttpRequestError || x instanceof TimeoutError) !== null;
+            if (tries >= AGAIN || options?.signal?.aborted || !(full || silent)) throw e;
+          }
+          await Bun.sleep(AGAIN_AFTER_MS * 2 ** tries);
+        }
+      }) as EIP1193RequestFn,
+    });
+  };
+}
+
 const all = new WeakMap<object, SharedReads>();
+const owns = new WeakMap<object, PublicClient>();
+
 /** The shared reads of this client. */
 export function readsOf(client: PublicClient): SharedReads {
   let r = all.get(client);
@@ -262,27 +356,27 @@ export function readsOf(client: PublicClient): SharedReads {
   }
   return r;
 }
-/** At the start, with the setting's number of requests a second. `through` sends them: a client that never tries again
- *  by itself. */
-export function shareReads(
-  client: PublicClient,
-  perSecond: number,
-  through: PublicClient = client,
-): SharedReads {
-  const r = new SharedReads(through, new Pace(perSecond / 2));
-  all.set(client, r);
-  builds.set(client, new Pace(perSecond / 2));
-  return r;
-}
 
-const builds = new WeakMap<object, Pace>();
-/** Building a trade simulates it for its owner, which cannot be shared. Those requests have a pace of their own, so that
- *  quotes and builds never hold up each other. */
-export function buildTurn(client: PublicClient): Promise<void> {
-  let p = builds.get(client);
-  if (!p) {
-    p = new Pace(RPC_MAX_PER_SECOND / 2);
-    builds.set(client, p);
-  }
-  return p.turn();
+/** The client for the API's own requests, beside the visitors' one. A client that `paceReads` did not make stands for both. */
+export const ownClientOf = (client: PublicClient): PublicClient => owns.get(client) ?? client;
+
+/** The API's client for one RPC. No request passes by the setting's number a second: half of it is for the shared reads, and half
+ *  for the rest, where the API's own requests go ahead. */
+export function paceReads(node: Transport, chain: Chain | undefined, perSecond: number) {
+  const lane = new Lane(new Pace(perSecond / 2));
+  const of = (whose: Whose) =>
+    createPublicClient({
+      chain,
+      transport: paced(node, lane, whose),
+      pollingInterval: 1_000,
+    }) as PublicClient;
+  const client = of("visitor");
+  // The shared reads have their own way of asking again.
+  const once = createPublicClient({
+    chain,
+    transport: (p) => node({ ...p, retryCount: 0 }),
+  }) as PublicClient;
+  all.set(client, new SharedReads(once, new Pace(perSecond / 2)));
+  owns.set(client, of("own"));
+  return client;
 }

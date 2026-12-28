@@ -14,7 +14,7 @@ import {
 } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
-import type { ReadCall } from "../reads.ts";
+import { ownClientOf, type ReadCall, readsOf } from "../reads.ts";
 import {
   eip3009TypedData,
   type Intent,
@@ -128,6 +128,11 @@ export class RelayService {
     readonly sender: TxSender,
   ) {}
 
+  /** For what the relayer itself asks: it does not wait behind the visitors. */
+  private get own(): PublicClient | undefined {
+    return this.deps.client && ownClientOf(this.deps.client);
+  }
+
   private get usdg(): UsdgService | undefined {
     return this.deps.services.usdg as UsdgService | undefined;
   }
@@ -198,8 +203,8 @@ export class RelayService {
     if (!signer || signer !== t.owner) throw new ApiError("SIGNATURE_INVALID");
     // A contract wallet or an EIP-7702 delegated account can make its own call revert or burn gas at the relayer's
     // cost (a fallback, a hook on the token pull): such owners send their trades directly.
-    await this.refuseCode(t.owner);
-    await this.refuseSmall(client, t);
+    await this.refuseCode(client, t.owner);
+    await this.refuseSmall(client, t, head.number);
     let call: Call;
     try {
       call =
@@ -245,23 +250,26 @@ export class RelayService {
   }
 
   /** RELAY_OWNER_CONTRACT when the owner holds code (a contract wallet or an EIP-7702 delegation). */
-  private async refuseCode(owner: Address): Promise<void> {
-    const code = await this.deps.client?.getCode({ address: owner });
+  private async refuseCode(client: PublicClient, owner: Address): Promise<void> {
+    const code = await client.getCode({ address: owner });
     if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
   }
 
   /** Every relay uses one of the day's, whatever its size: orders of next to nothing could use them all up. */
-  private async refuseSmall(client: PublicClient, t: Intent): Promise<void> {
+  private async refuseSmall(client: PublicClient, t: Intent, block: bigint): Promise<void> {
     const least = this.deps.cfg.relayMinGross;
     if (least === 0n) return;
     let gross: bigint;
     try {
-      [gross] = await client.readContract({
-        address: t.market,
-        abi: QUOTE_ABI,
-        functionName: "quoteBuy",
-        args: [t.outcome, t.shares, t.owner],
-      });
+      [gross] = await readsOf(client).read<readonly [bigint, bigint]>(
+        {
+          address: t.market,
+          abi: QUOTE_ABI,
+          functionName: "quoteBuy",
+          args: [t.outcome, t.shares, t.owner],
+        },
+        block,
+      );
     } catch (e) {
       throw await this.prepareError(e);
     }
@@ -319,7 +327,7 @@ export class RelayService {
       throw new ApiError("RELAY_DISABLED");
     }
     // Again under the lock, just before signing: the owner may have delegated code since the first check.
-    await this.refuseCode(t.owner);
+    if (this.own) await this.refuseCode(this.own, t.owner);
     // And the time again: others may have been sent while this one waited for its turn.
     const now = await deps.chain.head();
     assertChainOnTime(deps, now);
@@ -386,7 +394,7 @@ export class RelayService {
 
   /** The node knows this transaction hash (pending or mined). An RPC failure counts as known: the sweep decides. */
   private async known(hash: Hex): Promise<boolean> {
-    return (this.deps.client as NonNullable<ApiDeps["client"]>).getTransaction({ hash }).then(
+    return (this.own as PublicClient).getTransaction({ hash }).then(
       () => true,
       (x) => !(x instanceof TransactionNotFoundError),
     );
@@ -421,7 +429,7 @@ export class RelayService {
 
   private async track(relayId: number, hash: Hex): Promise<void> {
     try {
-      const r = await this.deps.client?.waitForTransactionReceipt({ hash, timeout: 180_000 });
+      const r = await this.own?.waitForTransactionReceipt({ hash, timeout: 180_000 });
       if (r) await this.settleReceipt(relayId, r);
     } catch (e) {
       // Left `sent`: the sweep fetches the receipt later.
@@ -475,7 +483,7 @@ export class RelayService {
    *    (not a sibling intent with another salt, not a direct buy; a call through another contract does not count);
    *  - have succeeded, with the market's Trade for the intent and USDC's pull of exactly maxTotal to the market. */
   async executions(row: SentRow, atBlock: bigint): Promise<Hex[]> {
-    const client = this.deps.client;
+    const client = this.own;
     const sql = this.deps.sql;
     if (!client || (row.mode !== "eip3009" && row.mode !== "permit2")) return [];
     try {
@@ -603,7 +611,7 @@ export class RelayService {
   /** Fetches receipts for `sent` rows (at startup and every SWEEP_EVERY_MS); a row the chain has never seen after
    *  STALE_SENT_SECONDS is marked dropped. Returns how many rows it resolved. */
   async sweep(): Promise<number> {
-    const client = this.deps.client;
+    const client = this.own;
     if (!client) return 0;
     const rows = await this.deps.sql<{ id: number; tx: Buffer; age: number }[]>`
       select id, tx, extract(epoch from now() - created_at)::int as age from relays

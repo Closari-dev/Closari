@@ -19,10 +19,11 @@ import {
   LIVE_CHAIN_ID,
   type Logger,
   RealClock,
+  rpcHttp,
   type ServiceContracts,
   safeErrorText,
 } from "@closari/service";
-import { type Address, createPublicClient, http, type PublicClient } from "viem";
+import type { Address, PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { type ApiChain, rpcChain } from "./chain.ts";
 import { type ApiConfig, assertLiveSettings } from "./config.ts";
@@ -31,7 +32,7 @@ import { KeyService } from "./keys.ts";
 import { RateLimiter, rateGuard } from "./limits.ts";
 import { WATCH_EVERY_MS, watchMonitor } from "./monitor-watch.ts";
 import type { Guard } from "./procs/registry.ts";
-import { shareReads } from "./reads.ts";
+import { ownClientOf, paceReads } from "./reads.ts";
 import { RelayService, SWEEP_EVERY_MS } from "./trade/relay.ts";
 import { TxSender } from "./trade/sender.ts";
 import { UsdgService } from "./trade/usdg.ts";
@@ -111,12 +112,16 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
   });
   assertLiveSettings(cfg, rc.chainId);
   const contracts = await discoverAll(rc.client, cfg.factory);
-  const once = createPublicClient({
-    chain: rc.client.chain,
-    transport: http(cfg.rpcUrl, { retryCount: 0, timeout: 5_000 }),
-  }) as PublicClient;
-  shareReads(rc.client, cfg.rpcMaxPerSecond, once);
-  const chain = rpcChain(rc.client, contracts);
+  // From here on every request has its turn. rpcHttp: what it knows of providers' odd answers.
+  const node = rpcHttp(cfg.rpcUrl, {
+    batchSize: cfg.rpcBatchSize,
+    retryCount: 0,
+    impatient: true,
+    timeoutMs: 5_000,
+  });
+  const client = paceReads(node, rc.client.chain, cfg.rpcMaxPerSecond);
+  const own = ownClientOf(client);
+  const chain = rpcChain(client, contracts);
   const sink = createAlerts({ log, webhooks: cfg.alertWebhooks });
   const timers: ReturnType<typeof setInterval>[] = [];
   const clock = new RealClock({ urls: [cfg.rpcUrl] });
@@ -133,7 +138,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     chainId: rc.chainId,
     contracts,
     chain,
-    client: rc.client,
+    client,
     log,
     alerts: new AlertBook(sink, alertStore(h.sql, "api_alerts"), "api", log),
     guards: [],
@@ -148,7 +153,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     },
   };
   const usdg = new UsdgService({
-    client: rc.client,
+    client: own,
     usdg: contracts.usdg,
     chainId: rc.chainId,
     sql: h.sql,
@@ -165,8 +170,7 @@ export async function openApi(cfg: ApiConfig, opts: { log?: Logger } = {}): Prom
     deps.services.relay = new RelayService(
       deps,
       new TxSender({
-        client: rc.client,
-        rpcUrl: cfg.rpcUrl,
+        client: own,
         key: cfg.relayerPrivateKey,
         gasMarginBps: cfg.gasMarginBps,
         maxGas: cfg.relayMaxGas,

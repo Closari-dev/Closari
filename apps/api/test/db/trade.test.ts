@@ -19,6 +19,7 @@ import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig, RELAY_MAX_GAS_DEFAULT } from "../../src/config.ts";
 import { type ApiDeps, openApi } from "../../src/deps.ts";
+import type { KeyService } from "../../src/keys.ts";
 import { buildTrade, FALLBACK_GAS } from "../../src/trade/build.ts";
 import {
   eip3009TypedData,
@@ -1103,6 +1104,65 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     await s.chain.test.mine({ blocks: 1 });
   });
 
+  test("every request to the node has its turn, whatever is asked for, and a relay goes on in the crowd", async () => {
+    // A node in front of the chain that notes when each request comes.
+    const at: number[] = [];
+    const front = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 60,
+      async fetch(req) {
+        const body = await req.text();
+        const calls = JSON.parse(body) as unknown;
+        const now = performance.now();
+        for (let i = 0; i < (Array.isArray(calls) ? calls.length : 1); i++) at.push(now);
+        const r = await fetch(s.chain.rpc, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        return new Response(await r.text(), { headers: { "content-type": "application/json" } });
+      },
+    });
+    const PER_SECOND = 20;
+    const deps = await openApi(
+      loadApiConfig({
+        ...s.env,
+        RPC_URL: `http://127.0.0.1:${front.port}`,
+        RPC_MAX_PER_SECOND: String(PER_SECOND),
+      }),
+      { log: () => {} },
+    );
+    try {
+      const app = createApp(deps);
+      const x = await signedBuy(acct(11));
+      const keys = deps.services.keys as KeyService;
+      const issuedAt = deps.now();
+      await Bun.sleep(1_000);
+      at.length = 0;
+      const crowd = Array.from({ length: 60 }, async (_, i) => {
+        const from = `0x${(0xbeef00 + i).toString(16).padStart(40, "0")}` as Address;
+        await post(s, "/v1/pool/build", { kind: "deposit", from, assets: "20000000" }, app);
+        const { key } = await keys.create(`10.9.0.${i}`);
+        await keys
+          .link(key, { account: from, issuedAt, signature: `0x${"1b".repeat(65)}` })
+          .catch(() => {});
+      });
+      const start = performance.now();
+      const r = await data(
+        post(s, "/v1/trades/relay", { intentId: x.build.intentId, signature: x.signature }, app),
+      );
+      expect(performance.now() - start).toBeLessThan(8_000);
+      expect(await waitMined(r.relayId as number)).toBe("mined");
+      await Promise.all(crowd);
+      const most = Math.max(...at.map((t) => at.filter((u) => u >= t && u < t + 1_000).length));
+      expect(most).toBeLessThanOrEqual(PER_SECOND + 2);
+    } finally {
+      await close(deps);
+      await front.stop(true);
+    }
+  }, 120_000);
+
   test("GET /v1/intents: unknown, built, dropped (a nonce the node never saw), then resent over the dropped row and mined", async () => {
     const unknown = `0x${"77".repeat(32)}`;
     expect(await err(call(s.app, `/v1/intents/${unknown}`))).toMatchObject({ code: "NOT_FOUND" });
@@ -1455,7 +1515,8 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
           sent += 1;
         },
       });
-      const head = async () => ({ number: 1n, timestamp: heads.shift() ?? open });
+      const number = await blockNow();
+      const head = async () => ({ number, timestamp: heads.shift() ?? open });
       const service = new RelayService({ ...s.deps, chain: { ...s.deps.chain, head } }, sender);
       const e = await service.relay({ ...late, intentId: late.intentId as Hex }, "test").then(
         () => null,
@@ -1472,7 +1533,7 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
         ...s.deps,
         chainId: 4_663,
         now: () => open,
-        chain: { ...s.deps.chain, head: async () => ({ number: 1n, timestamp: open - 60 }) },
+        chain: { ...s.deps.chain, head: async () => ({ number, timestamp: open - 60 }) },
       };
       const late2 = new RelayService(stale, sender).relay(
         { ...late, intentId: late.intentId as Hex },

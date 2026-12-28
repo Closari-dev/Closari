@@ -5,8 +5,9 @@ import { calendar, iLMSRMarketAbi, lmsr } from "@closari/core";
 import { noPg } from "@closari/db/testing";
 import { send, usdgAbi } from "@closari/indexer/testing";
 import { acct } from "@closari/keeper/anvil";
-import { type Address, createWalletClient, http } from "viem";
+import { type Address, createWalletClient, http, type PublicClient } from "viem";
 import { foundry } from "viem/chains";
+import { ownClientOf } from "../../src/reads.ts";
 import { DAY, SMALL, type Stack, startStack } from "../stack.ts";
 import { call } from "../support.ts";
 
@@ -49,7 +50,7 @@ describe.skipIf(noPg())("one market a stock with the launch's budget", () => {
     s = await startStack(PORT, ENV, SMALL);
     m = s.markets[0] as Address;
     // anvil asks for a tip of 1 gwei, which is fifty times what chain 8453 asks altogether.
-    Object.assign(s.deps.client as object, {
+    Object.assign(ownClientOf(s.deps.client as PublicClient), {
       estimateFeesPerGas: async () => ({
         maxFeePerGas: (GWEI_002 * 12n) / 10n,
         maxPriorityFeePerGas: GWEI_002,

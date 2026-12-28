@@ -12,7 +12,7 @@ import {
 } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
-import { buildTurn, HEAD_MS, readsOf } from "../reads.ts";
+import { HEAD_MS, readsOf } from "../reads.ts";
 import {
   eip3009TypedData,
   type Intent,
@@ -61,12 +61,6 @@ export type BuildResult = {
 
 const usdgOf = (deps: ApiDeps) => deps.services.usdg as UsdgService | undefined;
 const b = (h: string) => Buffer.from(h.slice(2), "hex");
-
-/** The owner is a contract wallet, or an account that has delegated to one (EIP-7702). */
-async function hasOwnCode(client: PublicClient, owner: Address): Promise<boolean> {
-  await buildTurn(client);
-  return hasCode(client, owner);
-}
 
 /** Spec §8.4 build: quote at the pinned block, the intent and its hash, the mode, a simulation of the direct path
  *  from the owner (spec adjustment 13), the gas limit with its margin, and the stored intent. */
@@ -119,7 +113,8 @@ async function buildOnce(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
   const usdg = usdgOf(deps);
   let mode: BuildResult["mode"];
   if (i.side === "sell" || i.mode === "direct") mode = "direct";
-  else if (await hasOwnCode(client, i.owner)) {
+  else if (await hasCode(client, i.owner)) {
+    // A contract wallet, or an account that has delegated to one (EIP-7702).
     // USDC asks an account with code whether it signed (ERC-1271), and Permit2 does too. Many such wallets answer no, and the
     // relayer takes none of them, so they are offered the plain purchase.
     if (i.mode !== "auto") throw new ApiError("RELAY_OWNER_CONTRACT");
@@ -136,9 +131,7 @@ async function buildOnce(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
   let gas: bigint | null = null;
   const req = { address: i.market, abi: ABI, functionName: fn, args, account: i.owner } as never;
   try {
-    await buildTurn(client);
     await client.simulateContract(req);
-    await buildTurn(client);
     gas = await client.estimateContractGas(req);
   } catch (e) {
     const name = revertOf(e);
@@ -154,7 +147,6 @@ async function buildOnce(deps: ApiDeps, i: BuildInput): Promise<BuildResult> {
   let approve: BuildResult["approve"] = null;
   if (i.side === "buy" && mode !== "eip3009") {
     const spender = mode === "permit2" ? PERMIT2 : i.market;
-    await buildTurn(client);
     const allowance = await client.readContract({
       address: deps.contracts.usdg,
       abi: usdgAbi,

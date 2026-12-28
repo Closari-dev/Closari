@@ -1,7 +1,6 @@
 // The relayer's nonces on a chain whose nodes do not count a transaction that waits at the sequencer (Base).
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { LIVE_CHAIN_ID } from "@closari/service";
-import { fakeRpc } from "@closari/service/testing";
 import {
   type Chain,
   HttpRequestError,
@@ -18,9 +17,6 @@ const call: Call = {
   functionName: "go",
   args: [],
 };
-// The wallet asks its node for the chain id before it signs.
-const rpc = Object.assign(fakeRpc(), { chainId: foundry.id });
-afterAll(() => rpc.stop());
 function setup(chain: Chain = foundry) {
   const node = { count: 5, answer: undefined as Error | undefined };
   const client = {
@@ -40,14 +36,14 @@ function setup(chain: Chain = foundry) {
   } as unknown as PublicClient;
   const sender = new TxSender({
     client,
-    rpcUrl: rpc.url,
     key: `0x${"11".repeat(32)}`,
     gasMarginBps: 2_500,
     maxGas: 600_000n,
   });
   const next = async () => {
     const p = await sender.prepare(call);
-    expect(parseTransaction(p.raw as `0x02${string}`).nonce).toBe(p.nonce);
+    const t = parseTransaction(p.raw as `0x02${string}`);
+    expect([t.nonce, t.chainId]).toEqual([p.nonce, chain.id]);
     return p;
   };
   return { node, sender, next, client };
@@ -103,14 +99,9 @@ describe("the fee for the data on Base's parent chain", () => {
   test("is part of what a relay can cost, with room for a rise; other chains have none", async () => {
     const plain = await setup().next();
     expect(plain.reserveWei).toBe(plain.gas * plain.maxFeePerGas);
-    Object.assign(rpc, { chainId: LIVE_CHAIN_ID });
-    try {
-      const p = await onBase(async () => 4_000_000_000n).next();
-      expect(p.reserveWei).toBe(p.gas * p.maxFeePerGas + 6_000_000_000n);
-      const unread = onBase(() => Promise.reject(new Error("no answer")));
-      await expect(unread.next()).rejects.toThrow("no answer");
-    } finally {
-      Object.assign(rpc, { chainId: foundry.id });
-    }
+    const p = await onBase(async () => 4_000_000_000n).next();
+    expect(p.reserveWei).toBe(p.gas * p.maxFeePerGas + 6_000_000_000n);
+    const unread = onBase(() => Promise.reject(new Error("no answer")));
+    await expect(unread.next()).rejects.toThrow("no answer");
   });
 });
