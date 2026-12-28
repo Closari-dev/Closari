@@ -14,6 +14,7 @@ import {
   size,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { nodeSawIt } from "./revert.ts";
 
 export type Call = { address: Address; abi: Abi; functionName: string; args: readonly unknown[] };
 /** A signed relayer transaction, not yet broadcast. `reserveWei` is its worst-case cost: gas limit × max fee, and on Base the
@@ -56,6 +57,14 @@ const gasPriceOracleAbi = parseAbi([
 const GWEI = 1_000_000_000n;
 /** Base includes a transaction within a second or two. One that is still out after this long is the chain's to count. */
 export const NONCE_KEPT_MS = 20_000;
+/** The node holds another transaction with this nonce. */
+const nonceWaits = (e: unknown): boolean =>
+  e instanceof BaseError &&
+  e.walk(
+    (x) =>
+      x instanceof BaseError &&
+      /replacement transaction underpriced/i.test(`${x.shortMessage} ${x.details}`),
+  ) !== null;
 /** The node read the transaction and said no. */
 const answered = (e: unknown): boolean =>
   e instanceof BaseError && e.walk((x) => x instanceof RpcRequestError) !== null;
@@ -65,9 +74,9 @@ const answered = (e: unknown): boolean =>
  *  the broadcast. The key stays inside viem's account: it is never stored on this object, logged or returned. */
 export class TxSender {
   readonly address: Address;
-  /** The nonce after the last one sent, for a moment: on a chain without a public list of pending transactions (Base) a node
-   *  may not count a transaction that waits at the sequencer, and may be some blocks behind. */
-  private next: { nonce: number; until: number } | null = null;
+  /** What was sent, by nonce, for a moment: on a chain without a public list of pending transactions (Base) a node may not count
+   *  a transaction that waits at the sequencer, and may be some blocks behind. `raw`: whether it arrived is not known. */
+  private readonly sent = new Map<number, { at: number; raw?: Hex }>();
   private readonly account: PrivateKeyAccount;
   private readonly o: {
     client: PublicClient;
@@ -117,8 +126,7 @@ export class TxSender {
       // biome-ignore lint/complexity/useMathMinMax: bigints
       fees.maxPriorityFeePerGas < maxFeePerGas ? fees.maxPriorityFeePerGas : maxFeePerGas;
     const counted = await c.getTransactionCount({ address: this.address, blockTag: "pending" });
-    const mine = this.next && Date.now() < this.next.until ? this.next.nonce : 0;
-    const nonce = Math.max(counted, mine);
+    const nonce = await this.nonceAfter(counted);
     if (!c.chain) throw new Error("the relayer's client names no chain");
     const raw = await this.account.signTransaction({
       chainId: c.chain.id,
@@ -134,6 +142,48 @@ export class TxSender {
     return { hash: keccak256(raw), raw, nonce, gas, maxFeePerGas, reserveWei };
   }
 
+  /** The nonce for the next transaction, when the chain counts `counted`. What waits behind a gap is never mined, so one whose
+   *  answer was lost is sent again before anything is built on it, and one that the chain does not count after NONCE_KEPT_MS is
+   *  replaced. Throws while it is not known whether the last one arrived. */
+  private async nonceAfter(counted: number): Promise<number> {
+    const now = Date.now();
+    const old = (nonce: number) => now - (this.sent.get(nonce)?.at ?? now) >= NONCE_KEPT_MS;
+    for (const nonce of [...this.sent.keys()])
+      if (nonce < counted && old(nonce)) this.sent.delete(nonce);
+    if (old(counted)) {
+      // Those behind it get their time from now on: they can be mined once this one is.
+      for (const [nonce, s] of this.sent) if (nonce > counted) s.at = now;
+      return counted;
+    }
+    let nonce = counted;
+    for (let s = this.sent.get(nonce); s; s = this.sent.get(nonce)) {
+      if (s.raw) {
+        await this.send(nonce, s.raw).catch((e) => {
+          if (!answered(e)) throw e;
+        });
+        if (!this.sent.has(nonce)) break;
+      }
+      nonce += 1;
+    }
+    return nonce;
+  }
+
+  /** Sends the bytes and notes what is known of their nonce afterwards. */
+  private async send(nonce: number, raw: Hex): Promise<Hex> {
+    const at = this.sent.get(nonce)?.raw === raw ? (this.sent.get(nonce)?.at ?? 0) : Date.now();
+    try {
+      const hash = await this.o.client.sendRawTransaction({ serializedTransaction: raw });
+      this.sent.set(nonce, { at });
+      return hash;
+    } catch (e) {
+      if (!answered(e)) this.sent.set(nonce, { at, raw });
+      // Refused, but something else has this nonce, or this very transaction is there.
+      else if (nodeSawIt(e) || nonceWaits(e)) this.sent.set(nonce, { at });
+      else this.sent.delete(nonce);
+      throw e;
+    }
+  }
+
   /** The most that the parent chain's part can be for a transaction of so many bytes, with half as much again for a rise until
    *  the block. A read that fails fails the relay: a cost that is not known must not count as none. */
   private async dataFee(bytes: number): Promise<bigint> {
@@ -147,18 +197,7 @@ export class TxSender {
     return (most * 3n) / 2n;
   }
 
-  /** A send whose answer was lost may have arrived, so its nonce counts as used too; one that a node refused does not. After
-   *  NONCE_KEPT_MS the chain knows better. */
-  async broadcast(p: Prepared): Promise<Hex> {
-    const used = { nonce: p.nonce + 1, until: Date.now() + NONCE_KEPT_MS };
-    try {
-      const hash = await this.o.client.sendRawTransaction({ serializedTransaction: p.raw });
-      this.next = used;
-      return hash;
-    } catch (e) {
-      if (answered(e)) this.next = null;
-      else this.next = used;
-      throw e;
-    }
+  broadcast(p: Prepared): Promise<Hex> {
+    return this.send(p.nonce, p.raw);
   }
 }
