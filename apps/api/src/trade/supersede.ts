@@ -6,10 +6,10 @@ import {
   type Hex,
   isAddressEqual,
   type Log,
-  type PublicClient,
   parseAbi,
   parseEventLogs,
 } from "viem";
+import type { ReadCall } from "../reads.ts";
 import { type Intent, intentHash, PERMIT2 } from "./intent.ts";
 
 /** The market's Trade event (owner, outcome and builder are indexed). */
@@ -52,29 +52,26 @@ const authAbi = parseAbi([
   "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
 ]);
 
-/** The intent's EIP-3009 authorisation or Permit2 nonce is spent (by a trade or a cancellation), optionally at a
- *  pinned block. Throws on an RPC failure or a revert (for example USDC's EIP-3009 facet removed). */
+/** The intent's EIP-3009 authorisation or Permit2 nonce is spent (by a trade or a cancellation), at the block that `read`
+ *  asks at. Throws on an RPC failure or a revert (for example USDC's EIP-3009 facet removed). */
 export async function nonceUsed(
-  client: PublicClient,
+  read: <T>(call: ReadCall) => Promise<T>,
   usdg: Address,
   r: { mode: "eip3009" | "permit2"; owner: Address; intentId: Hex },
-  blockNumber?: bigint,
 ): Promise<boolean> {
   if (r.mode === "eip3009")
-    return client.readContract({
+    return read<boolean>({
       address: usdg,
       abi: authAbi,
       functionName: "authorizationState",
       args: [r.owner, r.intentId],
-      blockNumber,
     });
   const nonce = BigInt(r.intentId);
-  const bitmap = await client.readContract({
+  const bitmap = await read<bigint>({
     address: PERMIT2,
     abi: permit2Abi,
     functionName: "nonceBitmap",
     args: [r.owner, nonce >> 8n],
-    blockNumber,
   });
   return ((bitmap >> (nonce & 255n)) & 1n) === 1n;
 }

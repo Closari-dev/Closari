@@ -3,6 +3,7 @@ import { safeErrorText } from "@closari/service";
 import { z } from "zod";
 import { enc } from "../envelope.ts";
 import { ApiError } from "../errors.ts";
+import { readsOf } from "../reads.ts";
 import type { IntentJson } from "../trade/intent.ts";
 import { nonceUsed } from "../trade/supersede.ts";
 import type { UsdgService } from "../trade/usdg.ts";
@@ -53,16 +54,18 @@ export const intentsGet = proc({
     const usdg = deps.services.usdg as UsdgService | undefined;
     const modeCurrent =
       mode === "direct" || !usdg ? null : mode === (usdg.eip3009Ready() ? "eip3009" : "permit2");
-    let executed: boolean | null = null;
-    if (mode !== "direct" && deps.client) {
+    // Our transaction used the nonce, or the one that came before it.
+    let executed: boolean | null =
+      rl?.status === "mined" || rl?.status === "superseded" ? true : null;
+    if (executed === null && mode !== "direct" && deps.client) {
       try {
-        const head = await deps.chain.head();
-        executed = await nonceUsed(
-          deps.client,
-          deps.contracts.usdg,
-          { mode, owner, intentId },
-          head.number,
-        );
+        const { number } = await deps.chain.head();
+        const shared = readsOf(deps.client);
+        executed = await nonceUsed((call) => shared.read(call, number), deps.contracts.usdg, {
+          mode,
+          owner,
+          intentId,
+        });
       } catch (e) {
         // Unknown: an RPC failure, or USDC's EIP-3009 facet removed (authorizationState reverts).
         deps.log("warn", "intent nonce read failed", { error: safeErrorText(e) });

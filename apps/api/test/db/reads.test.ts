@@ -3,9 +3,10 @@ import { settlement } from "@closari/core";
 import { SCHEMA_VERSION } from "@closari/db";
 import { freshDatabase, noPg, type TestDb } from "@closari/db/testing";
 import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
+import type { PublicClient } from "viem";
 import { createApp } from "../../src/app.ts";
 import { checkSchema } from "../../src/deps.ts";
-import { call, testDeps, trpcGet, trpcPost } from "../support.ts";
+import { call, NOW, stubChain, testDeps, trpcGet, trpcPost } from "../support.ts";
 
 const INTENT = `0x${"ab".repeat(32)}`;
 
@@ -249,6 +250,58 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
       x.json(),
     )) as { error: { data: { apiCode: string; httpStatus: number } } };
     expect(trpcBad.error.data).toMatchObject({ apiCode: "BAD_REQUEST", httpStatus: 400 });
+  });
+
+  test("many who ask for an intent at one block share one read of its nonce; a mined relay needs none", async () => {
+    const reads: { functionName: string; blockNumber: bigint }[] = [];
+    let fail = false;
+    const client = {
+      readContract: async (q: { functionName: string; blockNumber: bigint }) => {
+        reads.push(q);
+        if (fail) throw new Error("no answer");
+        return false;
+      },
+    } as unknown as PublicClient;
+    let head = 100n;
+    const chain = stubChain({ head: async () => ({ number: head, timestamp: NOW }) });
+    const live = createApp(testDeps(t.sql, { client, chain }));
+    const executed = async () =>
+      ((await json(call(live, `/v1/intents/${INTENT}`))).data as { executed: boolean | null })
+        .executed;
+    const all = await Promise.all(Array.from({ length: 200 }, executed));
+    expect(new Set(all)).toEqual(new Set([false]));
+    expect(reads.map((r) => [r.functionName, r.blockNumber])).toEqual([
+      ["authorizationState", 100n],
+    ]);
+    // The next block is another question. Nobody's failed read is an answer.
+    head = 101n;
+    fail = true;
+    expect(await executed()).toBeNull();
+    fail = false;
+    expect(await executed()).toBe(false);
+    expect(reads).toHaveLength(3);
+    const relay = (status: string) => t.sql`
+      insert into relays (intent_id, account, market, mode, utc_day, status, tx)
+      values (decode(${INTENT.slice(2)}, 'hex'), decode(${S.bob.slice(2)}, 'hex'), decode(${S.m0.slice(2)}, 'hex'),
+              'eip3009', '2026-11-25', ${status}, decode(${"cd".repeat(32)}, 'hex'))
+      on conflict (intent_id) do update set status = excluded.status`;
+    head = 102n;
+    try {
+      // Both say that the signature was used, by our transaction or by another one.
+      for (const status of ["mined", "superseded"]) {
+        await relay(status);
+        expect(await executed()).toBe(true);
+      }
+      expect(reads).toHaveLength(3);
+      // A reverted or dropped one says nothing about it.
+      for (const status of ["reverted", "dropped", "sent"]) {
+        await relay(status);
+        expect(await executed()).toBe(false);
+      }
+      expect(reads).toHaveLength(4);
+    } finally {
+      await t.sql`delete from relays`;
+    }
   });
 
   test("the API refuses an older schema (D49)", async () => {

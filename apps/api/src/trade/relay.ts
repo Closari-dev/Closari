@@ -14,6 +14,7 @@ import {
 } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
+import type { ReadCall } from "../reads.ts";
 import {
   eip3009TypedData,
   type Intent,
@@ -478,7 +479,8 @@ export class RelayService {
     const sql = this.deps.sql;
     if (!client || (row.mode !== "eip3009" && row.mode !== "permit2")) return [];
     try {
-      const spent = await nonceUsed(client, this.deps.contracts.usdg, {
+      const read = <T>(call: ReadCall) => client.readContract(call as never) as Promise<T>;
+      const spent = await nonceUsed(read, this.deps.contracts.usdg, {
         mode: row.mode,
         owner: row.account,
         intentId: row.intentId,
