@@ -7,7 +7,9 @@ import { ingestPage } from "../../src/ingest.ts";
 import {
   LISTED_BEFORE_OPEN,
   nextListingJob,
+  pausedFindings,
   type SessionToken,
+  skippedDays,
   unlistedSessions,
 } from "../../src/monitor/next-listing.ts";
 import { listAgeFindings, STEP_NOTICE, stepFindings } from "../../src/monitor/steps.ts";
@@ -30,6 +32,22 @@ const row = (o: Partial<SessionToken> = {}): SessionToken => ({
 const keys = (rows: SessionToken[], now: number, paused = false) =>
   unlistedSessions(rows, paused, now).map((f) => f.key);
 const KEY = `nextDayUnlisted:${A(1)}:5`;
+
+describe("what the guardian stopped", () => {
+  test("a pause is said as long as it lasts", () => {
+    expect(pausedFindings(false)).toEqual([]);
+    expect(pausedFindings(true).map((f) => f.key)).toEqual(["listingPaused"]);
+  });
+  test("a skipped day is said from the time on at which a missing one would be", () => {
+    const said = (r: SessionToken, now: number) => skippedDays([r], now).map((f) => f.key);
+    const skipped = row({ skipped: true });
+    expect(said(skipped, OPEN - LISTED_BEFORE_OPEN - 1)).toEqual([]);
+    expect(said(skipped, OPEN - LISTED_BEFORE_OPEN)).toEqual([`daySkipped:${A(1)}:5`]);
+    expect(said(skipped, OPEN + 23_400)).toEqual([]);
+    expect(said(row(), OPEN)).toEqual([]);
+    expect(said(row({ skipped: true, listed: true }), OPEN)).toEqual([]);
+  });
+});
 
 describe("unlistedSessions", () => {
   test("from twelve hours before the open until the bell", () => {

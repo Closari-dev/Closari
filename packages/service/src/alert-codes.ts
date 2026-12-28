@@ -438,6 +438,22 @@ export const ALERT_CODES = {
     action:
       "Top up the pool with the amount and the command that `bun run launch:pool` names (infra/runbook-launch.md) until one hour before the open; the keeper then lists within ten minutes.",
   },
+  listingPaused: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The guardian has paused listing, so the keeper lists no new day, and nextDayUnlisted says nothing meanwhile. Markets that are listed already go on.",
+    action:
+      "If the reason for the pause is gone, have the guardian resume listing at least an hour before the open, or that day has no markets.",
+  },
+  daySkipped: {
+    severity: "warn",
+    raisedBy: ["monitor"],
+    meaning:
+      "The guardian has skipped the next session of a listed stock, and the day is not on the list of days that are left out. The stock has no market on that day.",
+    action:
+      "If the skip was not meant, have the guardian take it back at least an hour before the open.",
+  },
   nextDayUnlisted: {
     severity: "critical",
     raisedBy: ["monitor"],

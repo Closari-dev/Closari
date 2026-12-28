@@ -81,6 +81,32 @@ export function unlistedSessions(
   );
 }
 
+/** A pause or a skipped day is a decision of the guardian, and the alert for missing markets rests meanwhile. So it is said as long
+ *  as it lasts: one that was forgotten means a day without markets. */
+export function pausedFindings(paused: boolean): Finding[] {
+  if (!paused) return [];
+  const msg = "the guardian has paused listing: no new markets until somebody resumes it";
+  return [{ code: "listingPaused", key: "listingPaused", msg, detail: {} }];
+}
+/** Days that the guardian skipped and no list of ours has, from the time on at which a missing listing would be an alert. */
+export function skippedDays(
+  rows: SessionToken[],
+  now: number,
+  views: ReadonlyMap<Address, Address> = new Map(),
+  lists: leftOut.LeftOutLists = {},
+): Finding[] {
+  return rows
+    .filter((r) => r.skipped && !r.listed)
+    .filter((r) => now >= r.openTs - LISTED_BEFORE_OPEN && now < r.closeTs)
+    .filter((r) => !leftOut.leftOut(views.get(r.token) ?? r.token, r.dayId, lists))
+    .map((r) => ({
+      code: "daySkipped",
+      key: `daySkipped:${r.token}:${r.dayId}`,
+      msg: "the guardian has skipped the next session of a listed token, which has no market then",
+      detail: { token: r.token, ticker: r.ticker, dayId: r.dayId, openTs: r.openTs },
+    }));
+}
+
 async function sessionTokens(ix: IndexerCtx, now: number): Promise<SessionToken[]> {
   const rows = (await ix.db.execute(dsql`
     select a.token, a.ticker, c.day_id, c.early_close, (l.token is not null) as listed,
@@ -199,9 +225,12 @@ export function nextListingJob(
           states.set(token, null);
           failure ??= e;
         }
+      const paused = await listingPaused(ix);
+      await run.raiseAndSettle("listingPaused", pausedFindings(paused));
+      await run.raiseAndSettle("daySkipped:", skippedDays(rows, now, views, lists));
       await run.raiseAndSettle(
         "nextDayUnlisted:",
-        unlistedSessions(rows, await listingPaused(ix), now, states, exDays, views, lists),
+        unlistedSessions(rows, paused, now, states, exDays, views, lists),
       );
       await run.raiseAndSettle("daySkipNeeded:", skipFindings(rows, views, now, lists));
       await run.raiseAndSettle(
