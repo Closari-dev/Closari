@@ -38,6 +38,33 @@ describe("the lane", () => {
   });
 });
 
+test("a pace that gives no turn for a moment does not end the lane: whoever waits is served after it", async () => {
+  let refusals = 3;
+  const pace = new Pace(100);
+  const turn = pace.turn.bind(pace);
+  pace.turn = () => (refusals-- > 0 ? Promise.reject(new Error("no turn")) : turn());
+  const lane = new Lane(pace, 2_000);
+  await Promise.all([lane.turn("own"), lane.turn("visitor")]);
+  await lane.turn("visitor");
+  // One that never gives a turn: the visitor hears of it.
+  pace.turn = () => Promise.reject(new Error("no turn"));
+  const late = new Lane(pace, 200);
+  await expect(late.turn("visitor")).rejects.toThrow();
+});
+
+test("a clock that is set back stops nobody", async () => {
+  const real = Date.now;
+  const pace = new Pace(50);
+  await pace.turn();
+  try {
+    Date.now = () => real() - 3_600_000;
+    await pace.turn();
+    await new Lane(pace).turn("visitor");
+  } finally {
+    Date.now = real;
+  }
+});
+
 describe("the API's client", () => {
   const address = contractAt(7);
   test("keeps the number of requests a second, and its own do not wait behind two hundred visitors", async () => {

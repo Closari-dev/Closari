@@ -41,6 +41,8 @@ export const RPC_MAX_PER_SECOND = 20;
 /** The RPC said that it was too much: nothing for this long. */
 const REFUSED_MS = 1_000;
 const RECOVER_MS = 15_000;
+/** Milliseconds that only go forward. The time of day can be set back, and then nothing would have its turn for that long. */
+const elapsed = () => performance.now();
 /** Two a second carry a head and 60 reads each second. */
 const MIN_PER_SECOND = 2;
 
@@ -53,7 +55,7 @@ export class Pace {
   constructor(
     private readonly max: number,
     private readonly maxWaitMs = 3_000,
-    private readonly clock: () => number = Date.now,
+    private readonly clock: () => number = elapsed,
   ) {
     this.rate = max;
   }
@@ -107,7 +109,7 @@ export class SharedReads {
   constructor(
     private readonly client: PublicClient,
     private readonly pace = new Pace(RPC_MAX_PER_SECOND / 2),
-    private readonly clock: () => number = Date.now,
+    private readonly clock: () => number = elapsed,
   ) {}
 
   /** The blocks whose answers are kept. */
@@ -266,6 +268,7 @@ export class SharedReads {
 /** Whose request it is: a visitor's, or the API's own (the relayer's transactions, the watch of USDC). */
 export type Whose = "visitor" | "own";
 type Turn = { at: number; go(): void; refuse(): void };
+const NO_TURN_MS = 100;
 
 /** One pace for the requests that cannot be shared. The API's own go ahead of the visitors' and are never turned away, or a relay
  *  could not be sent while many build trades. When both wait they take turns, so that relays never stop the visitors either. */
@@ -276,7 +279,7 @@ export class Lane {
   constructor(
     readonly pace: Pace,
     private readonly maxWaitMs = 3_000,
-    private readonly clock: () => number = Date.now,
+    private readonly clock: () => number = elapsed,
   ) {}
 
   turn(whose: Whose): Promise<void> {
@@ -297,9 +300,14 @@ export class Lane {
     this.pumping = true;
     const { visitor, own } = this.waiting;
     while (visitor.length > 0 || own.length > 0) {
-      await this.pace.turn();
+      // A pace that gives no turn is asked again: whoever waits here has nobody else to call them.
+      const isTurn = await this.pace.turn().then(
+        () => true,
+        () => Bun.sleep(NO_TURN_MS).then(() => false),
+      );
       const late = this.clock() - this.maxWaitMs;
       while (visitor[0] && visitor[0].at < late) visitor.shift()?.refuse();
+      if (!isTurn) continue;
       const whose =
         own.length > 0 && (visitor.length === 0 || this.last === "visitor") ? own : visitor;
       this.last = whose === own ? "own" : "visitor";
