@@ -21,6 +21,8 @@ export const usdgAbi = parseAbi([
 export const FACET_NOT_FOUND = "0x800ab12c";
 export type UsdgMode = "eip3009" | "permit2";
 export const PROBE_EVERY_MS = 600_000;
+/** After a read that failed it is asked again so soon. */
+export const PROBE_AGAIN_MS = 15_000;
 const ZERO32 = `0x${"00".repeat(32)}` as Hex;
 
 /** USDC has no eip712Domain() or version(): match DOMAIN_SEPARATOR() against name() with versions "1" and "2". */
@@ -80,7 +82,10 @@ export async function probeUsdg(
 export class UsdgService {
   mode: UsdgMode | "unknown" = "unknown";
   domain: TypedDataDomain | null = null;
-  private timer: ReturnType<typeof setInterval> | undefined;
+  /** No answer yet to what `domain` is. Null alone can also mean that no version matches, and that is an answer. */
+  private unread = true;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private stopped = false;
 
   constructor(
     private readonly o: {
@@ -98,20 +103,22 @@ export class UsdgService {
   async init(): Promise<void> {
     const prev = await getApiState<{ mode: UsdgMode }>(this.o.sql, "usdg.mode");
     if (prev?.mode === "eip3009" || prev?.mode === "permit2") this.mode = prev.mode;
-    this.domain = await deriveDomain(
-      this.o.client,
-      this.o.usdg,
-      this.o.chainId,
-      this.o.override,
-      this.o.log,
-    ).catch((e) => {
-      this.o.log("warn", "USDC domain not read", { error: safeErrorText(e) });
-      return null;
-    });
     await this.refresh();
   }
 
-  async refresh(): Promise<void> {
+  private async readDomain(): Promise<void> {
+    const { client, usdg, chainId, override, log } = this.o;
+    try {
+      this.domain = await deriveDomain(client, usdg, chainId, override, log);
+      this.unread = false;
+    } catch (e) {
+      log("warn", "USDC domain not read", { error: safeErrorText(e) });
+    }
+  }
+
+  /** Reads what is not known yet and looks at the signing mode. False: a read failed, and it has to be done again soon. */
+  async refresh(): Promise<boolean> {
+    if (this.unread) await this.readDomain();
     const r = await probeUsdg(this.o.client, this.o.usdg, this.o.probe).catch(
       () => "unknown" as const,
     );
@@ -128,9 +135,15 @@ export class UsdgService {
         domain: this.domain !== null,
         probe: "failed",
       });
-      return;
+      return false;
     }
-    await this.o.alerts.clear("usdgProbeFailed");
+    if (this.unread)
+      await this.o.alerts.raise(
+        "usdgProbeFailed",
+        "usdgProbeFailed",
+        "the USDC signing domain was not read; until it is, orders are signed for Permit2",
+      );
+    else await this.o.alerts.clear("usdgProbeFailed");
     // A change raises usdgModeChanged; a probe that finds the same mode again (one cycle stable) resolves it.
     if (r === this.mode) await this.o.alerts.clear("usdgModeChanged");
     else if (this.mode !== "unknown")
@@ -145,8 +158,9 @@ export class UsdgService {
       mode: r,
       at: now,
       domain: this.domain !== null,
-      probe: "ok",
+      probe: this.unread ? "failed" : "ok",
     });
+    return !this.unread;
   }
 
   eip3009Ready(): boolean {
@@ -154,15 +168,22 @@ export class UsdgService {
   }
 
   start(): void {
-    this.timer = setInterval(() => {
-      this.refresh().catch((e) =>
-        this.o.log("warn", "USDC probe failed", { error: safeErrorText(e) }),
-      );
-    }, PROBE_EVERY_MS);
-    this.timer.unref?.();
+    const next = (ms: number) => {
+      if (this.stopped) return;
+      this.timer = setTimeout(async () => {
+        const well = await this.refresh().catch((e) => {
+          this.o.log("warn", "USDC probe failed", { error: safeErrorText(e) });
+          return false;
+        });
+        next(well ? PROBE_EVERY_MS : PROBE_AGAIN_MS);
+      }, ms);
+      this.timer.unref?.();
+    };
+    next(this.unread || this.mode === "unknown" ? PROBE_AGAIN_MS : PROBE_EVERY_MS);
   }
 
   stop(): void {
-    clearInterval(this.timer);
+    this.stopped = true;
+    clearTimeout(this.timer);
   }
 }
