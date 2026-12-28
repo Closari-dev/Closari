@@ -15,6 +15,7 @@ import {
   parseSignature,
   RpcRequestError,
 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 import { createApp } from "../../src/app.ts";
 import { loadApiConfig, RELAY_MAX_GAS_DEFAULT } from "../../src/config.ts";
@@ -29,7 +30,7 @@ import {
   permit2TypedData,
   RECEIVE_WITH_AUTHORIZATION,
 } from "../../src/trade/intent.ts";
-import { RelayService } from "../../src/trade/relay.ts";
+import { LINE_MAX, RelayService } from "../../src/trade/relay.ts";
 import { resumeRelay } from "../../src/trade/relay-state.ts";
 import { deriveDomain, type UsdgService } from "../../src/trade/usdg.ts";
 import { type Stack, startStack } from "../stack.ts";
@@ -988,6 +989,36 @@ describe.skipIf(noPg())("quotes, build and relay on anvil", () => {
     expect((small.build.direct as { data: string }).data).toStartWith("0x");
     const status = await data(call(s.app, "/v1/status"));
     expect(status.relay).toMatchObject({ caps: { perConnection: 100 }, minGross: "1000000" });
+  });
+
+  test("an order that its owner cannot pay does not get in line, and the line has an end", async () => {
+    const poor = privateKeyToAccount(`0x${"b7".repeat(32)}`);
+    const b = await data(
+      post(s, "/v1/trades/build", {
+        market: m0,
+        owner: poor.address,
+        outcome: 1,
+        side: "buy",
+        shares: 5_000_000n,
+        mode: "eip3009",
+      }),
+    );
+    const signature = await poor.signTypedData(b.typedData as never);
+    expect(
+      await err(post(s, "/v1/trades/relay", { intentId: b.intentId, signature })),
+    ).toMatchObject({ code: "SIMULATION_REVERTED", details: { error: "InsufficientBalance" } });
+    const relay = s.deps.services.relay as unknown as {
+      exclusive<T>(f: () => Promise<T>): Promise<T>;
+    };
+    let open = () => {};
+    const door = new Promise<void>((r) => {
+      open = r;
+    });
+    const line = Array.from({ length: LINE_MAX }, () => relay.exclusive(() => door));
+    await expect(relay.exclusive(async () => 1)).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    open();
+    await Promise.all(line);
+    expect(await relay.exclusive(async () => 1)).toBe(1);
   });
 
   test("a multiplier that changed since the listing: no quote and no trade until it is what it was", async () => {

@@ -42,7 +42,7 @@ import {
   SUPERSEDE_LOOKBACK_BLOCKS,
   TRADE_EVENT,
 } from "./supersede.ts";
-import type { UsdgService } from "./usdg.ts";
+import { type UsdgService, usdgAbi } from "./usdg.ts";
 
 /** An account whose last relays of the UTC day all reverted, this many, gets no more of them that day. */
 export const ACCOUNT_REVERTS = 5;
@@ -52,6 +52,8 @@ export const REVERTS_ALERT = 5;
 export const REVERTING_ACCOUNTS = 3;
 /** anvil's chain id: the local devnet and the public test network. */
 const ANVIL_CHAIN_ID = 31_337;
+/** So many relays may wait for their turn: a relay takes about a second, and the proxy gives up after 30. */
+export const LINE_MAX = 20;
 /** Receipt sweep period, and the age after which a `sent` row the chain does not know is marked dropped. */
 export const SWEEP_EVERY_MS = 60_000;
 export const STALE_SENT_SECONDS = 900;
@@ -119,6 +121,7 @@ export class RelayService {
   /** Serialises everything from the duplicate and cap checks to the broadcast, so concurrent requests cannot pass a
    *  cap, a pause cannot be missed, and the relayer's nonces stay in order. */
   private gate: Promise<unknown> = Promise.resolve();
+  private inLine = 0;
   /** The relays of each connection (rateIdOf) in the UTC day `day`. In memory only: an address is never stored, and what a
    *  restart forgets, the caps in the database still bound. */
   private connections = { day: "", used: new Map<string, number>() };
@@ -147,7 +150,12 @@ export class RelayService {
   }
 
   private exclusive<T>(f: () => Promise<T>): Promise<T> {
-    const p = this.gate.then(f, f);
+    // Whoever is too far back would be cut off by the proxy before the turn comes, and may then not know what became of the order.
+    if (this.inLine >= LINE_MAX) return Promise.reject(new ApiError("RATE_LIMITED"));
+    this.inLine += 1;
+    const p = this.gate.then(f, f).finally(() => {
+      this.inLine -= 1;
+    });
     this.gate = p.catch(() => {});
     return p;
   }
@@ -205,6 +213,7 @@ export class RelayService {
     // cost (a fallback, a hook on the token pull): such owners send their trades directly.
     await this.refuseCode(client, t.owner);
     await this.refuseSmall(client, t, head.number);
+    await this.refuseUnfunded(client, t, head.number);
     let call: Call;
     try {
       call =
@@ -253,6 +262,15 @@ export class RelayService {
   private async refuseCode(client: PublicClient, owner: Address): Promise<void> {
     const code = await client.getCode({ address: owner });
     if (code && code !== "0x") throw new ApiError("RELAY_OWNER_CONTRACT");
+  }
+
+  /** An order that its owner cannot pay does not wait in line with those that can be carried out. */
+  private async refuseUnfunded(client: PublicClient, t: Intent, block: bigint): Promise<void> {
+    const { usdg } = this.deps.contracts;
+    const call = { address: usdg, abi: usdgAbi, functionName: "balanceOf", args: [t.owner] };
+    const has = await readsOf(client).read<bigint>(call, block);
+    if (has < t.maxTotal)
+      throw new ApiError("SIMULATION_REVERTED", { error: "InsufficientBalance" });
   }
 
   /** Every relay uses one of the day's, whatever its size: orders of next to nothing could use them all up. */
