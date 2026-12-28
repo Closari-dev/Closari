@@ -13,7 +13,7 @@ import {
   toHex,
 } from "viem";
 import type { AlertWebhooks } from "./alerts.ts";
-import { type Contracts, discoverAll, discoverContracts } from "./chain.ts";
+import { type Contracts, discoverAll, discoverContracts, stakingStatus } from "./chain.ts";
 import { ServiceConfigError } from "./env.ts";
 import { safeErrorText } from "./errors.ts";
 import { inParts, LOG_ADDRESSES_MAX, type LogFilter, rawGetLogs } from "./logs.ts";
@@ -176,7 +176,12 @@ export const checkReceipts = (check: SelfCheck, name: string, url: string, inste
 export const checkStaking = (check: SelfCheck, client: PublicClient, factory: Address) =>
   check.part("staking, USDC and CLSR", async (note) => {
     const c = await discoverAll(client, factory);
-    if (c.clsr === null) note("staking is not deployed yet, so there is no CLSR");
+    if (c.clsr === null)
+      note(
+        (await stakingStatus(client, c.staking)) === "strange"
+          ? "A CONTRACT THAT IS NOT OURS STANDS AT THE STAKING ADDRESS, or this build is older than our own: staking is not shown"
+          : "staking is not deployed yet, so there is no CLSR",
+      );
     return c;
   });
 

@@ -78,10 +78,10 @@ export function rpcChain(client: PublicClient, c: ServiceContracts): ApiChain {
       : shared.read<T>(call, blockNumber);
   };
   /** A read of the staking contract. The factory names its address from the start, but on mainnet it is deployed only when
-   *  $CLSR exists. Before that nobody has a stake, and `none` is the true answer. The address is looked at again at each
+   *  $CLSR exists. Before that, and for a contract there that is not ours, `none` is the true answer. The address is looked at again at each
    *  block, so the API sees staking in the block in which it appears, without a restart. */
   const staked = async <T>(functionName: string, args: unknown[], block: bigint, none: T) =>
-    (await shared.hasCode(c.staking, block))
+    (await shared.hasStaking(c.staking, block))
       ? r<T>(c.staking, clsrStakingAbi, functionName, args, block)
       : none;
   const chain: ApiChain = {

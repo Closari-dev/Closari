@@ -1,6 +1,6 @@
 // Every visitor's reads of the chain in as few requests as possible, and never more than a fixed number a second: the
 // API reads through a public RPC that refuses whoever asks too much, and then it refuses everybody.
-import { hasCode, isRateLimited as refused } from "@closari/service";
+import { isRateLimited as refused, stakingStatus } from "@closari/service";
 import {
   type Address,
   BaseError,
@@ -143,14 +143,14 @@ export class SharedReads {
     return this.good.v;
   }
 
-  /** Whether a contract stands at `address` at `block`. Code that was seen once stays; that there is none is asked again at
+  /** Whether our staking contract stands at `address` at `block`. One that was seen once stays; that there is none is asked again at
    *  every block, so nothing has to be restarted when it comes. A failed read throws, and the next one asks again. */
-  hasCode(address: Address, block: bigint): Promise<boolean> {
+  hasStaking(address: Address, block: bigint): Promise<boolean> {
     if (this.coded.has(address)) return Promise.resolve(true);
     const key = `${address}|${block}`;
     if (this.uncoded?.key === key) return this.uncoded.v;
     const v = this.pace.turn().then(async () => {
-      const there = await hasCode(this.client, address, block);
+      const there = (await stakingStatus(this.client, address, block)) === "ours";
       if (there) this.coded.add(address);
       return there;
     });

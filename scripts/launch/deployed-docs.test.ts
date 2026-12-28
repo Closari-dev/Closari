@@ -12,6 +12,7 @@ import {
   addressTable,
   agents,
   changelog,
+  coreStaking,
   coreViews,
   coreViewsProblem,
   FIRST_DAY,
@@ -130,6 +131,18 @@ describe("the texts of the deploy", () => {
 
   test("core's list in this repository has the views of the record, once there is one", () => {
     if (existsSync(DEPLOYED_PATH)) expect(coreViewsProblem(sourceOf(false).views)).toBeNull();
+  });
+
+  test("the staking contract's code hash goes into core's constant, and out again", () => {
+    const before = file("packages/core/src/chain.ts");
+    const hash = `0x${"ab".repeat(32)}` as const;
+    const after = coreStaking(before, addresses.staking, hash);
+    expect(after).toContain(`codeHash: "${hash}" as`);
+    expect(after).toContain(`address: "${getAddress(addresses.staking)}"`);
+    expect(coreStaking(after, sourceOf(false).addresses.staking, chain.STAKING.codeHash)).toBe(
+      before,
+    );
+    expect(() => coreStaking("export {};", addresses.staking, null)).toThrow("is not found");
   });
 
   test("a README without the places is refused", () => {

@@ -131,10 +131,10 @@ export class FakeChain implements ChainPort {
   /** Addresses without a contract. */
   readonly empty = new Set<Address>();
   codeCalls = 0;
-  async hasCode(address: Address): Promise<boolean> {
+  async code(address: Address): Promise<Hex | undefined> {
     this.check();
     this.codeCalls += 1;
-    return !this.empty.has(address);
+    return this.empty.has(address) ? undefined : "0x60";
   }
 
   /** The factory's discovery reads (discoverAll). */

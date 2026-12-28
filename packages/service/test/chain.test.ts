@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { chain } from "@closari/core";
 import type { Address, PublicClient } from "viem";
-import { connect, discoverAll, readPermit2 } from "../src/chain.ts";
+import { connect, discoverAll, readPermit2, stakingStatus } from "../src/chain.ts";
 
 const a = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 
@@ -113,4 +114,19 @@ describe("connect", () => {
       second.stop(true);
     }
   });
+});
+
+test("a contract that is not ours at Base's reserved address is no staking, and it is not asked anything", async () => {
+  const asked: string[] = [];
+  const client = {
+    getCode: async () => "0x6001",
+    readContract: async (q: { functionName: string }) => {
+      asked.push(q.functionName);
+      return q.functionName === "staking" ? chain.STAKING.address : a(3);
+    },
+  } as unknown as PublicClient;
+  expect((await discoverAll(client, a(99))).clsr).toBeNull();
+  expect(asked).not.toContain("token");
+  expect(await stakingStatus(client, chain.STAKING.address)).toBe("strange");
+  expect(await stakingStatus(client, a(7))).toBe("ours");
 });

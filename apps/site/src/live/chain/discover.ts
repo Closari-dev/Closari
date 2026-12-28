@@ -1,4 +1,10 @@
-import { clsrStakingAbi, housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+import {
+  clsrStakingAbi,
+  housePoolAbi,
+  isOurStaking,
+  lMSRMarketAbi,
+  marketFactoryAbi,
+} from "@closari/core";
 import type { Address, PublicClient } from "viem";
 
 export type Contracts = {
@@ -8,7 +14,7 @@ export type Contracts = {
   router: Address;
   oracle: Address;
   usdg: Address;
-  /** The staked token; null while the staking address has no contract, which is so until $CLSR exists. */
+  /** The staked token; null while our contract is not at the staking address, which is so until $CLSR exists. */
   clsr: Address | null;
   permit2: Address | null;
   witnessTypeString: string | null;
@@ -17,7 +23,8 @@ export type Contracts = {
 /** A read that fails throws: only the chain's own answer that nothing is there means that there is no staking yet. */
 async function stakedToken(reader: PublicClient, staking: Address): Promise<Address | null> {
   const code = await reader.getCode({ address: staking });
-  if (code === undefined || code === "0x") return null;
+  // Somebody else's contract at that address is not Closari's staking.
+  if (!isOurStaking(staking, code)) return null;
   return reader.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" });
 }
 

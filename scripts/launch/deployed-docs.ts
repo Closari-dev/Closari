@@ -9,7 +9,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chain } from "@closari/core";
-import { type Address, getAddress, isAddressEqual } from "viem";
+import { type Address, getAddress, type Hex, isAddressEqual } from "viem";
 import example from "../../infra/launch/manifest.example.json";
 import { CHAIN_ID, CHAIN_NAME, EXPLORER } from "./chain.ts";
 import { readDeployment } from "./deploy.ts";
@@ -161,6 +161,17 @@ export function coreViews(text: string, views: Views): string {
   }
   return t;
 }
+/** Core's constant for the staking contract: its address, and the hash of its code once it is deployed. */
+export function coreStaking(text: string, address: Address, codeHash: Hex | null): string {
+  const place =
+    /(export const STAKING = \{\n {2}address: )"0x[0-9a-fA-F]{40}"( as `0x\$\{string\}`,\n {2}codeHash: )(?:null|"0x[0-9a-f]{64}")( as )/;
+  if (!place.test(text)) throw new Error("STAKING is not found in core's chain.ts");
+  return text.replace(
+    place,
+    (_, a: string, b: string, c: string) =>
+      `${a}"${getAddress(address)}"${b}${codeHash ? `"${codeHash}"` : "null"}${c}`,
+  );
+}
 /** Whether core's list has the views of the deploy. A build with another list cannot tell which stock a market is on. */
 export function coreViewsProblem(
   views: Views,
@@ -192,6 +203,7 @@ export function sourceOf(predicted: boolean): {
   addresses: Addresses;
   views: Views;
   hasStaking: boolean;
+  stakingCode: Hex | null;
   from: string;
 } {
   if (predicted) {
@@ -201,6 +213,7 @@ export function sourceOf(predicted: boolean): {
       addresses: first.addresses,
       views: first.views ?? {},
       hasStaking: false,
+      stakingCode: null,
       from: "8453.predicted.json, the first entry",
     };
   }
@@ -209,7 +222,10 @@ export function sourceOf(predicted: boolean): {
       "contracts/deployments/8453.json is missing: nothing is deployed yet (--predicted?)",
     );
   const { addresses, views, staking } = readDeployment(DEPLOYED_PATH);
-  return { addresses, views, hasStaking: staking !== null, from: "8453.json" };
+  return {
+    ...{ addresses, views, hasStaking: staking !== null },
+    ...{ stakingCode: staking?.codeHash ?? null, from: "8453.json" },
+  };
 }
 
 if (import.meta.main) {
@@ -219,13 +235,19 @@ if (import.meta.main) {
     const date = at < 0 ? new Date().toISOString().slice(0, 10) : (argv.splice(at, 2)[1] ?? "");
     if (!/^20\d\d-\d\d-\d\d$/.test(date) || argv.some((a) => a !== "--predicted"))
       throw new Error("usage: bun run launch:docs [--predicted] [--date YYYY-MM-DD]");
-    const { addresses, views, hasStaking, from } = sourceOf(argv.includes("--predicted"));
+    const { addresses, views, hasStaking, stakingCode, from } = sourceOf(
+      argv.includes("--predicted"),
+    );
     const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
     const next = {
       "README.md": readme(read("README.md"), addresses, date, hasStaking, views),
       "CHANGELOG.md": changelog(read("CHANGELOG.md"), date),
       "AGENTS.md": agents(read("AGENTS.md")),
-      "packages/core/src/chain.ts": coreViews(read("packages/core/src/chain.ts"), views),
+      "packages/core/src/chain.ts": coreStaking(
+        coreViews(read("packages/core/src/chain.ts"), views),
+        addresses.staking,
+        stakingCode,
+      ),
     };
     for (const [f, text] of Object.entries(next)) writeFileSync(join(ROOT, f), text);
     say(`wrote ${Object.keys(next).join(", ")} with the addresses of ${from}`);

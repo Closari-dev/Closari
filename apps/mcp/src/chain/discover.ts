@@ -10,7 +10,7 @@ export type ChainContracts = ServiceContracts;
 export const portClient = (port: ChainPort): PublicClient =>
   ({
     readContract: (c: ReadCall) => port.read(c),
-    getCode: async (q: { address: Address }) => ((await port.hasCode(q.address)) ? "0x00" : "0x"),
+    getCode: (q: { address: Address }) => port.code(q.address),
   }) as unknown as PublicClient;
 
 /** pool, oracle, router, calendar and allowList from the factory; staking, USDC and CLSR after them. */

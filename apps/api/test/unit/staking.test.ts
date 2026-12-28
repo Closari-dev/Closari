@@ -1,5 +1,6 @@
 // On mainnet the factory names a staking address at which no contract stands until $CLSR exists.
 import { describe, expect, test } from "bun:test";
+import { chain } from "@closari/core";
 import type { ServiceContracts } from "@closari/service";
 import { type Address, ContractFunctionZeroDataError, type PublicClient } from "viem";
 import { rpcChain, tierOf } from "../../src/chain.ts";
@@ -92,9 +93,23 @@ describe("the API and a staking contract that comes later", () => {
     };
     const client = { getCode: async () => undefined } as unknown as PublicClient;
     const reads = new SharedReads(client, pace);
-    await Promise.all([1, 2, 3].map(() => reads.hasCode(a(7), 5n)));
+    await Promise.all([1, 2, 3].map(() => reads.hasStaking(a(7), 5n)));
     expect(turns).toBe(1);
-    await reads.hasCode(a(7), 6n);
+    await reads.hasStaking(a(7), 6n);
     expect(turns).toBe(2);
   });
+});
+
+test("a contract that is not ours at Base's reserved address gives nobody a stake", async () => {
+  const client = {
+    getBlock: async () => ({ number: 10n, timestamp: 1_000n }),
+    getCode: async () => "0x6001",
+    readContract: async (q: { address: Address }) => {
+      if (q.address === chain.STAKING.address) throw new Error("it was asked");
+      return 5n;
+    },
+  } as unknown as PublicClient;
+  const api = rpcChain(client, { ...contracts, staking: chain.STAKING.address });
+  expect(await api.account(WHO)).toMatchObject({ matureOf: 0n, discountBps: 0 });
+  expect(await api.tiers()).toEqual([0n, 0n, 0n]);
 });

@@ -1,4 +1,10 @@
-import { clsrStakingAbi, housePoolAbi, lMSRMarketAbi, marketFactoryAbi } from "@closari/core";
+import {
+  clsrStakingAbi,
+  housePoolAbi,
+  isOurStaking,
+  lMSRMarketAbi,
+  marketFactoryAbi,
+} from "@closari/core";
 import {
   type Address,
   createPublicClient,
@@ -170,7 +176,7 @@ export type ServiceContracts = Contracts & {
   /** Fixed in the factory from its deployment on. On mainnet nothing stands there until $CLSR exists. */
   staking: Address;
   usdg: Address;
-  /** The staked token; null exactly while there is no code at `staking`. */
+  /** The staked token; null exactly while our contract is not at `staking`. */
   clsr: Address | null;
 };
 
@@ -184,8 +190,19 @@ export async function hasCode(
   return code !== undefined && code !== "0x";
 }
 
+/** What stands at the staking address: nothing yet, our contract, or one that somebody else has put there. */
+export async function stakingStatus(
+  client: Pick<PublicClient, "getCode">,
+  address: Address,
+  blockNumber?: bigint,
+): Promise<"none" | "ours" | "strange"> {
+  const code = await client.getCode({ address, blockNumber });
+  if (code === undefined || code === "0x") return "none";
+  return isOurStaking(address, code) ? "ours" : "strange";
+}
+
 /** `discoverContracts` plus staking (from the factory), USDC (from the pool) and CLSR (from staking, once it is deployed).
- *  Only an empty address makes CLSR null: a staking contract that does not answer is an error. */
+ *  CLSR is null while the address is empty or has a contract that is not ours. Ours has to answer: anything else is an error. */
 export async function discoverAll(
   client: PublicClient,
   factory: Address,
@@ -195,9 +212,10 @@ export async function discoverAll(
     client.readContract({ address: factory, abi: marketFactoryAbi, functionName: "staking" }),
     client.readContract({ address: base.pool, abi: housePoolAbi, functionName: "USDG" }),
   ]);
-  const clsr = (await hasCode(client, staking))
-    ? await client.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" })
-    : null;
+  const clsr =
+    (await stakingStatus(client, staking)) === "ours"
+      ? await client.readContract({ address: staking, abi: clsrStakingAbi, functionName: "token" })
+      : null;
   return { ...base, staking, usdg, clsr };
 }
 

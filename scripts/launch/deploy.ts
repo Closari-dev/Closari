@@ -86,7 +86,7 @@ const USAGE = `usage: bun run launch:deploy [--staking] [--continue] [--manifest
 
 export type StakingRecord = {
   token: Address;
-  /** The hash that the services compare with the chain before they treat staking as live (plan L10). */
+  /** launch:docs writes it into core (`chain.STAKING`), and the site and the services show staking only for this code. */
   codeHash: Hex;
   transaction: Hex;
   block: number;
@@ -539,7 +539,10 @@ export async function deploy(
       manifestHash: hash,
     };
     writeJson(recordPath, { ...recorded, staking: record });
-    io.print(`ClsrStaking is live. CLSR_STAKING_CODEHASH=${codeHash}`);
+    io.print(`ClsrStaking is live, with the code hash ${codeHash}`);
+    io.print(
+      "next: bun run launch:docs, which writes this hash into packages/core/src/chain.ts. Commit it, then build the site and restart the services from that commit: until then they show no staking",
+    );
   } else {
     const hashes = Object.fromEntries(steps.map(({ key }, i) => [key, transactions[i]?.hash]));
     const { owner, guardian, treasury } = manifest.multisigs;

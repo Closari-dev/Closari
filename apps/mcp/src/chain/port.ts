@@ -3,7 +3,6 @@
 import { proof } from "@closari/core";
 import {
   ERROR_ABI,
-  hasCode,
   isNodeBehind,
   isPagingError,
   type LogQuery,
@@ -45,7 +44,8 @@ export interface ChainPort {
   getBlock(): Promise<Head>;
   read<T>(call: ReadCall): Promise<T>;
   /** Whether a contract stands at the address; at the latest block when none is given. */
-  hasCode(address: Address, blockNumber?: bigint): Promise<boolean>;
+  /** The code at an address; undefined or "0x" when there is none. */
+  code(address: Address, blockNumber?: bigint): Promise<Hex | undefined>;
   /** Paging errors (a range the RPC refuses) leave raw, so the adaptive pager can shrink its span. */
   getLogs(q: ChainLogQuery): Promise<Log[]>;
   estimateGas(tx: GasCall): Promise<bigint>;
@@ -126,7 +126,7 @@ export function viemPort(rpcUrl: string, o: { timeoutMs?: number } = {}): ChainP
             blockNumber: c.blockNumber,
           } as never)) as T,
       ),
-    hasCode: (address, blockNumber) => guard(() => hasCode(client, address, blockNumber)),
+    code: (address, blockNumber) => guard(() => client.getCode({ address, blockNumber })),
     async getLogs(q) {
       // rawGetLogs (@closari/service) plus the optional topic1 filter.
       const params = {

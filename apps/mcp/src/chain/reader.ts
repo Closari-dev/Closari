@@ -7,6 +7,7 @@ import {
   clsrStakingAbi,
   housePoolAbi,
   iLMSRMarketAbi,
+  isOurStaking,
   marketFactoryAbi,
   proof,
   settlement,
@@ -224,7 +225,7 @@ export class ChainReader {
     this.p = {
       getBlock: () => port.getBlock(),
       read: <T>(c: ReadCall) => this.limiter.run(() => port.read<T>(c)),
-      hasCode: (a, block) => this.limiter.run(() => port.hasCode(a, block)),
+      code: (a, block) => this.limiter.run(() => port.code(a, block)),
       getLogs: (q) => port.getLogs(q),
       estimateGas: (tx) => port.estimateGas(tx),
       chainId: () => port.chainId(),
@@ -278,7 +279,8 @@ export class ChainReader {
   contracts(): Promise<ChainContracts> {
     return this.guard("contracts", async () => {
       const known = await this.discovered();
-      if (known.clsr !== null || !(await this.p.hasCode(known.staking))) return known;
+      if (known.clsr !== null || !isOurStaking(known.staking, await this.p.code(known.staking)))
+        return known;
       this.contractsP = null;
       return this.discovered();
     });
@@ -412,7 +414,8 @@ export class ChainReader {
     return this.guard("staking", async () => {
       const { staking, clsr } = await this.contracts();
       const h = at ?? (await this.p.getBlock());
-      if (clsr === null || !(await this.p.hasCode(staking, h.number))) return null;
+      if (clsr === null || !isOurStaking(staking, await this.p.code(staking, h.number)))
+        return null;
       const a = getAddress(account);
       const s = { address: staking, abi: clsrStakingAbi, blockNumber: h.number } as const;
       const [mature, pendingOf, decimals] = await Promise.all([

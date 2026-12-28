@@ -147,6 +147,11 @@ the cap. **Read this before you do:**
   pool.
 - Whoever controls Coinbase's keys for a stock token could change its share ratio, or pause its price, shortly before the close and undo it again. The day could then settle on a wrong price. The contracts refuse only a price that is more than double or less than half the day's reference price. Closari's monitor raises an alert, but nobody can undo a settled day.
 - If Base stops for a while, its clock can lie behind real time afterwards, and trades could then be made with knowledge of later prices. Closari pauses its own quotes while the clock is late, and the guardian can void the open markets before trading ends. This follows from a rule that Base documents; it is partly unproven.
+- The address `0x73c5cCc0D6b434E12878851Da70f1a67418000e7` is kept for `$CLSR` staking, and no contract is there yet. The
+  Closari team holds the key of the one account that can put a contract there, once: `0x77FffcF2C90c45af39E16455f38C668204CF056E`.
+  Whoever has that key could put a false one there. It could take the tokens that people stake in it, and give traders of its
+  choice up to 30% off the base fee. It cannot reach the money in the pool or in a market, and cannot stop a trade or a claim.
+  The site, the API and the MCP server show staking only when the code there is the one that this repository names.
 - The contracts have not had an external review yet.
 - The team can close deposits at once. Nobody at Closari can switch off withdrawals. An instant withdrawal needs free
   cash in the pool, and a queued one waits until the day's traded markets are settled. Circle, the issuer of

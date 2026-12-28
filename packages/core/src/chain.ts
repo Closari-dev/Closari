@@ -27,6 +27,14 @@ export const DEPLOYED = {
   pool: "0x3b1f4077688B5990e36C490944020911D1D0E4Ca",
 } as const;
 
+/** Where the factory looks for the staking contract, and the hash of its code there, which has the staked token and our timelock
+ *  in it. Whoever holds the key of one account can put any contract at that address, so nothing shows staking without this
+ *  hash. Null until staking is deployed; `bun run launch:docs` writes it from the record of the deploy. */
+export const STAKING = {
+  address: "0x73c5cCc0D6b434E12878851Da70f1a67418000e7" as `0x${string}`,
+  codeHash: null as `0x${string}` | null,
+};
+
 export type LaunchStock = {
   /** As Closari's markets call the stock. */
   ticker: string;
