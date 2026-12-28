@@ -76,6 +76,10 @@ export const CHECK_TEXT = {
     "not compared with Closari's factory: this server has no connection to the chain, or it does not answer. Everything else was compared with your request. Check that the address is a Closari market from a source that you trust.",
 } as const;
 
+/** An earlier try can have reached the relay: only the status says that the intent was not executed. */
+const STATUS_FIRST =
+  "Ask closari_get_intent_status before you build the trade again, and build it only when that says";
+
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   ANSWER_REFUSED:
     "details.check names what differs. Ask again once. If it happens again, do not use this API for signing or sending; sells, claims, LP withdrawals and unstaking work without it in recovery mode.",
@@ -88,8 +92,8 @@ export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
   RELAY_ORDER_TOO_SMALL: `The relayer takes no buy this small (minGross in the details is the least cost before the fee, in units of 0.000001 USDC). Build a larger trade, or this one again ${DIRECT_TAIL}`,
   MARKET_HALTED:
     "No trade is possible in this market any more, so do not build it again. closari_get_market gives the time of the close; after the result, closari_build_claim builds the claim.",
-  USDG_MODE_CHANGED: "Build the trade again.",
-  INTENT_EXPIRED: "Build the trade again.",
+  USDG_MODE_CHANGED: `${STATUS_FIRST} MODE_CHANGED.`,
+  INTENT_EXPIRED: `${STATUS_FIRST} EXPIRED.`,
   RELAY_OWNER_CONTRACT: `The owner address has code (a contract or an EIP-7702 wallet), so the relayer refuses it. ${DIRECT_INSTEAD}`,
   RELAY_GAS_LIMIT: `This trade needs more gas than the relayer allows. ${DIRECT_INSTEAD}`,
   RELAY_FEE_CAP:
@@ -112,6 +116,7 @@ export type IntentStatus =
   | "SUPERSEDED"
   | "MODE_CHANGED"
   | "EXPIRED"
+  | "NOT_KNOWN_YET"
   | "UNKNOWN";
 
 /** The next step of each intent status (spec §8a). */
@@ -124,7 +129,10 @@ export const INTENT_NEXT: Record<IntentStatus, string> = {
     "This intent's nonce was used elsewhere (by another sender or a cancellation); do not send it again. Check closari_get_positions for the owner.",
   DROPPED: "Send the same intent and signature again, or build again with mode direct.",
   MODE_CHANGED: "Build the trade again; the signing mode changed.",
-  EXPIRED: "Build the trade again; the old signature can never execute.",
+  EXPIRED:
+    "Build the trade again; the old signature can never execute. If you sent it yourself in mode direct, check closari_get_positions before that.",
+  NOT_KNOWN_YET:
+    "It is not known yet whether this intent was executed. Do not build a new trade for the same purpose yet: ask closari_get_intent_status again in some seconds.",
   BUILT:
     "Sign and relay it. If it may already have been sent to the relay, send the same intent and signature again (it executes at most once), never a direct trade.",
   UNKNOWN:
@@ -209,7 +217,7 @@ export const TOOL_TEXT: Record<ToolName, { title: string; description: string }>
   closari_get_intent_status: {
     title: "Intent status",
     description:
-      "The status of a trade intent by its id: built, sent, mined, reverted, dropped, superseded, mode changed, expired or unknown, with the safe next step. Use it before sending a signed intent again.",
+      "The status of a trade intent by its id: built, sent, mined, reverted, dropped, superseded, mode changed, expired, not known yet or unknown, with the safe next step. Use it before sending a signed intent again, and before building a new trade in its place. While it says NOT_KNOWN_YET, do not build one: ask again in some seconds.",
   },
   closari_build_lp_claim: {
     title: "Build an LP payout claim",

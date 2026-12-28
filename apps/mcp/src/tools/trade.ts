@@ -297,10 +297,15 @@ export const relaySignedTrade = defineTool({
       if (rec.data.intentId.toLowerCase() !== i.intentId) refuse("intentId");
       const status = intentStatusOf(rec.data, nowOf(deps));
       const tx = rec.data.relay?.txHash ? ` Transaction ${rec.data.relay.txHash}.` : "";
-      const executed = status === "SENT" || status === "MINED" || status === "SUPERSEDED";
+      const executed =
+        status === "NOT_KNOWN_YET"
+          ? null
+          : status === "SENT" || status === "MINED" || status === "SUPERSEDED";
       const summary = executed
         ? `Already relayed: intent ${rec.data.intentId} is ${status}.${tx}`
-        : `Intent ${rec.data.intentId} is ${status}; it was not executed by this relay.${tx}`;
+        : executed === null
+          ? `It is not known yet whether intent ${rec.data.intentId} was executed.${tx}`
+          : `Intent ${rec.data.intentId} is ${status}; it was not executed by this relay.${tx}`;
       const out = intentOutput(rec.data, status, summary, { duplicate: true, executed });
       // D26: a relay row is written only after broadcast, so a relay still in flight reads as BUILT here; a direct
       // trade now could execute alongside it.

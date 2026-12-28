@@ -41,6 +41,17 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
     ["mode changed beats expiry", { modeCurrent: false, deadline: 1 }, "MODE_CHANGED"],
     ["built, modeCurrent null", { modeCurrent: null, executed: null }, "BUILT"],
     ["built", {}, "BUILT"],
+    // The API does not know yet whether the nonce was used: nothing that would lead to a second order.
+    ["dropped, not known", { relay: relayRow("dropped", null), executed: null }, "NOT_KNOWN_YET"],
+    ["reverted, not known", { relay: relayRow("reverted"), executed: null }, "NOT_KNOWN_YET"],
+    ["mode changed, not known", { modeCurrent: false, executed: null }, "NOT_KNOWN_YET"],
+    ["expired, not known", { deadline: 1, executed: null }, "NOT_KNOWN_YET"],
+    ["purged, not known", { deadline: null, stored: false, executed: null }, "NOT_KNOWN_YET"],
+    ["mined, not known", { relay: relayRow("mined"), executed: null }, "MINED"],
+    ["sent, not known", { relay: relayRow("sent"), executed: null }, "SENT"],
+    // An order that its owner sends has no nonce to ask for: the API never knows it.
+    ["direct, expired", { mode: "direct", deadline: 1, executed: null }, "EXPIRED"],
+    ["direct, built", { mode: "direct", executed: null }, "BUILT"],
   ];
   for (const [name, o, want] of cases)
     test(name, () => expect(intentStatusOf(rec(o), NOW)).toBe(want));
@@ -82,6 +93,7 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
       "SUPERSEDED",
       "MODE_CHANGED",
       "EXPIRED",
+      "NOT_KNOWN_YET",
       "UNKNOWN",
     ] as const)
       expect(INTENT_NEXT[s].length).toBeGreaterThan(10);
@@ -92,6 +104,12 @@ describe("intentStatusOf (spec §8a, first match wins)", () => {
     expect(INTENT_NEXT.REVERTED).toBe(
       "Nothing was traded and the owner paid no gas. Never send this intent again: build a new trade (a new intent) if the market still trades.",
     );
+  });
+  test("NOT_KNOWN_YET says to wait and ask again, never to build", () => {
+    expect(INTENT_NEXT.NOT_KNOWN_YET).toStartWith(
+      "It is not known yet whether this intent was executed. Do not build a new trade for the same purpose yet: ask closari_get_intent_status again in some seconds.",
+    );
+    expect(INTENT_NEXT.EXPIRED).toContain("closari_get_positions");
   });
   test("I1: BUILT never suggests a direct send: it says to resend the same intent, never a direct trade", () => {
     expect(INTENT_NEXT.BUILT).toBe(

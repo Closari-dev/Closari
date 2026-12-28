@@ -43,17 +43,21 @@ import {
 export type { IntentStatus } from "../copy.ts";
 
 /** Spec §8a: the rules are checked in this order and the earliest that matches decides. `executed` means only that
- *  the nonce is used. */
+ *  the nonce is used; null means that the API cannot say yet. The statuses after that lead to a new order, so they wait for an
+ *  answer. An order that its owner sends (mode direct) uses no nonce, and the API never has an answer for it. */
 export function intentStatusOf(r: IntentRecord, now: number): IntentStatus {
   const s = r.relay?.status;
   if (s === "mined") return "MINED";
   if (s === "sent") return "SENT";
-  if (s === "reverted") return "REVERTED";
   if (s === "superseded" || r.executed === true) return "SUPERSEDED";
+  // A purged record (deadline null) is past its deadline: the API purges only after it.
+  const isOver = r.deadline === null || r.deadline <= now;
+  const isNotKnown = r.executed === null && r.mode !== "direct";
+  if (isNotKnown && (s !== undefined || r.modeCurrent === false || isOver)) return "NOT_KNOWN_YET";
+  if (s === "reverted") return "REVERTED";
   if (s === "dropped") return "DROPPED";
   if (r.modeCurrent === false) return "MODE_CHANGED";
-  // A purged record (deadline null) is past its deadline: the API purges only after it.
-  if (r.deadline === null || r.deadline <= now) return "EXPIRED";
+  if (isOver) return "EXPIRED";
   return "BUILT";
 }
 

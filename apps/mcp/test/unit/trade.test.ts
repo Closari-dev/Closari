@@ -244,8 +244,16 @@ describe("closari_relay_signed_trade", () => {
         503,
         "The network fee is above the relayer's cap now. Try again later, or build the trade again with mode direct and send it from the owner.",
       ],
-      ["INTENT_EXPIRED", 410, "Build the trade again."],
-      ["USDG_MODE_CHANGED", 409, "Build the trade again."],
+      [
+        "INTENT_EXPIRED",
+        410,
+        "Ask closari_get_intent_status before you build the trade again, and build it only when that says",
+      ],
+      [
+        "USDG_MODE_CHANGED",
+        409,
+        "Ask closari_get_intent_status before you build the trade again, and build it only when that says",
+      ],
     ] as const;
     for (const [code, status, hint] of cases) {
       const s = await connect(
@@ -331,6 +339,8 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
       [{ modeCurrent: false }, "MODE_CHANGED", false],
       [{ deadline: null }, "EXPIRED", false],
       [{}, "BUILT", false],
+      [{ relay: relayRow("dropped"), executed: null }, "NOT_KNOWN_YET", null],
+      [{ deadline: null, executed: null }, "NOT_KNOWN_YET", null],
     ] as const) {
       const s = await connect(
         [relayErr("RELAY_DUPLICATE", 409), intentGet({ ...INTENT_RECORD, ...o })],
@@ -338,7 +348,7 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
       );
       const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
       expect(r.isError).toBeFalsy();
-      const sc = structured<{ status: string; duplicate: boolean; executed: boolean }>(r);
+      const sc = structured<{ status: string; duplicate: boolean; executed: boolean | null }>(r);
       expect([sc.status, sc.duplicate, sc.executed]).toEqual([want, true, executed]);
       await s.close();
     }
@@ -390,6 +400,17 @@ describe("relay refusals and idempotent resend (D27, D28)", () => {
       ]);
       await s.close();
     }
+  });
+  test("a duplicate of which nothing is known yet is not called unexecuted, and says to ask again", async () => {
+    const rec = { ...INTENT_RECORD, relay: relayRow("dropped"), executed: null };
+    const s = await connect([relayErr("RELAY_DUPLICATE", 409), intentGet(rec)], { tools });
+    const r = await s.client.callTool({ name: "closari_relay_signed_trade", arguments: ARGS });
+    expect(textOf(r)).toStartWith(
+      `It is not known yet whether intent ${INTENT_RECORD.intentId} was executed.`,
+    );
+    expect(textOf(r)).not.toContain("was not executed");
+    expect(structured<{ nextSteps: string[] }>(r).nextSteps).toEqual([INTENT_NEXT.NOT_KNOWN_YET]);
+    await s.close();
   });
   test("a duplicate whose lookup gives NOT_FOUND returns the RELAY_DUPLICATE error", async () => {
     const s = await connect(
