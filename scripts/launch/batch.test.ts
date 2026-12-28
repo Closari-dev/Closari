@@ -1776,6 +1776,12 @@ describe("the file for Safe's Transaction Builder", () => {
     expect(send(PINNED.usdg.address, `0xa9059cbb${amount}`)).toMatch(
       /^1\. A PLAIN TRANSFER of 5,000 USDC to the pool \(0x/,
     );
+    // Pool shares have the same functions and the same six decimals as USDC, and are none.
+    const shares = send(a.pool, `0xa9059cbb${pad32(address(0x66))}${amount.slice(64)}`);
+    expect(shares).toStartWith("1. A PLAIN TRANSFER of 5,000 pool shares to ANOTHER ACCOUNT (0x");
+    const allowed = send(a.pool, `0x095ea7b3${pad32(address(0x66))}${amount.slice(64)}`);
+    expect(allowed).toEndWith("may take up to 5,000 pool shares from this Safe.");
+    for (const words of [shares, allowed]) expect(words).not.toContain("USDC");
     expect(() => send(address(0x66), "0x12345678")).toThrow("does not know: do not sign it");
     // enableModule(address): a Safe that calls itself can give its control away.
     const module: Hex = `0x610b5925${pad32(address(0x66))}`;

@@ -175,11 +175,16 @@ function describe(
   }
   const args = (call.args ?? []) as never[];
   const [x, y, z] = args as [never, never, never];
+  // The pool's shares are a token too, with the functions and the six decimals of USDC.
+  const isUsdc = isAddressEqual(to, PINNED.usdg.address);
+  const held = (units: bigint): string => (isUsdc ? usdc(units) : `${amount(units)} pool shares`);
   switch (call.functionName) {
     case "approve":
-      return [`${capital(nameOf(x))} may take up to ${usdc(y)} from this Safe.`];
+      return [`${capital(nameOf(x))} may take up to ${held(y)} from this Safe.`];
     case "transfer":
-      return [`A PLAIN TRANSFER of ${usdc(y)} to ${nameOf(x)}. A contract does not count it.`];
+      return [
+        `A PLAIN TRANSFER of ${held(y)} to ${nameOf(x)}. ${isUsdc ? "A contract does not count it." : "Whoever has pool shares can take their value out of the pool."}`,
+      ];
     case "deposit":
       return [`${usdc(x)} go into the pool. At least ${amount(z)} pool shares go to ${nameOf(y)}.`];
     case "withdrawInstant":
