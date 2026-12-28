@@ -10,6 +10,7 @@ BUN=$MAIN/bin/bun
 ENVS=/etc/closari              # one env file per service: root's alone; systemd reads them before it changes to the user
 NGX=/etc/nginx/closari         # devnet/ and mainnet/, and "active", a link to one of them, which the vhost includes
 WEB=/var/www/closari-mainnet   # the live site build for Base
+LIMITS=/etc/nginx/conf.d/closari-mainnet-limits.conf # the zones of mainnet's locations: they belong into the http context
 STATE=/var/lib/closari-switch  # which devnet units ran before the switch
 CHAIN=8453                     # Base
 DEPLOYED=$REPO/contracts/deployments/$CHAIN.json

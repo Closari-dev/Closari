@@ -453,9 +453,11 @@ served() { # mainnet runs, its site has a part that the next build does not have
   echo '<html>new' >$R0/apps/site/dist/index.html
   echo 'add_header X new always;' >$R0/apps/site/dist/security-headers.conf
   echo '# one more' >>"$HERE/nginx-locations.conf"
+  echo '# a new limit' >>"$HERE/nginx-limits.conf"
 }
+L0=/etc/nginx/conf.d/closari-mainnet-limits.conf
 settings() { cat $E/*.env $E/postgres/* | sort | md5sum; }
-of_before() { grep -qx '<html>' $W/index.html && ! grep -q new /etc/nginx/closari/mainnet/headers.conf && ! grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf; }
+of_before() { [ -s $L0 ] && ! grep -q 'a new limit' $L0 && grep -qx '<html>' $W/index.html && ! grep -q new /etc/nginx/closari/mainnet/headers.conf && ! grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf; }
 served
 was=$(everything)
 run_script prepare-mainnet.sh '' --site-only --dry-run
@@ -465,8 +467,9 @@ sum=$(settings)
 run_script prepare-mainnet.sh '' --site-only
 ok "the site alone goes in while the services run" "$CODE"
 grep -q new $W/index.html && [ -e $W/assets/a.js ]; ok "the new build is served" $?
-cmp -s $R0/apps/site/dist/security-headers.conf /etc/nginx/closari/mainnet/headers.conf && grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf
-ok "with its headers and nginx's locations" $?
+cmp -s $R0/apps/site/dist/security-headers.conf /etc/nginx/closari/mainnet/headers.conf && grep -q 'one more' /etc/nginx/closari/mainnet/locations.conf &&
+  grep -q 'a new limit' $L0
+ok "with its headers and nginx's locations and limits" $?
 [ -e $W/assets/old-1a2b.js ]; ok "an open page still finds the parts of its build" $?
 grep -qx '<html>' $W.old/index.html; ok "the build of before is beside it" $?
 [ "$sum" = "$(settings)" ]; ok "no setting and no password changes" $?
@@ -483,6 +486,14 @@ served
 touch /tmp/nginx-stays
 run_script prepare-mainnet.sh '' --site-only
 [ "$CODE" = 1 ] && of_before; ok "with one that does not change over, the old ones are back" $?
+served
+rm $L0
+echo mainnet >/tmp/nginx-refuses
+run_script prepare-mainnet.sh '' --site-only
+[ "$CODE" = 1 ] && [ ! -e $L0 ]; ok "a host that had no limits before has none after a refusal: the old locations do not know them" $?
+rm /tmp/nginx-refuses
+run_script prepare-mainnet.sh '' --site-only
+[ "$CODE" = 0 ] && [ -s $L0 ]; ok "and gets them when nginx takes the files" $?
 site_refuses() { # <what> <what it says>, after the change
   was=$(everything)
   run_script prepare-mainnet.sh '' --site-only
@@ -690,6 +701,8 @@ refuses "no country map" "a country map" rm $C/current
 refuses "an old country map" "not older than 70 days" touch -d '80 days ago' $C/20261204T034000/v4.map
 refuses "a map that gives a wrong country" "it knows the country" touch /tmp/country-wrong
 refuses "a country map that nginx does not use" "closari-country.conf is this version's" rm /etc/nginx/conf.d/closari-country.conf
+refuses "no limits for nginx" "closari-mainnet-limits.conf is this version's" rm /etc/nginx/conf.d/closari-mainnet-limits.conf
+refuses "limits of another version" "closari-mainnet-limits.conf is this version's" sh -c 'echo more >>/etc/nginx/conf.d/closari-mainnet-limits.conf'
 refuses "a country map that nobody renews" "the timer of the country map" sh -c "echo inactive >$SYS/closari-country.timer"
 refuses "a geofence that lets an unknown country pass" "GEOFENCE_MODE=strict" sed -i 's/^GEOFENCE_MODE=.*/GEOFENCE_MODE=header/' $E/api.env
 refuses "a deployment without a factory" "api.env names the deployed factory" sh -c "echo '{}' >$R/contracts/deployments/8453.json; sed -i 's/^FACTORY_ADDRESS=.*/FACTORY_ADDRESS=/' $E/api.env"
