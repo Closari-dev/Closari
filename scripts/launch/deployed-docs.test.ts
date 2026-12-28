@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chain } from "@closari/core";
 import { type Address, getAddress } from "viem";
+import example from "../../infra/launch/manifest.example.json";
+import { readDeployment } from "./deploy.ts";
 import {
   addressTable,
   agents,
@@ -149,4 +151,14 @@ test("the README in this repository names the contracts of the record; before th
       .sort(),
   );
   expect(text).not.toContain("No Closari contract is on Base yet");
+});
+
+test("the changelog has the launch's own figures and the commit of the deploy", () => {
+  const log = file("CHANGELOG.md");
+  const { assets } = example;
+  const budgets = Object.values(assets).map(({ budgetAbove }) => Number(budgetAbove) / 1e6);
+  const day = budgets.reduce((sum, b) => sum + b, 0);
+  expect(log).toContain(`its budget of ${budgets[0]} USDC, so ${day} USDC a day`);
+  expect(log).toContain(`\`${readDeployment(DEPLOYED_PATH).commit}\``);
+  expect(log).not.toContain("USDG");
 });

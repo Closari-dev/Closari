@@ -1,10 +1,11 @@
 # Changelog
 
-A version is the state of the whole repository from which the contracts were deployed. Its tag names that commit.
+A version is the state of the whole repository from which the contracts were deployed. Each one names that commit here; the
+tag `v` and the version is for the same commit.
 
 ## 1.0.0 (deployed on 2026-12-27, first trading day 2026-12-28)
 
-The launch version, on Base (8453).
+The launch version, on Base (8453). Deployed from commit `4103f7155c4ead9d761d2273de92369a31c57400`.
 
 **Markets**
 
@@ -19,8 +20,8 @@ The launch version, on Base (8453).
 
 **The pool**
 
-- The team starts it with 100 USDG. Once the owner opens deposits, everybody can take part, up to 10,000 USDG in all.
-- A market can cost it at most its budget of 3 USDG, so 9 USDG a day. Depositors can lose money.
+- The team starts it with 100 USDC. Once the owner opens deposits, everybody can take part, up to 10,000 USDC in all.
+- A market can cost it at most its budget of 2 USDC, so 12 USDC a day. Depositors can lose money.
 
 **Roles**
 
