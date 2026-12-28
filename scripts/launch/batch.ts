@@ -31,7 +31,6 @@ import {
   keccak256,
   parseUnits,
   stringToHex,
-  zeroHash,
 } from "viem";
 import { CHAIN_ID } from "./chain.ts";
 import { type ChainAsset, type ChainConfig, differingDays } from "./chain-config.ts";
@@ -42,10 +41,20 @@ import { depositorOf } from "./manifest.ts";
 import { dayBudgets } from "./pool.ts";
 import type { Addresses } from "./predict.ts";
 import { reasonHash, reasonProblem } from "./void.ts";
-import { amount, inWords, type Known, proposalId, type Transaction, usdc } from "./words.ts";
+import {
+  amount,
+  BATCH,
+  executionDataOf,
+  inWords,
+  type Known,
+  MODE,
+  proposalId,
+  type Transaction,
+  usdc,
+} from "./words.ts";
 
 /** ERC-7821 with an optional second part, which holds a predecessor and a salt (solady's Timelock). */
-export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
+export { MODE };
 
 const PLAIN = [
   "setup",
@@ -396,27 +405,13 @@ export function timelockCalls(
   }
 }
 
-const BATCH = [
-  {
-    type: "tuple[]",
-    components: [
-      { name: "to", type: "address" },
-      { name: "value", type: "uint256" },
-      { name: "data", type: "bytes" },
-    ],
-  },
-  { type: "bytes" },
-] as const;
 /**
  * What the timelock takes and names: the calls, no predecessor, and a salt. The timelock never takes the same proposal
  * twice, so the salt has the manifest, the step and the block at which it was made.
  */
 export function proposal(calls: readonly Transaction[], name: string, manifestHash: Hex, at = 0n) {
   const salt = keccak256(stringToHex(`closari:${name}:${manifestHash}:${at}`));
-  const executionData = encodeAbiParameters(BATCH, [
-    calls.map(({ to, data }) => ({ to, value: 0n, data })),
-    encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }], [zeroHash, salt]),
-  ]);
+  const executionData = executionDataOf(calls, salt);
   return { executionData, id: proposalId(MODE, executionData) };
 }
 

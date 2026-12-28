@@ -15,12 +15,14 @@ import {
 import {
   type Abi,
   type Address,
+  decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
   getAddress,
   type Hex,
   isAddressEqual,
   keccak256,
+  zeroHash,
 } from "viem";
 import { PINNED } from "./input.ts";
 import { amount, usdc } from "./pool.ts";
@@ -54,6 +56,41 @@ const TWO_WORDS = [{ type: "bytes32" }, { type: "bytes32" }] as const;
 export const proposalId = (mode: Hex, executionData: Hex): Hex =>
   keccak256(encodeAbiParameters(TWO_WORDS, [mode, keccak256(executionData)]));
 
+/** ERC-7821's mode for calls with a second part, which is the proposal that has to be executed before and a salt. */
+export const MODE: Hex = "0x0100000000007821000100000000000000000000000000000000000000000000";
+/** The calls of a proposal, and its second part. */
+export const BATCH = [
+  {
+    type: "tuple[]",
+    components: [
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "data", type: "bytes" },
+    ],
+  },
+  { type: "bytes" },
+] as const;
+/** The calls of a proposal as the timelock takes them: without ETH, and with no proposal that has to come before. */
+export const executionDataOf = (calls: readonly Transaction[], salt: Hex): Hex =>
+  encodeAbiParameters(BATCH, [
+    calls.map(({ to, data }) => ({ to, value: 0n, data })),
+    encodeAbiParameters(TWO_WORDS, [zeroHash, salt]),
+  ]);
+/** What the sentences of a proposal do not say. With another mode, or one that waits for another, nobody may be able to execute it. */
+function hiddenIn(mode: Hex, executionData: Hex): string[] {
+  const faults = mode === MODE ? [] : [`The proposal has the mode ${mode}, not ${MODE}.`];
+  let isOurs = false;
+  try {
+    const [calls, opData] = decodeAbiParameters(BATCH, executionData);
+    const [before, salt] = decodeAbiParameters(TWO_WORDS, opData);
+    if (before !== zeroHash)
+      return [...faults, `The proposal can only be executed after the proposal ${before}.`];
+    isOurs = executionDataOf(calls, salt) === executionData;
+  } catch {}
+  if (!isOurs) faults.push("The proposal holds something that no sentence names.");
+  return faults;
+}
+
 const NAMES: [keyof Addresses, string][] = [
   ["pool", "the pool"],
   ["router", "the fee router"],
@@ -78,8 +115,16 @@ export function abiOf(to: Address, a: Addresses | null): Abi | null {
   return ours.find(([key]) => a !== null && isAddressEqual(to, a[key]))?.[1] ?? null;
 }
 
-/** One transaction of `safe`: a sentence, and below it one for each call that a proposal holds. */
-function describe({ to, data }: Transaction, safe: Address, known: Known): string[] {
+/**
+ * One transaction of `safe`: a sentence, and below it one for each call that a proposal holds. What nobody can judge from here,
+ * because no step of launch:batch has it, goes into `faults` as well.
+ */
+function describe(
+  { to, data }: Transaction,
+  safe: Address,
+  known: Known,
+  faults: string[] = [],
+): string[] {
   const { addresses: a, stocks } = known;
   const nameOf = (account: Address): string => {
     if (isAddressEqual(account, safe)) return `this Safe (${getAddress(account)})`;
@@ -95,21 +140,38 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       const feed = stocks[ticker]?.clFeed;
       if (feed) assets.set(view, { ticker: `${ticker} (former view)`, feed });
     }
-  const inWords = (call: timelock.TimelockCall): string =>
-    a
-      ? (registryIn(call, a) ?? timelock.inWords(call, { ...a, assets }))
+  const inWords = (call: timelock.TimelockCall): string => {
+    const registry = a && registryIn(call, a);
+    if (registry) return registry;
+    const text = a
+      ? timelock.inWords(call, { ...a, assets })
       : `AN UNKNOWN CALL to ${getAddress(call.to)}, function ${call.data.slice(0, 10)}.`;
+    if (!a || !timelock.isKnown(call, { ...a, assets })) faults.push(text);
+    return text;
+  };
+  const inProposal = (mode: Hex, executionData: Hex): string[] => {
+    const lines = callsIn(executionData, inWords, known);
+    if (lines.length === 1 && lines[0]?.endsWith(UNREADABLE)) faults.push(UNREADABLE);
+    else faults.push(...hiddenIn(mode, executionData));
+    return lines;
+  };
 
   if (isAddressEqual(to, safe) && data === "0x")
     return ["0 ETH go from this Safe to itself: nothing changes."];
   const abi = abiOf(to, a);
-  const otherwise = [inWords({ to, value: 0n, data })];
-  if (!abi) return otherwise;
+  /** No step sends this from a Safe itself, whatever a proposal may do with it. */
+  const otherwise = (): string[] => {
+    const before = faults.length;
+    const text = inWords({ to, value: 0n, data });
+    if (faults.length === before) faults.push(text);
+    return [text];
+  };
+  if (!abi) return otherwise();
   let call: { functionName: string; args?: readonly unknown[] };
   try {
     call = decodeFunctionData({ abi, data });
   } catch {
-    return otherwise;
+    return otherwise();
   }
   const args = (call.args ?? []) as never[];
   const [x, y, z] = args as [never, never, never];
@@ -166,20 +228,20 @@ function describe({ to, data }: Transaction, safe: Address, known: Known): strin
       const when = delay === 0n ? "at once" : `${timelock.duration(delay)} later`;
       return [
         `Proposal ${proposalId(mode, executionData)}, which anybody can execute ${when}:`,
-        ...callsIn(executionData, inWords, known),
+        ...inProposal(mode, executionData),
       ];
     }
     case "execute": {
       const [mode, executionData] = args as unknown as [Hex, Hex];
       return [
         `Executes proposal ${proposalId(mode, executionData)}:`,
-        ...callsIn(executionData, inWords, known),
+        ...inProposal(mode, executionData),
       ];
     }
     case "cancel":
       return [`Proposal ${x} is cancelled: nobody can execute it any more.`];
     default:
-      return otherwise;
+      return otherwise();
   }
 }
 /** Core's sentences do not have this one: `StockViews.setRegistry`. */
@@ -234,15 +296,14 @@ export function calendarFaults(
   });
   return [...new Set(found)];
 }
+const UNREADABLE = "CALLS THAT CANNOT BE READ";
 function callsIn(
   executionData: Hex,
   inWords: (call: timelock.TimelockCall) => string,
   known: Known,
 ): string[] {
   const calls = timelock.callsOf(executionData);
-  const words = calls
-    ? [...calls.map(inWords), ...budgetLine(calls, known)]
-    : ["CALLS THAT CANNOT BE READ"];
+  const words = calls ? [...calls.map(inWords), ...budgetLine(calls, known)] : [UNREADABLE];
   return words.map((line) => `   - ${line}`);
 }
 /**
@@ -297,6 +358,17 @@ function budgetLine(
   return [`IN ALL: ${budgets.join("; ")}. ${total}.`];
 }
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What a signer cannot judge, or could not see, in these transactions. Empty for everything that launch:batch writes. */
+export function strangeIn(
+  transactions: readonly Transaction[],
+  safe: Address,
+  known: Known,
+): string[] {
+  const faults: string[] = [];
+  for (const tx of transactions) describe(tx, safe, known, faults);
+  return [...new Set(faults)];
+}
 
 /** Every transaction of a file, numbered. One that executes the proposal right before it does not repeat its calls. */
 export function inWords(

@@ -41,7 +41,14 @@ import { madeByHub } from "./stock-views.ts";
 import { complain, errorText, oneLine, say } from "./terminal.ts";
 import { tryCalls } from "./try-safe.ts";
 import { type Origin, voidedMarkets } from "./void.ts";
-import { abiOf, calendarFaults, inWords, type Known, type Transaction } from "./words.ts";
+import {
+  abiOf,
+  calendarFaults,
+  inWords,
+  type Known,
+  strangeIn,
+  type Transaction,
+} from "./words.ts";
 
 /** The stocks as they are pinned in contracts/config/assets.8453.json, by the views in the record of the deploy. */
 export const pinnedStocks = (views: Views = {}): Known["stocks"] => {
@@ -168,6 +175,11 @@ export function readBatchFile(text: string, record: Recorded | null): Read {
   const hash = callsHash(safe, calls);
   if (title === TRY_TITLE && hash !== callsHash(safe, tryCalls(safe)))
     throw new Error(`the file is called a trial and does something else: ${DONT}`);
+  const strange = strangeIn(calls, safe, known);
+  if (strange.length)
+    throw new Error(
+      `the file holds something that this checkout does not know: ${DONT}. If this checkout is not the newest commit, pull and read the file again\n${strange.join("\n")}`,
+    );
   return { safe, role, title, calls, words, hash, isRehearsal };
 }
 

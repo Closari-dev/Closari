@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { feeRouterAbi, housePoolAbi, marketFactoryAbi, timelock } from "@closari/core";
-import { type Address, encodeFunctionData } from "viem";
+import { type Address, encodeAbiParameters, encodeFunctionData, parseAbiParameters } from "viem";
 import {
   type BuilderFile,
   type Call,
@@ -208,6 +208,86 @@ describe("the contents of a file", () => {
       });
     });
     expect(messageOf(both)).toContain("does not write");
+  });
+});
+
+describe("what this checkout does not know", () => {
+  const { minDelay } = { minDelay: 172_800n };
+  const setDelay: Call = {
+    to: a.timelock,
+    data: encodeFunctionData({ abi, functionName: "setMinDelay", args: [minDelay] }),
+  };
+  const ZERO = `0x${"00".repeat(32)}` as const;
+  const BATCH = parseAbiParameters("(address to, uint256 value, bytes data)[], bytes");
+  const opDataOf = (predecessor: `0x${string}`) =>
+    encodeAbiParameters(parseAbiParameters("bytes32, bytes32"), [
+      predecessor,
+      `0x${"07".repeat(32)}`,
+    ]);
+  const dataOf = (calls: Call[], opData = opDataOf(ZERO), value = 0n) =>
+    encodeAbiParameters(BATCH, [calls.map(({ to, data }) => ({ to, value, data })), opData]);
+  const ask = (data: `0x${string}`, mode: `0x${string}` = MODE, execute = false): Call => ({
+    to: a.timelock,
+    data: execute
+      ? encodeFunctionData({ abi, functionName: "execute", args: [mode, data] })
+      : encodeFunctionData({ abi, functionName: "propose", args: [mode, data, 3_600n] }),
+  });
+  const said = (call: Call) => messageOf(textOf("Closari final-delay", OWNER, [call]));
+
+  test("is refused: a call to another contract, or a function that no step uses", () => {
+    const burn = encodeFunctionData({ abi, functionName: "setMinDelay", args: [0n] });
+    for (const [call, words] of [
+      [
+        { to: STRANGER, data: "0x12345678" },
+        `AN UNKNOWN CALL to ${STRANGER}, function 0x12345678.`,
+      ],
+      [{ to: STRANGER, data: "0x" }, `AN UNKNOWN CALL to ${STRANGER}, without data.`],
+      [{ to: a.pool, data: "0x12345678" }, "AN UNKNOWN CALL to HousePool, function 0x12345678."],
+      // A real function, which only a proposal may call.
+      [{ to: a.timelock, data: burn }, "THE TIMELOCK'S DELAY BECOMES 0"],
+    ] as [Call, string][]) {
+      const message = said(call);
+      expect(message).toContain("does not know: do not sign it");
+      expect(message).toContain(words);
+    }
+  });
+
+  test("is refused inside a proposal too, with every call named", () => {
+    const strange: Call = { to: STRANGER, data: "0x12345678" };
+    const shares = encodeFunctionData({
+      ...{ abi: housePoolAbi, functionName: "transfer", args: [STRANGER, 1n] },
+    });
+    for (const [calls, words] of [
+      [[setDelay, strange], `AN UNKNOWN CALL to ${STRANGER}`],
+      [[setDelay, { to: a.pool, data: shares }], "HousePool.transfer("],
+    ] as [Call[], string][])
+      for (const execute of [false, true]) {
+        const message = said(ask(dataOf(calls), MODE, execute));
+        expect(message).toContain("does not know: do not sign it");
+        expect(message).toContain(words);
+        expect(message).not.toContain("delay becomes 48 h");
+      }
+    expect(said(ask("0x1234"))).toContain("CALLS THAT CANNOT BE READ");
+  });
+
+  test("the two fields of a proposal that nobody sees: its mode, and the proposal that has to come before", () => {
+    const good = textOf("Closari final-delay", OWNER, [ask(dataOf([setDelay]))]);
+    expect(readBatchFile(good, RECORD).words.join()).toContain("delay becomes 48 h");
+    const other = `0x01${"00".repeat(31)}` as const;
+    const before = `0x${"0a".repeat(32)}` as const;
+    for (const execute of [false, true]) {
+      expect(said(ask(dataOf([setDelay]), other, execute))).toContain(`mode ${other}`);
+      const waits = said(ask(dataOf([setDelay], opDataOf(before)), MODE, execute));
+      expect(waits).toContain(`can only be executed after the proposal ${before}`);
+    }
+    // Anything else that the words leave out: ETH, a part that is missing, and bytes at the end.
+    for (const data of [
+      dataOf([setDelay], opDataOf(ZERO), 1n),
+      dataOf([setDelay], "0x"),
+      dataOf([setDelay], ZERO),
+      `${dataOf([setDelay])}00` as const,
+    ])
+      expect(said(ask(data))).toContain("do not sign it");
   });
 });
 

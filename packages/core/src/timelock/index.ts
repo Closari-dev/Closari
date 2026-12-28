@@ -283,8 +283,8 @@ export type Judged = {
   alarm: boolean;
 };
 
-/** One call in words. A call that is not known is never left out: its address, function and value are given. */
-export function judged(call: TimelockCall, c: TimelockContracts): Judged {
+/** The contract that a call goes to, and what it is asked for there; null for a function that this contract has not. */
+function taken(call: TimelockCall, c: TimelockContracts) {
   const to = getAddress(isAddressEqual(call.to, zeroAddress) ? c.timelock : call.to);
   const contracts: [string, Address, Abi][] = [
     ["Timelock", c.timelock, timelockAbi],
@@ -297,11 +297,26 @@ export function judged(call: TimelockCall, c: TimelockContracts): Judged {
     ["ClsrStaking", c.staking, clsrStakingAbi],
   ];
   const [name, , abi] = contracts.find(([, at]) => isAddressEqual(at, to)) ?? [];
+  let asked: { what: string; args: readonly unknown[] } | null = null;
+  try {
+    if (name && abi) {
+      const { functionName, args = [] } = decodeFunctionData({ abi, data: call.data });
+      asked = { what: `${name}.${functionName}`, args: args as readonly unknown[] };
+    }
+  } catch {}
+  return { to, name, asked };
+}
+/** Whether it is a function that a proposal of ours can be for, and so has a sentence. */
+export const isKnown = (call: TimelockCall, c: TimelockContracts): boolean =>
+  SENTENCES.has(taken(call, c).asked?.what ?? "");
+
+/** One call in words. A call that is not known is never left out: its address, function and value are given. */
+export function judged(call: TimelockCall, c: TimelockContracts): Judged {
+  const { to, name, asked } = taken(call, c);
   const sends = call.value > 0n ? ` It sends ${formatEther(call.value)} ETH.` : "";
   try {
-    if (!name || !abi) throw new Error("not one of our contracts");
-    const { functionName, args = [] } = decodeFunctionData({ abi, data: call.data });
-    const what = `${name}.${functionName}`;
+    if (!asked) throw new Error("not one of our contracts, or not a function of it");
+    const { what, args } = asked;
     const sentence = SENTENCES.get(what);
     return {
       text: `${sentence ? sentence(args as never, c) : `${what}(${args.map(plain).join(", ")}).`}${sends}`,

@@ -21,6 +21,7 @@ import {
   encodeFunctionData,
   getAddress,
   type Hex,
+  isAddressEqual,
   keccak256,
   parseAbiParameters,
   stringToHex,
@@ -45,7 +46,7 @@ import {
 } from "./batch.ts";
 import type { ChainConfig } from "./chain-config.ts";
 import { capIn, capProblem, depositLines, stakesOf } from "./deposit-cap.ts";
-import { misplacedFiles, titleOf } from "./files.ts";
+import { misplacedFiles, TITLES, titleOf } from "./files.ts";
 import { type CompleteManifest, launchInput, launchSessions, PINNED } from "./input.ts";
 import { type Before, besidePrepared, closing, outOfOrder, phaseAfter } from "./make-batch.ts";
 import type { LaunchManifest } from "./manifest.ts";
@@ -1673,6 +1674,70 @@ describe("the file for Safe's Transaction Builder", () => {
     expect(Object.keys(pinnedStocks())).toContain("NVDA");
   });
 
+  test("every step's file can be read by a signer, and its second step too", () => {
+    const config = configured(m, { listingBounty: 0n, fees: [1, 2] });
+    const pool = {
+      ...TESTED,
+      ...{
+        supply: 20_000_000n,
+        freeCash: 20_000_000n,
+        navInstant: 20_000_000n,
+        shares: 19_999_000n,
+      },
+    };
+    const kinds: Kind[] = [
+      ...(
+        [
+          ...["setup", "fund", "bounties", "pause", "resume", "test-deposit", "test-withdrawal"],
+          ...["final-delay", "full-fee", "tiers", "registry", "book"],
+        ] as ("fund" | "tiers")[]
+      ).map((name) => ({ name })),
+      { name: "budgets", budgets: "launch" },
+      { name: "correct", budgets: "canary" },
+      { name: "deposit-cap", cap: BigInt(m.pool.depositCap) },
+      { name: "deposit-cap", cap: BigInt(m.pool.depositCap), withFinalDelay: true },
+      { name: "close-deposits", cancel: [HASH] },
+      { name: "top-up", amount: 1_500_000_000n },
+      { name: "withdraw", shares: "all" },
+      { name: "cancel", id: HASH, by: "guardian" },
+      { name: "skip", ticker: "all", day: "2027-03-10" },
+      { name: "void", markets: [address(0x81)], reason: "a" },
+    ];
+    const ANY = timelock.timelockAbi;
+    let [read, second] = [0, 0];
+    for (const kind of kinds) {
+      const state = chain({
+        ...{ config, stakingIsLive: true },
+        pool: ["setup", "test-deposit"].includes(kind.name)
+          ? EMPTY
+          : { ...pool, unbooked: kind.name === "book" ? 5_000_000n : 0n },
+      });
+      const batch = make(kind, state, manifest(launched));
+      const { from: signer, transactions: calls, words: said } = batch;
+      const made = builderFile(titleOf(kind.name), said, signer.address, calls, 0);
+      expect([kind.name, readBatchFile(fileText(made), RECORD).words]).toEqual([kind.name, said]);
+      read++;
+      for (const { to, data } of calls) {
+        if (!isAddressEqual(to, a.timelock)) continue;
+        const asked = decodeFunctionData({ abi: ANY, data });
+        if (asked.functionName !== "propose") continue;
+        const [mode, executionData] = asked.args;
+        const args = [mode, executionData] as const;
+        const execute = {
+          to: a.timelock,
+          data: encodeFunctionData({ abi: ANY, functionName: "execute", args }),
+        };
+        const title = titleOf(kind.name, { executes: true });
+        if (!TITLES.live.has(title)) continue;
+        const next = fileText(fileOf(title, signer.address, [execute], a, 0, RECORD.views));
+        expect(readBatchFile(next, RECORD).words[0]).toStartWith("1. Executes proposal 0x");
+        second++;
+      }
+    }
+    expect(read).toBe(kinds.length);
+    expect(second).toBeGreaterThan(6);
+  });
+
   test("a rehearsal's file shows that the shares would go to somebody else", () => {
     const made = fileOf("REHEARSAL Closari fund", owner.address, transactions, a);
     const read = readBatchFile(fileText(made), RECORD);
@@ -1703,7 +1768,7 @@ describe("the file for Safe's Transaction Builder", () => {
     expect(() => readBatchFile(other, RECORD)).toThrow("for another chain than 8453");
   });
 
-  test("a plain transfer and an unknown contract stand out", () => {
+  test("a plain transfer stands out, and a call to an unknown contract is refused", () => {
     const send = (to: Address, data: Hex) =>
       readBatchFile(fileText(fileOf("Closari fund", treasury.address, [{ to, data }], a)), RECORD)
         .words[0];
@@ -1711,10 +1776,10 @@ describe("the file for Safe's Transaction Builder", () => {
     expect(send(PINNED.usdg.address, `0xa9059cbb${amount}`)).toMatch(
       /^1\. A PLAIN TRANSFER of 5,000 USDC to the pool \(0x/,
     );
-    expect(send(address(0x66), "0x12345678")).toContain("AN UNKNOWN CALL");
+    expect(() => send(address(0x66), "0x12345678")).toThrow("does not know: do not sign it");
     // enableModule(address): a Safe that calls itself can give its control away.
     const module: Hex = `0x610b5925${pad32(address(0x66))}`;
-    expect(send(treasury.address, module)).toContain(`AN UNKNOWN CALL to ${treasury.address}`);
+    expect(() => send(treasury.address, module)).toThrow(`AN UNKNOWN CALL to ${treasury.address}`);
   });
 
   test("of a rehearsal is found in the folder of the real ones", async () => {
