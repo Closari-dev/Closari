@@ -132,9 +132,11 @@ at_once() { # <address> <path> <how many> [method]
 }
 wait_for() { j=0; while [ "$(wc -l <"$T/codes")" -lt "$1" ] && [ $j -lt 40 ]; do sleep 0.5; j=$((j + 1)); done; }
 if command -v node >/dev/null; then
-  node -e 'require("http").createServer((q, r) => setTimeout(() => r.end("late"), 4000)).listen(18690, "127.0.0.1")' &
+  node -e 'require("http").createServer((q, r) => setTimeout(() => r.end("late"), 4000)).listen(18690, "127.0.0.1", () => console.log("up"))' >"$T/slow" &
   SLOW=$!
-  sleep 1
+  # On a busy computer node takes some seconds to start. Without it nginx answers 502 at once, and nothing is ever at once.
+  j=0; while [ ! -s "$T/slow" ] && [ $j -lt 60 ]; do sleep 0.5; j=$((j + 1)); done
+  is "the slow stand-in is up" "$(cat "$T/slow")" up
   at_once 198.51.100.10 /api/v1/slow 70
   is "60 requests at once from one address, and no more" "$refused" 10
   is "while others are answered" "$other" 200

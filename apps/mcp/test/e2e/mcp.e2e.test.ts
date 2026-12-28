@@ -106,10 +106,13 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
     await stack?.stop();
   });
 
+  /** Where the owner has shares after the first test. */
+  let traded: Address;
   test("list → get → quote → build → sign → relay → positions → claim", async () => {
     const markets = (await call("closari_list_markets", { state: "TRADING" })).data as Mk[];
     const m = markets[0] as Mk;
     expect(m).toBeDefined();
+    traded = m.address as Address;
     await call("closari_get_market", { address: m.address });
     const q = (
       await call("closari_quote", {
@@ -207,7 +210,7 @@ describe.skipIf(!HAVE)("MCP on the M5a stack (spec D24)", () => {
   // The check of what the API built must never stand in the way of an honest answer: every kind, in several sizes, with and
   // without the caller's own terms. What is handed on is the API's own answer, to the last field.
   test("every honest answer of the real API passes the check unchanged", async () => {
-    const m = stack.markets[0] as Address;
+    const m = traded;
     const api = async (body: unknown) => {
       const r = await fetch("http://127.0.0.1:18831/v1/trades/build", {
         method: "POST",
