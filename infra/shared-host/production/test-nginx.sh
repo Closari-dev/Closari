@@ -33,6 +33,7 @@ http {
     scgi_temp_path $T/scgi;
     map \$http_upgrade \$closari_connection_upgrade { default upgrade; '' close; }
     include $T/country.conf;
+    include $SRC/nginx-limits.conf;
     set_real_ip_from 127.0.0.1;
     real_ip_header X-Test-Address;
     server {
@@ -44,6 +45,10 @@ http {
     server {
         listen 127.0.0.1:18620;
         listen 127.0.0.1:18640;
+        # What the API itself refuses, and an answer that takes its time.
+        location = /v1/own { default_type application/json; return 429 '{"error":{"code":"RATE_LIMITED","message":"the own one"}}'; }
+        location = /v1/slow { proxy_pass http://127.0.0.1:18690; }
+        location = /v1/stream/slow { proxy_pass http://127.0.0.1:18690; }
         location / {
             return 200 "peer=\$remote_addr client=\$http_x_real_ip forwarded=[\$http_x_forwarded_for] geo=[\$http_x_closari_country\$http_x_closari_region\$http_x_closari_asn] uri=\$request_uri";
         }
@@ -52,7 +57,7 @@ http {
 E
 nginx -t -c "$T/nginx.conf" 2>&1 || exit 1
 nginx -c "$T/nginx.conf" || exit 1
-trap 'nginx -s quit -c "$T/nginx.conf" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'nginx -s stop -c "$T/nginx.conf" 2>/dev/null; rm -rf "$T"' EXIT
 
 get() {
   curl -s -m 5 -w ' status=%{http_code}' -H 'X-Real-IP: 6.6.6.6' -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Closari-Country: US' \
@@ -82,6 +87,66 @@ is "and written out" "$(country 2a01:0:5::1)" FR
 is "a network that nobody knows" "$(country 2a01:4f9::1)" ""
 is "an address that is no public one" "$(country ::1)" ""
 is "an address that nobody knows has none" "$(from 192.0.2.1 /api/v1/geo)" 'peer=127.0.18.10 client=192.0.2.1 forwarded=[] geo=[] uri=/v1/geo status=200'
+# ---- the limits. A burst is nginx's own count, so a few more may pass while the requests run: 20 a second come back.
+flood() { # <address> <path> <how many> [method]: how many were let through, and how many refused; every answer whole in $T/all
+  : >"$T/urls"
+  i=0
+  while [ $i -lt "$3" ]; do echo "url = \"http://127.0.0.1:18680$2\"" >>"$T/urls"; i=$((i + 1)); done
+  curl -s -i -m 60 -K "$T/urls" -H "X-Test-Address: $1" -X "${4:-GET}" -w '\ncode=%{http_code}\n' | tr -d '\r' >"$T/all"
+  let_in=$(grep -c '^code=200$' "$T/all")
+  refused=$(grep -c '^code=429$' "$T/all")
+}
+within() { # <what> <count> <least> <most>
+  if [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; then echo "ok    $1 ($2)"; else echo "FAIL  $1: $2, and not $3 to $4"; failed=1; fi
+}
+flood 198.51.100.1 /api/v1/status 250
+is "fifty people who open the terminal behind one address in the same second: nobody is refused" "$let_in $refused" "250 0"
+flood 198.51.100.2 /api/v1/status 900
+within "a flood of 900 is cut off after the burst" "$let_in" 300 420
+is "and everything else gets 429" "$((let_in + refused))" 900
+is "in the API's own form" "$(grep -cF '{"error":{"code":"RATE_LIMITED","message":"Too many requests. Wait and try again.","details":{"limit":"requests from one address"}}}' "$T/all")" "$refused"
+for h in 'HTTP/1.1 429 Too Many Requests' 'Content-Type: application/json' 'Retry-After: 5' 'Access-Control-Allow-Origin: *'; do
+  is "with: $h" "$(grep -cxF "$h" "$T/all")" "$refused"
+done
+is "another address is not touched by it" "$(from 198.51.100.3 /api/v1/geo | sed 's/.*status=//')" 200
+flood 198.51.100.2 /api/v1/stream 60
+within "new streams count with it" "$refused" 20 60
+is "the MCP server does not" "$(from 198.51.100.2 /mcp POST | sed 's/.*status=//')" 200
+flood 198.51.100.4 /mcp 300 POST
+within "a flood of the MCP server is cut off after 100" "$let_in" 100 170
+flood 2001:db8:1:2::1 /api/v1/status 900
+flood 2001:db8:1:2:ffff:1:0:a00 /api/v1/status 60
+within "IPv6 counts by its /64: a neighbour in it is refused too" "$refused" 20 60
+flood 2001:db8:1:3::1 /api/v1/status 60
+is "the next /64 is not" "$refused" 0
+is "what the API refuses itself comes through as it is" "$(from 198.51.100.5 /api/v1/own)" '{"error":{"code":"RATE_LIMITED","message":"the own one"}} status=429'
+# At once: the stand-in takes four seconds for an answer.
+at_once() { # <address> <path> <how many> [method]
+  : >"$T/codes"
+  i=0
+  while [ $i -lt "$3" ]; do curl -s -m 20 -o /dev/null -w '%{http_code}\n' -H "X-Test-Address: $1" -X "${4:-GET}" "http://127.0.0.1:18680$2" >>"$T/codes" & i=$((i + 1)); done
+  sleep 2
+  other=$(from 198.51.100.99 /api/v1/geo | sed 's/.*status=//')
+  wait_for "$3"
+  refused=$(grep -c '^429$' "$T/codes")
+}
+wait_for() { j=0; while [ "$(wc -l <"$T/codes")" -lt "$1" ] && [ $j -lt 40 ]; do sleep 0.5; j=$((j + 1)); done; }
+if command -v node >/dev/null; then
+  node -e 'require("http").createServer((q, r) => setTimeout(() => r.end("late"), 4000)).listen(18690, "127.0.0.1")' &
+  SLOW=$!
+  sleep 1
+  at_once 198.51.100.10 /api/v1/slow 70
+  is "60 requests at once from one address, and no more" "$refused" 10
+  is "while others are answered" "$other" 200
+  at_once 198.51.100.11 /api/v1/stream/slow 60
+  is "50 streams, which is above the API's own 40" "$refused" 10
+  kill $SLOW
+else
+  echo "skip  how many at once: no node here"
+fi
+printf '%070000d' 0 >"$T/big"
+is "a body above 64 KB is refused" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'X-Test-Address: 198.51.100.12' --data-binary @"$T/big" http://127.0.0.1:18680/api/v1/quote)" 413
+is "what was refused is not written down with address and path" "$(grep -cE 'limiting|198\.51\.100' "$T/error.log")" 1
 is "the test network is closed, with an error and not the site's page" "$(get /testnet/rpc POST)" '{"error":"the test network is closed"} status=404'
 is "the site still answers" "$(get /terminal/nvda | tr -d '\n')" "site status=200"
 exit $failed

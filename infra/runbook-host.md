@@ -388,7 +388,7 @@ In this order, because the migrations can take rights away that an older API sti
 
     cd /opt/closari-mainnet/repo && sudo git fetch origin && sudo git checkout <commit> && sudo $H/prepare-mainnet.sh --site-only
 
-It changes the site, its headers and nginx's locations, and nothing else. When nginx refuses them, the old ones stay. Pages that are open go on with the parts of their own build. It is enough only when no service's code has changed. One whose code has changed needs `sudo systemctl restart closari-mainnet-<name>` after it. A change of the database, a unit or a setting needs the whole order above.
+It changes the site, its headers and nginx's locations and limits, and nothing else. When nginx refuses them, the old ones stay. Pages that are open go on with the parts of their own build. It is enough only when no service's code has changed. One whose code has changed needs `sudo systemctl restart closari-mainnet-<name>` after it. A change of the database, a unit or a setting needs the whole order above.
 
 **When a stock is added** (PLTR in January, `infra/runbook-launch.md`, step 8): the same, with the commit made after `launch:docs` and a new site build as in step 7. `prepare-mainnet.sh` then writes the new view into `TOKENS`. Do it before the owner's change takes effect: a stock that is on the list and missing in `TOKENS` is not listed by our keeper.
 

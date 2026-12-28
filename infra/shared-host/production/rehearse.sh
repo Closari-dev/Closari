@@ -239,6 +239,15 @@ for want in '8.8.8.8 "country":"US" "blocked":true' '2600:1700::1 "country":"US"
   echo "$address: $country $blocked"
 done
 
+step "The limits for one address, in this machine's nginx"
+for _ in $(seq 800); do echo "url = \"$site/api/v1/geo\""; done >"$RUNNER_TEMP/flood"
+curl -s -K "$RUNNER_TEMP/flood" -H 'X-Test-Address: 198.51.100.7' -w '\ncode=%{http_code}\n' >"$RUNNER_TEMP/flooded"
+let_in=$(grep -c '^code=200$' "$RUNNER_TEMP/flooded" || true)
+busy=$(grep -cF '{"error":{"code":"RATE_LIMITED"' "$RUNNER_TEMP/flooded" || true)
+echo "$let_in let in, $busy refused"
+[ "$let_in" -ge 300 ] && [ "$busy" -ge 100 ] || fail "a flood of 800 is not cut off after its burst"
+has "$(country 133.11.0.1)" '"country":"JP"' || fail "another address suffers from it"
+
 step "What a broken-into service could reach"
 inside() { # a command with the keeper's user and limits
   local props=() line
@@ -297,6 +306,7 @@ if systemctl is-active --quiet closari-mcp; then fail "closari-mcp was off befor
 [ $(($(started closari-keeper) - $(started closari-price-mirror))) -ge 8000000 ] || fail "the keeper did not wait for the price mirror"
 for u in "${UNITS[@]}"; do if systemctl is-active --quiet "$u"; then fail "$u still runs"; fi; done
 has "$(curl -fsS "$site/api/v1/status")" '"chainId":31337' || fail "nginx does not serve the devnet"
+sudo nginx -t || fail "the devnet's nginx does not go with mainnet's limits lying there"
 
 [ "$(docker container inspect -f '{{.State.Running}}' closari-mainnet-postgres)" = false ] || fail "mainnet's database still runs"
 

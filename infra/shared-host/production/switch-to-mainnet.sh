@@ -30,6 +30,7 @@ own_user() { [ "$(id -nG "$1")" = "$1" ] && [ "$(getent passwd "$1" | cut -d: -f
 env_mode() { [ "$(stat -c '%U:%G:%a' "$ENVS/$1.env")" = root:root:600 ]; }
 geofence_strict() { [ "$(env_value api GEOFENCE_MODE)" = strict ]; }
 country_map_fresh() { [ -n "$(find "$NGX/country/current/v4.map" -newermt '70 days ago' 2>/dev/null)" ]; }
+limits_used() { cmp -s "$HERE/nginx-limits.conf" "$LIMITS"; }
 country_map_used() { cmp -s "$HERE/country/nginx-country.conf" /etc/nginx/conf.d/closari-country.conf; }
 # A key left empty in the example is one to fill in: the names are shown, never a value.
 empty_keys() { grep -oE '^[A-Z0-9_]+=[[:space:]]*$' "$ENVS/$1.env" | tr -d '= ' | paste -sd ' ' -; }
@@ -98,6 +99,7 @@ need "nginx: the site's vhost has the root $NGX/active/site" vhost_has root site
 need "nginx: $NGX/active is a link" active_is_link
 need "nginx: a country map that is not older than 70 days (country/update.sh)" country_map_fresh
 need "nginx: /etc/nginx/conf.d/closari-country.conf is this version's" country_map_used
+need "nginx: $LIMITS is this version's (prepare-mainnet.sh)" limits_used
 need "nginx: it knows the country of some addresses in the US and Switzerland" "$HERE/country/try.sh" "$NGX/country/current"
 need "the timer of the country map is enabled" systemctl is-enabled --quiet closari-country.timer
 need "api.env has GEOFENCE_MODE=strict: without a country nobody opens a position" geofence_strict

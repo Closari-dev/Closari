@@ -6,7 +6,7 @@
 #   sudo infra/shared-host/production/prepare-mainnet.sh --dry-run    what it would do; changes nothing
 #   sudo infra/shared-host/production/prepare-mainnet.sh
 #   sudo infra/shared-host/production/prepare-mainnet.sh --site-only  while mainnet runs: puts the checkout's site build, its headers and
-#                                                                     nginx's locations in place; no service, database or setting is touched
+#                                                                     nginx's locations and limits in place; no service, database or setting is touched
 #
 # Before it: the checkout of the release in /opt/closari-mainnet/repo, with its dependencies and the site build for Base,
 # and Bun in /opt/closari-mainnet/bin/bun (infra/README.md, "Mainnet on the shared host").
@@ -51,7 +51,11 @@ if [ "$SITE_ONLY" = 1 ]; then
   step "The site, its headers and nginx's locations"
   # Two folders change places in one step where mv can do that (coreutils 9.5), else in steps that follow at once.
   trade_places() { mv -T --exchange "$1" "$2" 2>/dev/null || { mv -T "$1" "$1.tmp" && mv -T "$2" "$1" && mv -T "$1.tmp" "$2"; }; }
-  files_of_before() { local f; for f in locations headers; do mv "$NGX/mainnet/$f.conf.old" "$NGX/mainnet/$f.conf"; done; }
+  files_of_before() {
+    local f
+    for f in locations headers; do mv "$NGX/mainnet/$f.conf.old" "$NGX/mainnet/$f.conf"; done
+    if [ -e "$LIMITS.old" ]; then mv "$LIMITS.old" "$LIMITS"; else rm -f "$LIMITS"; fi
+  }
   run rm -rf "$WEB.new"
   run cp -r "$REPO/apps/site/dist" "$WEB.new"
   # A page that is open goes on loading the parts of its own build. Their names hold a hash, so they never clash with the new ones.
@@ -63,6 +67,10 @@ if [ "$SITE_ONLY" = 1 ]; then
     done
   fi
   for f in locations headers; do run cp -p "$NGX/mainnet/$f.conf" "$NGX/mainnet/$f.conf.old"; done
+  # nginx reads *.conf in that folder, so the copy beside it does nothing.
+  run rm -f "$LIMITS.old"
+  if [ -e "$LIMITS" ]; then run cp -p "$LIMITS" "$LIMITS.old"; fi
+  run install -D -m 644 "$HERE/nginx-limits.conf" "$LIMITS"
   run install -m 644 "$HERE/nginx-locations.conf" "$NGX/mainnet/locations.conf"
   run install -m 644 "$REPO/apps/site/dist/security-headers.conf" "$NGX/mainnet/headers.conf"
   if ! run nginx -t; then
@@ -216,6 +224,7 @@ done
 run systemctl daemon-reload
 
 step "nginx's files and the site for mainnet; nothing serves them until the switch"
+run install -D -m 644 "$HERE/nginx-limits.conf" "$LIMITS"
 run install -m 644 "$HERE/nginx-locations.conf" "$NGX/mainnet/locations.conf"
 if [ "$DRY" = 1 ] || [ -e "$DEPLOYED" ]; then
   run rm -rf "$WEB.new"
