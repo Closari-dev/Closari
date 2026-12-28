@@ -245,7 +245,7 @@ curl -s -K "$RUNNER_TEMP/flood" -H 'X-Test-Address: 198.51.100.7' -w '\ncode=%{h
 let_in=$(grep -c '^code=200$' "$RUNNER_TEMP/flooded" || true)
 busy=$(grep -cF '{"error":{"code":"RATE_LIMITED"' "$RUNNER_TEMP/flooded" || true)
 echo "$let_in let in, $busy refused"
-[ "$let_in" -ge 300 ] && [ "$busy" -ge 100 ] || fail "a flood of 800 is not cut off after its burst"
+if [ "$let_in" -lt 300 ] || [ "$busy" -lt 100 ]; then fail "a flood of 800 is not cut off after its burst"; fi
 has "$(country 133.11.0.1)" '"country":"JP"' || fail "another address suffers from it"
 
 step "What a broken-into service could reach"
