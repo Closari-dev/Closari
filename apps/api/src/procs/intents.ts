@@ -5,6 +5,7 @@ import { enc } from "../envelope.ts";
 import { ApiError } from "../errors.ts";
 import { readsOf } from "../reads.ts";
 import type { IntentJson } from "../trade/intent.ts";
+import { tradingTime } from "../trade/quote.ts";
 import { nonceUsed } from "../trade/supersede.ts";
 import type { UsdgService } from "../trade/usdg.ts";
 import { ok, proc } from "./registry.ts";
@@ -20,7 +21,7 @@ export const intentsGet = proc({
   path: "/intents/:intentId",
   cls: "read",
   description:
-    "A built or relayed intent: whether it is still stored, whether its signing mode is still current, whether its nonce is used (by a trade or a cancellation) at one pinned block, and its relay",
+    "A built or relayed intent: whether it is still stored, whether its signing mode is still current, whether its nonce is used (by a trade or a cancellation) at one pinned block (null: not known yet, so do not order again), and its relay",
   input: z.object({
     intentId: z
       .string()
@@ -59,13 +60,18 @@ export const intentsGet = proc({
       rl?.status === "mined" || rl?.status === "superseded" ? true : null;
     if (executed === null && mode !== "direct" && deps.client) {
       try {
-        const { number } = await deps.chain.head();
+        const { number, timestamp } = await deps.chain.head();
         const shared = readsOf(deps.client);
         executed = await nonceUsed((call) => shared.read(call, number), deps.contracts.usdg, {
           mode,
           owner,
           intentId,
         });
+        // The block can be some seconds old, and "not used" is taken as leave to order again. So it is said only of a block after
+        // the deadline (an intent that is purged is long past it), or while no relay has sent the order and its time still runs.
+        const deadline = ti ? Number(ti.intent.deadline) : 0;
+        const open = !rl && tradingTime(deps, { timestamp }) <= deadline;
+        if (!executed && timestamp <= deadline && !open) executed = null;
       } catch (e) {
         // Unknown: an RPC failure, or USDC's EIP-3009 facet removed (authorizationState reverts).
         deps.log("warn", "intent nonce read failed", { error: safeErrorText(e) });

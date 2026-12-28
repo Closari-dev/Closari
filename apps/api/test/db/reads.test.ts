@@ -6,7 +6,7 @@ import { SCENARIO as S, seedFull } from "@closari/indexer/testing";
 import type { PublicClient } from "viem";
 import { createApp } from "../../src/app.ts";
 import { checkSchema } from "../../src/deps.ts";
-import { call, NOW, stubChain, testDeps, trpcGet, trpcPost } from "../support.ts";
+import { call, stubChain, testDeps, trpcGet, trpcPost } from "../support.ts";
 
 const INTENT = `0x${"ab".repeat(32)}`;
 
@@ -263,7 +263,8 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
       },
     } as unknown as PublicClient;
     let head = 100n;
-    const chain = stubChain({ head: async () => ({ number: head, timestamp: NOW }) });
+    // The stored intent's deadline is 1795700000: a block after it.
+    const chain = stubChain({ head: async () => ({ number: head, timestamp: 1_795_700_001 }) });
     const live = createApp(testDeps(t.sql, { client, chain }));
     const executed = async () =>
       ((await json(call(live, `/v1/intents/${INTENT}`))).data as { executed: boolean | null })
@@ -299,6 +300,44 @@ describe.skipIf(noPg())("API reads over the scenario day", () => {
         expect(await executed()).toBe(false);
       }
       expect(reads).toHaveLength(4);
+    } finally {
+      await t.sql`delete from relays`;
+    }
+  });
+
+  test("an unused nonce is only said when nothing can use it any more, or while nobody has sent the order", async () => {
+    const DEADLINE = 1_795_700_000;
+    let used = false;
+    const client = { readContract: async () => used } as unknown as PublicClient;
+    /** `blockTs`: of the newest block that the API knows; the wall clock is `now`. */
+    const executed = async (blockTs: number, now: number) => {
+      const chain = stubChain({
+        head: async () => ({ number: BigInt(blockTs), timestamp: blockTs }),
+      });
+      const deps = testDeps(t.sql, { client, chain, chainId: 8453, now: () => now });
+      const r = await json(call(createApp(deps), `/v1/intents/${INTENT}`));
+      return (r.data as { executed: boolean | null }).executed;
+    };
+    // Built and never sent: the owner can still send it.
+    expect(await executed(DEADLINE - 60, DEADLINE - 58)).toBe(false);
+    // The deadline has passed, but the block is from before it: a fill of the last seconds would not show in it.
+    expect(await executed(DEADLINE - 1, DEADLINE + 5)).toBeNull();
+    expect(await executed(DEADLINE, DEADLINE + 5)).toBeNull();
+    expect(await executed(DEADLINE + 1, DEADLINE + 5)).toBe(false);
+    try {
+      for (const status of ["dropped", "sent", "reverted"]) {
+        await t.sql`
+          insert into relays (intent_id, account, market, mode, utc_day, status, tx)
+          values (decode(${INTENT.slice(2)}, 'hex'), decode(${S.bob.slice(2)}, 'hex'), decode(${S.m0.slice(2)}, 'hex'),
+                  'eip3009', '2026-11-25', ${status}, decode(${"cd".repeat(32)}, 'hex'))
+          on conflict (intent_id) do update set status = excluded.status`;
+        // It was sent once, so it may have been filled since that block.
+        expect(await executed(DEADLINE - 60, DEADLINE - 58)).toBeNull();
+        expect(await executed(DEADLINE + 2, DEADLINE + 5)).toBe(false);
+      }
+      // A nonce that is used stays used.
+      used = true;
+      expect(await executed(DEADLINE - 59, DEADLINE - 58)).toBe(true);
     } finally {
       await t.sql`delete from relays`;
     }

@@ -1,15 +1,7 @@
 import { gas as gasRules, iLMSRMarketAbi, lMSRMarketAbi } from "@closari/core";
 import { jsonb, tsParam } from "@closari/db";
 import { hasCode, withErrors } from "@closari/service";
-import {
-  type Abi,
-  type Address,
-  encodeFunctionData,
-  type Hex,
-  type PublicClient,
-  parseAbi,
-  toHex,
-} from "viem";
+import { type Abi, type Address, encodeFunctionData, type Hex, parseAbi, toHex } from "viem";
 import type { ApiDeps } from "../deps.ts";
 import { ApiError } from "../errors.ts";
 import { HEAD_MS, readsOf } from "../reads.ts";
