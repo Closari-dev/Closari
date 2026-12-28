@@ -2,7 +2,16 @@
 // compared with the value that the chain gave.
 import { expect, test } from "bun:test";
 import { getAddress, hashDomain } from "viem";
-import { BASE, COIN, LAUNCH_STOCKS, type LaunchStock, sameStock, stockOf } from "../src/chain.ts";
+import record from "../../../contracts/deployments/8453.json" with { type: "json" };
+import {
+  BASE,
+  COIN,
+  DEPLOYED,
+  LAUNCH_STOCKS,
+  type LaunchStock,
+  sameStock,
+  stockOf,
+} from "../src/chain.ts";
 
 test("USDC on Base: the domain separator is made of the name, the version, the chain and the address", () => {
   expect(
@@ -18,6 +27,14 @@ test("USDC on Base: the domain separator is made of the name, the version, the c
       },
     }),
   ).toBe(COIN.domainSeparator);
+});
+
+test("the factory and the pool are those of the deployment's record", () => {
+  expect(record.chainId).toBe(BASE.id);
+  expect({ ...DEPLOYED }).toEqual({
+    factory: record.addresses.factory as typeof DEPLOYED.factory,
+    pool: record.addresses.pool as typeof DEPLOYED.pool,
+  });
 });
 
 test("the launch's stocks: each one once, with addresses that pass their checksum", () => {

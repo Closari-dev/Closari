@@ -324,7 +324,7 @@ describe("ChainReader: state at one pinned block (D33)", () => {
     expect(q?.blockNumber).toBe(1_000n);
     port.gas = 123_456n;
     expect(await reader.estimateGas({ from: OWNER, to: M1, data: "0x1234" })).toBe(123_456n);
-    expect(await reader.chainId()).toBe(31_337);
+    expect(await reader.chainId()).toBe(8_453);
     expect(await reader.head()).toEqual({ number: 1_000n, timestamp: 1_800_000_000 });
   });
 });

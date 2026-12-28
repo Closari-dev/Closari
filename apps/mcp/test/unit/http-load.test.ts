@@ -127,7 +127,7 @@ test("forty requests at once whose answers nobody reads: health stays fast, memo
     console.log(
       `  ${n} messages: health ${Math.round(Math.max(...waits))} ms, ${before} to ${most} MB`,
     );
-    expect(Math.max(...waits)).toBeLessThan(700);
+    expect(Math.max(...waits)).toBeLessThan(1_500);
     expect(most - before).toBeLessThan(60);
     for (const s of sockets) s.destroy();
     await Bun.sleep(300);

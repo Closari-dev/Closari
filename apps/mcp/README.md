@@ -68,21 +68,22 @@ Placeholders only:
 
 ## Environment variables
 
-| Variable                                                    | Transport | Meaning                                                                                                                                                  |
-| ----------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CLOSARI_API_URL`                                           | both      | API base URL, default `http://127.0.0.1:18620`; http or https only                                                                                       |
-| `CLOSARI_API_KEY`                                           | stdio     | Optional `cls_...` key, sent as `Authorization: Bearer`. Refused at start-up if malformed, and refused on HTTP, where each caller's own key is forwarded |
-| `CLOSARI_API_TIMEOUT_MS`                                    | both      | Default 15000                                                                                                                                            |
-| `CLOSARI_BUILDER`                                           | both      | Optional default builder address for trade builds; a tool input overrides it                                                                             |
-| `CLOSARI_MODE`                                              | both      | `auto` (default), `api` or `recovery`. See "Recovery mode". stdio's `--recovery` flag sets `recovery`                                                    |
-| `CLOSARI_RPC_URL`                                           | both      | An RPC for the chain, http or https. Never logged, since it can hold a provider key. Needed with `CLOSARI_FACTORY` for the chain tools and recovery mode |
-| `CLOSARI_FACTORY`                                           | both      | The factory address. The pool, oracle, staking and USDC are found from it. Set it together with `CLOSARI_RPC_URL`                                        |
-| `CLOSARI_START_BLOCK`                                       | both      | Where the scan of the factory's `DayListed` logs starts. Default 0. Set it to the factory's deployment block: a scan from 0 is slow on a public RPC      |
-| `MCP_HOST`, `MCP_PORT`                                      | HTTP      | Default `127.0.0.1`, `18640`                                                                                                                             |
-| `MCP_TRUSTED_PROXY_CIDRS`                                   | HTTP      | Peers whose `X-Real-IP` (only that header; a valid IP address) and geo headers are believed. Default `127.0.0.1/32,::1/128`                              |
-| `MCP_COUNTRY_HEADER`, `MCP_REGION_HEADER`, `MCP_ASN_HEADER` | HTTP      | Incoming header names from the proxy. Defaults are the API's names                                                                                       |
-| `API_COUNTRY_HEADER`, `API_REGION_HEADER`, `API_ASN_HEADER` | HTTP      | Outgoing header names. Defaults are the API's names                                                                                                      |
-| `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS`                  | HTTP      | Comma lists for Host and Origin validation, default loopback names only. A foreign Host, or an Origin that is sent, gets 403                             |
+| Variable                                                    | Transport | Meaning                                                                                                                                                                                    |
+| ----------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CLOSARI_API_URL`                                           | both      | API base URL, default `http://127.0.0.1:18620`; http or https only                                                                                                                         |
+| `CLOSARI_API_KEY`                                           | stdio     | Optional `cls_...` key, sent as `Authorization: Bearer`. Refused at start-up if malformed, and refused on HTTP, where each caller's own key is forwarded                                   |
+| `CLOSARI_API_TIMEOUT_MS`                                    | both      | Default 15000                                                                                                                                                                              |
+| `CLOSARI_BUILDER`                                           | both      | Optional default builder address for trade builds; a tool input overrides it                                                                                                               |
+| `CLOSARI_MODE`                                              | both      | `auto` (default), `api` or `recovery`. See "Recovery mode". stdio's `--recovery` flag sets `recovery`                                                                                      |
+| `CLOSARI_CHAIN_ID`                                          | both      | The chain that every order and call has to be for. Default `8453`, Base. Another chain needs `CLOSARI_RPC_URL` and `CLOSARI_FACTORY`, because only Base's contracts are known without them |
+| `CLOSARI_RPC_URL`                                           | both      | An RPC for the chain, http or https. Never logged, since it can hold a provider key. Needed with `CLOSARI_FACTORY` for the chain tools and recovery mode                                   |
+| `CLOSARI_FACTORY`                                           | both      | The factory address. The pool, oracle, staking and USDC are found from it. Set it together with `CLOSARI_RPC_URL`                                                                          |
+| `CLOSARI_START_BLOCK`                                       | both      | Where the scan of the factory's `DayListed` logs starts. Default 0. Set it to the factory's deployment block: a scan from 0 is slow on a public RPC                                        |
+| `MCP_HOST`, `MCP_PORT`                                      | HTTP      | Default `127.0.0.1`, `18640`                                                                                                                                                               |
+| `MCP_TRUSTED_PROXY_CIDRS`                                   | HTTP      | Peers whose `X-Real-IP` (only that header; a valid IP address) and geo headers are believed. Default `127.0.0.1/32,::1/128`                                                                |
+| `MCP_COUNTRY_HEADER`, `MCP_REGION_HEADER`, `MCP_ASN_HEADER` | HTTP      | Incoming header names from the proxy. Defaults are the API's names                                                                                                                         |
+| `API_COUNTRY_HEADER`, `API_REGION_HEADER`, `API_ASN_HEADER` | HTTP      | Outgoing header names. Defaults are the API's names                                                                                                                                        |
+| `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS`                  | HTTP      | Comma lists for Host and Origin validation, default loopback names only. A foreign Host, or an Origin that is sent, gets 403                                                               |
 
 ## Signing a trade
 
@@ -97,6 +98,30 @@ const signature = await account.signTypedData(toViemTypedData(built.typedData));
 ```
 
 `direct.gas` is already the gas limit to use, with a margin over the node's estimate. For the sign-and-relay path, do not send `direct` from an EIP-3009 or Permit2 build: its `approve` (null in EIP-3009 mode) targets Permit2, not the market. To send the owner's own transactions instead, call `closari_build_trade` again with `mode: "direct"` and send its `approve` (when present) and then its `direct` from the owner.
+
+## What the server checks, and what it cannot
+
+The API builds the trade, the claim or the withdrawal. Before the server hands it on, it encodes the same thing again from your request and compares, field by field and to the last byte. If anything differs, the tool answers `ANSWER_REFUSED`, `details.check` names the field, and there is nothing to sign or send. What was not compared is left out of the answer. The website uses the same check for signatures (`packages/core/src/trade/guard.ts`); the rest is in `src/check.ts`.
+
+Compared with your request:
+
+- **The order**: market, owner, outcome, shares, builder, side and mode, and the intent id that follows from them.
+- **The amount**: your own `maxTotal` or `minNet` exactly. Without one it has to follow from the quote that is shown and your `slippageBps` (0.50% by default). The quote has to add up, a share cannot cost more than 1 USDC, and the fee cannot be above 7%, the most that the contracts allow.
+- **The deadline**: yours, or two minutes after the quote, and always before trading ends.
+- **What is signed**: the payee, the coin and its contract, the amount, the times, the nonce and the chain.
+- **What is sent**: the contract and the whole call. An approval is for the exact amount, and only for the contract that takes it.
+- **Claims and withdrawals from the pool**: the market or the pool, the account that is paid, the shares and the least amount.
+- **The chain**: `CLOSARI_CHAIN_ID`, Base unless you set another one.
+
+`checked` in the answer says which chain it is for and whether the market was compared with Closari's factory. That needs a connection to the chain (`CLOSARI_RPC_URL` and `CLOSARI_FACTORY`). With one, the market, the coin and the pool are the factory's, and a buy waits until the node answers. An exit does not wait: after 5 seconds it goes on with Base's known contracts, and says that the market was not compared. Without a connection the coin and the pool are the ones that this version of the server knows for Base (`packages/core/src/chain.ts`).
+
+What it cannot see:
+
+- **Whether an address is a Closari market**, without a connection to the chain. It checks that you get the market that you named. Take the address from a source that you trust, or set up the connection.
+- **Whether a quote is the market's real price.** It is the API's word within the bounds above. Give `maxTotal` or `minNet` yourself when the price matters.
+- **Facts that are only shown**: prices before and after, claimable amounts, positions, what a pool share is worth. Without your own `minAssets`, the least amount of an instant withdrawal follows from the API's figures; it is shown before you send.
+- **The gas limit**, beyond an upper bound of 5,000,000, and whether the owner has the funds.
+- **The hosted server itself.** If you use one that somebody else runs, you trust its operator to run these checks. To be sure, run the server yourself over stdio, or compare the call or the typed data in your own wallet before you sign.
 
 ## Recovery
 

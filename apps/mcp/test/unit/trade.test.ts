@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { poolCopy } from "@closari/core";
+import { getAddress } from "viem";
 import {
   ERROR_HINTS,
   FIELD,
@@ -15,7 +16,6 @@ import { isoTime } from "../../src/units.ts";
 import {
   BUILD_EIP3009,
   BUILD_PERMIT2,
-  BUILD_SELL,
   CLAIMS,
   INTENT,
   INTENT_RECORD,
@@ -26,11 +26,12 @@ import {
   relayRow,
   TX_HASH,
 } from "../fixtures.ts";
+import { tradeRoute } from "../honest.ts";
 import { connect, env, structured, textOf } from "../support.ts";
 
 const tools = [buildTrade, relaySignedTrade, buildClaim];
 const M = MARKET.address;
-const CFG_BUILDER = "0x00000000000000000000000000000000000000CC";
+const CFG_BUILDER = getAddress("0x00000000000000000000000000000000000000cc");
 const BUILDER = "0x00000000000000000000000000000000000000Bb";
 const build = (body: unknown, status = 200) => ({
   method: "POST" as const,
@@ -50,7 +51,7 @@ const GEO = {
 
 describe("closari_build_trade", () => {
   test("converts amounts, applies the default builder and passes the gas limit unchanged (D5, D8, D12)", async () => {
-    const s = await connect([build(env(BUILD_EIP3009))], { tools, cfg: { builder: CFG_BUILDER } });
+    const s = await connect([tradeRoute()], { tools, cfg: { builder: CFG_BUILDER } });
     const r = await s.client.callTool({
       name: "closari_build_trade",
       arguments: { address: M, owner: OWNER, outcome: 1, shares: "100", maxTotal: "63.04" },
@@ -71,9 +72,9 @@ describe("closari_build_trade", () => {
       nextSteps: string[];
     }>(r);
     expect(sc.data.direct.gas).toBe(BUILD_EIP3009.direct.gas);
-    expect(sc.data.intentId).toBe(BUILD_EIP3009.intentId);
+    expect(sc.data.intentId).toMatch(/^0x[0-9a-f]{64}$/);
     expect(sc.display).toMatchObject({
-      limit: "63.03 USDC",
+      limit: "63.04 USDC",
       total: "62.72 USDC",
       deadline: isoTime(Number(INTENT.deadline)),
     });
@@ -81,13 +82,13 @@ describe("closari_build_trade", () => {
     expect(sc.nextSteps[1]).toContain("closari_relay_signed_trade");
     expect(
       textOf(r).startsWith(
-        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${BUILD_EIP3009.intentId}. ${poolCopy.CONTRACT_REVIEW}\n`,
+        `Built a buy of 100 shares of outcome 1 (eip3009). Intent ${sc.data.intentId}. ${poolCopy.CONTRACT_REVIEW}\n`,
       ),
     ).toBe(true);
     await s.close();
   });
   test("an explicit builder overrides the default; slippage, deadline and mode pass through", async () => {
-    const s = await connect([build(env(BUILD_PERMIT2))], { tools, cfg: { builder: CFG_BUILDER } });
+    const s = await connect([tradeRoute()], { tools, cfg: { builder: CFG_BUILDER } });
     const r = await s.client.callTool({
       name: "closari_build_trade",
       arguments: {
@@ -114,7 +115,7 @@ describe("closari_build_trade", () => {
     await s.close();
   });
   test("sells: minNet only, direct steps; wrong limit fields refused before any call", async () => {
-    const s = await connect([build(env(BUILD_SELL))], { tools });
+    const s = await connect([tradeRoute()], { tools });
     const bad = await s.client.callTool({
       name: "closari_build_trade",
       arguments: { address: M, owner: OWNER, outcome: 1, shares: "1", side: "sell", maxTotal: "1" },
@@ -144,7 +145,7 @@ describe("closari_build_trade", () => {
     await s.close();
   });
   test("a zero minNet is refused before any call (P1)", async () => {
-    const s = await connect([build(env(BUILD_SELL))], { tools });
+    const s = await connect([tradeRoute()], { tools });
     const r = await s.client.callTool({
       name: "closari_build_trade",
       arguments: { address: M, owner: OWNER, outcome: 1, shares: "1", side: "sell", minNet: "0" },
@@ -169,7 +170,7 @@ describe("closari_build_trade", () => {
   });
   test("an unchecked balance adds a step", async () => {
     const s = await connect(
-      [build(env({ ...BUILD_EIP3009, fundsChecked: false, gasSource: "fallback" }))],
+      [tradeRoute((b) => ({ ...b, fundsChecked: false, gasSource: "fallback" }))],
       { tools },
     );
     const r = await s.client.callTool({
@@ -482,7 +483,7 @@ describe("outcome indexes, never names (queued item: outcome labels)", () => {
   for (const [kind, meant, word] of [["ABOVE", "yes", "yes, above the strike"]] as const) {
     test(`${kind}: "${meant}" is outcome 1 in the build, and the name "${meant}" is refused by the schema`, async () => {
       expect(outcomeLabel(kind, 1)).toBe(word);
-      const s = await connect([build(env(BUILD_EIP3009))], { tools });
+      const s = await connect([tradeRoute()], { tools });
       const r = await s.client.callTool(buy(1));
       expect(r.isError).toBeFalsy();
       expect(s.calls[0]?.body).toMatchObject({ outcome: 1, side: "buy" });

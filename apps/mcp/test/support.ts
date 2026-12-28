@@ -7,7 +7,7 @@ import { ApiBreaker } from "../src/mode.ts";
 import { createServer } from "../src/server.ts";
 import type { ToolDef } from "../src/tools/define.ts";
 
-export const META: Meta = { apiVersion: "1", chainId: 31337, indexedBlock: 120, headBlock: 121 };
+export const META: Meta = { apiVersion: "1", chainId: 8453, indexedBlock: 120, headBlock: 121 };
 export const env = <T>(data: T, extra: Record<string, unknown> = {}) => ({
   data,
   meta: META,
@@ -18,7 +18,7 @@ export type Route = {
   method: "GET" | "POST";
   path: string; // pathname only, e.g. /v1/markets
   status?: number;
-  body?: unknown; // JSON body; a string is sent as-is (non-JSON tests)
+  body?: unknown; // JSON body; a string is sent as-is (non-JSON tests); a function gets the request's body
   headers?: Record<string, string>;
   times?: number; // answer this many times, then fall through (retry tests)
   throws?: "network" | "timeout";
@@ -59,7 +59,8 @@ export function mockFetch(routes: Route[]) {
     if (r.throws === "network")
       throw new TypeError("fetch failed: connect ECONNREFUSED http://10.9.9.9:18620");
     if (r.throws === "timeout") throw new DOMException("The operation timed out.", "TimeoutError");
-    const text = typeof r.body === "string" ? r.body : JSON.stringify(r.body ?? {});
+    const answer = typeof r.body === "function" ? r.body(body) : r.body;
+    const text = typeof answer === "string" ? answer : JSON.stringify(answer ?? {});
     return new Response(text, {
       status: r.status ?? 200,
       headers: { "content-type": "application/json", ...r.headers },

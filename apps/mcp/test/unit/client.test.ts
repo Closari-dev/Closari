@@ -45,7 +45,7 @@ describe("ApiClient requests (spec §5)", () => {
     const r = await api.markets({ date: "2026-11-25", ticker: "NVDA", kind: "ABOVE", limit: 20 });
     expect(r.data[0]?.address).toBe(MARKET.address);
     expect(r.nextCursor).toBe("abc");
-    expect(r.meta.chainId).toBe(31337);
+    expect(r.meta.chainId).toBe(8453);
     const u = calls[0]?.url as URL;
     expect([
       u.searchParams.get("date"),

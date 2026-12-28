@@ -107,7 +107,7 @@ export class FakeChain implements ChainPort {
   head: Head = { number: 1_000n, timestamp: 1_800_000_000 };
   /** Added to the head number after each getBlock, to prove reads are pinned to one block. */
   advance = 0n;
-  id = 31_337;
+  id = 8_453;
   logs: Log[] = [];
   /** A getLogs range wider than this is refused with -32005. */
   maxSpan: bigint | null = null;

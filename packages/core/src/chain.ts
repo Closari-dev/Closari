@@ -20,6 +20,13 @@ export const COIN = {
   domainSeparator: "0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f",
 } as const;
 
+/** The contracts of the launch that others have to know without asking the chain, as contracts/deployments/8453.json records
+ *  them (packages/core/test/chain.test.ts compares). A new deployment has other addresses. */
+export const DEPLOYED = {
+  factory: "0xCF861E21BFc179Fc1F8bBFed3C20f25f8576A52F",
+  pool: "0x3b1f4077688B5990e36C490944020911D1D0E4Ca",
+} as const;
+
 export type LaunchStock = {
   /** As Closari's markets call the stock. */
   ticker: string;

@@ -9,6 +9,7 @@ import {
   poolCopy,
   settlement,
 } from "@closari/core";
+import { COIN, DEPLOYED } from "@closari/core/chain";
 import {
   type Address,
   decodeFunctionData,
@@ -17,6 +18,7 @@ import {
   RpcRequestError,
   zeroAddress,
 } from "viem";
+import { withdrawInstantCall } from "../../src/chain/calls.ts";
 import { ChainReader, instantWithdrawQuote, type PoolView } from "../../src/chain/reader.ts";
 import type { McpConfig } from "../../src/config.ts";
 import {
@@ -51,7 +53,7 @@ import {
   SECRET_RPC,
   tradeLog,
 } from "../chain-fake.ts";
-import { BUILD_EIP3009 } from "../fixtures.ts";
+import { poolRoute, tradeRoute } from "../honest.ts";
 import { connect, env, type Route, structured, textOf } from "../support.ts";
 
 const OWNER = addr(0xa1);
@@ -115,6 +117,8 @@ function chainSetup(o: { pool?: PoolState } = {}) {
     tradeLog(M1, 30n, OWNER),
     tradeLog(M2, 40n, OWNER, 1),
   );
+  port.on(FACTORY, "isMarket", (a: readonly unknown[]) => [M1, M2, M3].includes(a[0] as Address));
+  port.on(CONTRACTS.usdg, "DOMAIN_SEPARATOR", COIN.domainSeparator);
   market(port, M1, { state: 1, claim: 25_000_000n, shares: [25_000_000n, 0n] });
   market(port, M2, { state: 0, claim: 0n, shares: [0n, 7_000_000n] });
   market(port, M3, { state: 0, claim: 0n, shares: [0n, 0n] });
@@ -709,11 +713,6 @@ describe("closari_build_lp_withdraw (D34)", () => {
     path: "/v1/pool",
     body: env({ freeCash: "100000000", ...extra }),
   });
-  const built = (kind: string) => ({
-    method: "POST" as const,
-    path: "/v1/pool/build",
-    body: env({ kind, call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" } }),
-  });
 
   test("API mode, instant: POST /v1/pool/build with base units and the API's decimals; minAssets from the pool response", async () => {
     const s = await connect(
@@ -724,7 +723,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
           totalSupply: (1_000n * LP).toString(),
           limits: { exitFeeBps: 50 },
         }),
-        built("withdrawInstant"),
+        poolRoute(),
       ],
       { tools, cfg: { mode: "api" } },
     );
@@ -748,7 +747,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
     expect(x.mode).toBe("api");
     expect(x.data).toMatchObject({
       kind: "withdrawInstant",
-      call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" },
+      call: withdrawInstantCall(DEPLOYED.pool, 10n * LP, OWNER, 9_900_250n),
       minAssets: "9900250",
     });
     expect(x.display).toMatchObject({ decimals: RECOVERY_TEXT.lpDecimalsApi });
@@ -757,7 +756,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
   });
 
   test("API mode, queued with a receiver; no decimals anywhere means the pool's fixed 6, and it says so", async () => {
-    const s = await connect([poolBody({}), built("requestWithdraw")], {
+    const s = await connect([poolBody({}), poolRoute()], {
       tools,
       cfg: { mode: "api" },
     });
@@ -783,7 +782,7 @@ describe("closari_build_lp_withdraw (D34)", () => {
   });
 
   test("API mode, instant: an explicit minAssets is sent; without one and without NAV data it is BAD_INPUT before any build", async () => {
-    const s = await connect([poolBody({ decimals: 6 }), built("withdrawInstant")], {
+    const s = await connect([poolBody({ decimals: 6 }), poolRoute()], {
       tools,
       cfg: { mode: "api" },
     });
@@ -930,7 +929,7 @@ describe("closari_recovery_info (D34, §8b)", () => {
       chain: {
         configured: true,
         reachable: true,
-        chainId: 31_337,
+        chainId: 8_453,
         contracts: { ...CONTRACTS },
         scanned: { fromBlock: "0", toBlock: "1000", markets: 3 },
       },
@@ -1132,14 +1131,7 @@ describe("Task 11 fix round 1", () => {
     path: "/v1/pool",
     body: env({ navInstant: "1000000000", totalSupply: (1_000n * LP).toString(), ...extra }),
   });
-  const built: Route = {
-    method: "POST",
-    path: "/v1/pool/build",
-    body: env({
-      kind: "withdrawInstant",
-      call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" },
-    }),
-  };
+  const built = poolRoute();
   const instant = { owner: OWNER, shares: "10", kind: "instant" };
 
   test("item 2: the exit fee from limits as an object or as the contract's tuple gives the same minAssets", async () => {
@@ -1176,7 +1168,8 @@ describe("Task 11 fix round 1", () => {
   test("item 1: API mode reads the LP decimals on chain when the chain is configured; else the API, else 6", async () => {
     const c = chainSetup();
     // The API says 9; the pool itself says 6, and the chain wins.
-    const s = await connect([pool({ decimals: 9, limits: [200, 5_000, 50] }), built], {
+    const here = poolRoute(CONTRACTS.pool);
+    const s = await connect([pool({ decimals: 9, limits: [200, 5_000, 50] }), here], {
       tools,
       cfg: { mode: "api" },
       chain: c.reader,
@@ -1364,14 +1357,7 @@ describe("final review fixes", () => {
             limits: [200, 5_000, 50],
           }),
         },
-        {
-          method: "POST",
-          path: "/v1/pool/build",
-          body: env({
-            kind: "withdrawInstant",
-            call: { to: CONTRACTS.pool, data: "0xabcdef01", value: "0" },
-          }),
-        },
+        poolRoute(CONTRACTS.pool),
       ],
       { tools, cfg: { mode: "api" }, chain: c.reader },
     );
@@ -1392,14 +1378,12 @@ describe("final review fixes", () => {
 
   test("I2: a buy while the breaker is open still asks the API and succeeds; a sell keeps the breaker", async () => {
     const c = chainSetup();
+    c.port.on(CONTRACTS.pool, "USDG", COIN.address);
     const breaker = new ApiBreaker();
     const now = 1_800_000_000;
     breaker.open(now);
     const s = await connect(
-      [
-        { method: "POST", path: "/v1/trades/build", body: env(BUILD_EIP3009) },
-        { method: "GET", path: `/v1/positions/${OWNER}`, throws: "network" },
-      ],
+      [tradeRoute(), { method: "GET", path: `/v1/positions/${OWNER}`, throws: "network" }],
       { tools, chain: c.reader, breaker, now: () => now + 10 },
     );
     const buy = await run(s, "closari_build_trade", {

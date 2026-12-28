@@ -1,3 +1,4 @@
+import { BASE } from "@closari/core/chain";
 import { envReader, ServiceConfigError } from "@closari/service";
 import type { Address } from "viem";
 import { type Cidr, isIp, parseCidr } from "./http/cidr.ts";
@@ -12,6 +13,8 @@ export const MODE_SETTINGS: readonly ModeSetting[] = ["auto", "api", "recovery"]
 export type McpConfig = {
   transport: Transport;
   mode: ModeSetting;
+  /** The chain that everything handed to an agent has to be for. */
+  chainId: number;
   /** Can hold a provider key: never logged and never in a message. */
   rpcUrl: string | null;
   factory: Address | null;
@@ -107,10 +110,16 @@ export function loadMcpConfig(
     p.push("recovery mode needs both CLOSARI_RPC_URL and CLOSARI_FACTORY");
   else if ((rpcText === undefined) !== (factoryText === undefined))
     p.push("CLOSARI_RPC_URL and CLOSARI_FACTORY must be set together");
+  const chainId = r.int("CLOSARI_CHAIN_ID", BASE.id, 1);
+  if (chainId !== BASE.id && (rpcText === undefined || factoryText === undefined))
+    p.push(
+      "CLOSARI_CHAIN_ID other than 8453 needs CLOSARI_RPC_URL and CLOSARI_FACTORY: only Base's contracts are known without them",
+    );
   const header = (k: string, def: string) => (r.str(k) ?? def).toLowerCase();
   const cfg: McpConfig = {
     transport,
     mode,
+    chainId,
     rpcUrl,
     factory,
     startBlock,

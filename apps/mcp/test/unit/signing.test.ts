@@ -31,6 +31,6 @@ describe("signing the served typed data (spec §12 Signing)", () => {
     const e = toViemTypedData(BUILD_EIP3009.typedData as JsonTypedData) as unknown as {
       domain: { chainId: number };
     };
-    expect(e.domain.chainId).toBe(31337);
+    expect(e.domain.chainId).toBe(8453);
   });
 });

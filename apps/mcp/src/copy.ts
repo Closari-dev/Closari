@@ -6,12 +6,14 @@ import type { ApiCode, McpCode } from "./api/client.ts";
 export const RULE_TEXT: string = settlement.CLOSE_RULE_TEXT;
 
 export const SERVER_INSTRUCTIONS =
-  "Closari lists daily yes/no and range markets on where the stock tokens on Base close, priced by an automated market maker and settled in USDC. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. Amounts in tool inputs are whole units (shares or USDC, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
+  "Closari lists daily yes/no and range markets on where the stock tokens on Base close, priced by an automated market maker and settled in USDC. Trading in a day's markets ends when the US market opens on that day (9:30 ET); from then until the result after the close, shares can be neither sold nor claimed. These tools read markets, quote, and build trades and claims. This server never holds keys: build tools give typed data or transactions that the user's own wallet signs or sends. What they give was compared with the request; checked says for which chain, and whether the market was compared with Closari's factory. Amounts in tool inputs are whole units (shares or USDC, up to 6 decimals); amounts in data are base units (6 decimals), prices are WAD (18 decimals) and a price is the market's implied chance. New positions are refused from restricted jurisdictions; reading, selling and claiming stay open.";
 
 export const MCP_MESSAGES: Record<McpCode, string> = {
   API_UNREACHABLE: "The Closari API could not be reached.",
   API_TIMEOUT: "The Closari API did not answer in time.",
   API_BAD_RESPONSE: "The Closari API sent a response this server does not understand.",
+  ANSWER_REFUSED:
+    "What the Closari API built is not what you asked for, so it is not handed on. There is nothing to sign or send.",
   BAD_INPUT: "The tool input is not valid.",
   INTERNAL: "Something went wrong in the MCP server.",
   CHAIN_UNAVAILABLE: "The chain could not be read through the configured RPC.",
@@ -67,7 +69,16 @@ export const RELAY_IN_PROGRESS =
 export const DEPOSIT_ON_SITE =
   "Deposits are made on the Closari site's pool page; no tool here builds one.";
 
+/** What was compared before something was handed on (check.ts). */
+export const CHECK_TEXT = {
+  marketCompared: "compared with Closari's factory on the chain",
+  marketNotCompared:
+    "not compared with Closari's factory: this server has no connection to the chain, or it does not answer. Everything else was compared with your request. Check that the address is a Closari market from a source that you trust.",
+} as const;
+
 export const ERROR_HINTS: Partial<Record<ApiCode | McpCode, string>> = {
+  ANSWER_REFUSED:
+    "details.check names what differs. Ask again once. If it happens again, do not use this API for signing or sending; sells, claims, LP withdrawals and unstaking work without it in recovery mode.",
   GEO_BLOCKED: `This applies to buys, relays and pool deposits from the caller's jurisdiction. ${GEO_OPEN_NOTE}`,
   RATE_LIMITED: `A free API key raises the limit: create one with closari_create_api_key. ${APIKEY_USE}`,
   RELAY_DISABLED: DIRECT_INSTEAD,

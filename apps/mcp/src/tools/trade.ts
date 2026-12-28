@@ -6,6 +6,16 @@ import type { BuildResult, ClaimsBuild } from "../api/types.ts";
 import { claimables, claimCall, sellCall } from "../chain/calls.ts";
 import type { ChainReader } from "../chain/reader.ts";
 import {
+  checkedClaims,
+  checkedOf,
+  checkedTrade,
+  DEADLINE_SECONDS,
+  DEFAULT_SLIPPAGE_BPS,
+  knownOf,
+  metaOf,
+  refuse,
+} from "../check.ts";
+import {
   FIELD,
   MCP_MESSAGES,
   NEXT_STEPS,
@@ -49,8 +59,6 @@ export function nextStepsFor(b: BuildResult): string[] {
  *  estimate fails without a decoded revert. */
 export const GAS_FALLBACK = 500_000n;
 const BPS = 10_000n;
-const DEADLINE_SECONDS = 120;
-const DEFAULT_SLIPPAGE_BPS = 50;
 
 type TradeInput = {
   address: Address;
@@ -214,31 +222,44 @@ export const buildTrade = defineTool({
   },
 });
 
-async function tradeFromApi({ api, cfg }: ToolDeps, i: TradeInput): Promise<ToolOutput> {
+async function tradeFromApi(deps: ToolDeps, i: TradeInput): Promise<ToolOutput> {
+  const { api, cfg } = deps;
   const builder = i.builder ?? cfg.builder ?? undefined;
+  const shares = toBase("shares", i.shares, { positive: true });
+  const maxTotal =
+    i.maxTotal === undefined ? undefined : toBase("maxTotal", i.maxTotal, { positive: true });
+  const minNet =
+    i.minNet === undefined ? undefined : toBase("minNet", i.minNet, { positive: true });
   const body: BuildBody = {
     market: i.address,
     owner: i.owner,
     outcome: i.outcome,
     side: i.side,
-    shares: toBase("shares", i.shares, { positive: true }).toString(),
-    ...(i.maxTotal !== undefined
-      ? { maxTotal: toBase("maxTotal", i.maxTotal, { positive: true }).toString() }
-      : {}),
-    ...(i.minNet !== undefined
-      ? { minNet: toBase("minNet", i.minNet, { positive: true }).toString() }
-      : {}),
+    shares: shares.toString(),
+    ...(maxTotal !== undefined ? { maxTotal: maxTotal.toString() } : {}),
+    ...(minNet !== undefined ? { minNet: minNet.toString() } : {}),
     ...(i.slippageBps !== undefined ? { slippageBps: i.slippageBps } : {}),
     ...(i.deadline !== undefined ? { deadline: i.deadline } : {}),
     ...(builder ? { builder } : {}),
     mode: i.mode,
   };
+  const known = await knownOf(deps, { exit: i.side === "sell" });
   const r = await api.buildTrade(body);
-  const b = r.data;
+  const { outcome, side, slippageBps, deadline, mode } = i;
+  const { data: b, market } = await checkedTrade(
+    known,
+    {
+      ...{ market: i.address, owner: i.owner, outcome, side, shares, limit: maxTotal ?? minNet },
+      ...{ slippageBps, deadline, builder, mode },
+    },
+    r,
+    nowOf(deps),
+  );
   return {
     summary: `Built a ${b.quote.side} of ${fromBase(b.intent.shares)} shares of outcome ${b.intent.outcome} (${b.mode}). Intent ${b.intentId}. ${poolCopy.CONTRACT_REVIEW}`,
     data: b,
-    meta: r.meta,
+    meta: metaOf(r.meta),
+    extra: { checked: checkedOf(known, market) },
     display: {
       ...quoteDisplay(b.quote),
       limit: usdg(b.intent.maxTotal),
@@ -273,6 +294,7 @@ export const relaySignedTrade = defineTool({
       } catch {
         throw e;
       }
+      if (rec.data.intentId.toLowerCase() !== i.intentId) refuse("intentId");
       const status = intentStatusOf(rec.data, nowOf(deps));
       const tx = rec.data.relay?.txHash ? ` Transaction ${rec.data.relay.txHash}.` : "";
       const executed = status === "SENT" || status === "MINED" || status === "SUPERSEDED";
@@ -324,9 +346,11 @@ export const buildClaim = defineTool({
     const want = i.markets ? new Set(i.markets.map((m) => m.toLowerCase())) : undefined;
     return withModeOutput(deps, {
       api: async () => {
+        const known = await knownOf(deps, { exit: true });
         const r = await deps.api.buildClaims(i.account);
-        const calls = r.data.calls.filter((c) => !want || want.has(c.market.toLowerCase()));
-        return { ...claimOutput({ ...r.data, calls }), meta: r.meta };
+        const { data, market } = await checkedClaims(known, i.account, r, want);
+        const extra = { checked: checkedOf(known, market) };
+        return { ...claimOutput(data), meta: metaOf(r.meta), extra };
       },
       // D34: one claim(account) per market with claimable(account) above zero, read at one head block.
       chain: async () => {

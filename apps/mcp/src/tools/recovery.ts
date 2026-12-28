@@ -11,6 +11,7 @@ import {
   withdrawInstantCall,
 } from "../chain/calls.ts";
 import { type ChainReader, instantWithdrawQuote } from "../chain/reader.ts";
+import { checkedOf, checkedPoolCall, knownOf, metaOf, refuse } from "../check.ts";
 import {
   CHAIN_REVERTED,
   EXIT_TABLE,
@@ -75,6 +76,7 @@ export const getIntentStatus = defineTool({
   async run(deps, i) {
     try {
       const r = await deps.api.intent(i.intentId);
+      if (r.data.intentId.toLowerCase() !== i.intentId) refuse("intentId");
       const status = intentStatusOf(r.data, nowOf(deps));
       return {
         ...intentOutput(r.data, status, `Intent ${r.data.intentId}: ${status}.${txSuffix(r.data)}`),
@@ -112,8 +114,12 @@ export const buildLpClaim = defineTool({
             meta: a.meta,
             ...(queued.length ? { nextSteps: [RECOVERY_TEXT.lpQueueWait] } : {}),
           };
+        const known = await knownOf(deps, { exit: true });
         const c = await api.buildPoolClaim(i.receiver);
-        return lpClaimOutput(i.receiver, owed, c.data, c.meta);
+        const mine = claimWithdrawalCall(known.pool, i.receiver);
+        const call = checkedPoolCall(known, mine, "claimWithdrawal", c);
+        const extra = { checked: checkedOf(known) };
+        return { ...lpClaimOutput(i.receiver, owed, call, metaOf(c.meta)), extra };
       },
       // D34: owedWithdrawal(receiver) from the pool; claimWithdrawal(receiver) encoded here when it is above zero.
       chain: async () => {
@@ -250,6 +256,8 @@ export const buildLpWithdraw = defineTool({
         const pd = (pool.data ?? {}) as Record<string, unknown>;
         const { decimals, decimalsNote } = await lpDecimals(deps.chain, pd);
         const shares = toUnits("shares", i.shares, decimals, { positive: true });
+        const receiver = i.receiver ?? i.owner;
+        const known = await knownOf(deps, { exit: true });
         const base = {
           owner: i.owner,
           shares: shares.toString(),
@@ -264,15 +272,15 @@ export const buildLpWithdraw = defineTool({
             ? { kind, ...base, minAssets: (minAssets as bigint).toString() }
             : { kind, ...base },
         );
-        return lpOutput(i, {
-          kind: r.data.kind,
-          call: r.data.call,
-          shares,
-          decimals,
-          decimalsNote,
-          minAssets,
-          meta: r.meta,
+        const mine =
+          minAssets === undefined
+            ? requestWithdrawCall(known.pool, shares, receiver)
+            : withdrawInstantCall(known.pool, shares, receiver, minAssets);
+        const { call } = checkedPoolCall(known, mine, kind, r);
+        const out = lpOutput(i, {
+          ...{ kind, call, shares, decimals, decimalsNote, minAssets, meta: metaOf(r.meta) },
         });
+        return { ...out, extra: { checked: checkedOf(known) } };
       },
       // Encoded here from the pool's state at one block; the default minAssets is the pool's own instant quote
       // (HousePool.withdrawInstant's arithmetic, exit fee included) less 0.5%.
@@ -388,9 +396,10 @@ async function lpDecimals(
       clearTimeout(timer);
     }
   }
-  const d = pd.decimals;
-  if (typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 36)
-    return { decimals: d, decimalsNote: RECOVERY_TEXT.lpDecimalsApi };
+  // The contract's code fixes them, so another value would only mean another amount of shares than the caller asked for.
+  if (pd.decimals === LP_DECIMALS)
+    return { decimals: LP_DECIMALS, decimalsNote: RECOVERY_TEXT.lpDecimalsApi };
+  if (pd.decimals !== undefined) refuse("pool.decimals");
   return { decimals: LP_DECIMALS, decimalsNote: RECOVERY_TEXT.lpDecimalsDefault };
 }
 

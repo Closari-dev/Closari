@@ -6,7 +6,8 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./chain": "./src/chain.ts"
+    "./chain": "./src/chain.ts",
+    "./guard": "./src/trade/guard.ts"
   },
   "scripts": {
     "abi:write": "bun run scripts/abi.ts write",
